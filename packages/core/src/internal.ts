@@ -5,12 +5,16 @@
 
 export * from "./codecs/codec.utils";
 export { noteDeclaration, runAssertion } from "./components/base/assertion-runner";
+export { checkBooleanOrObject } from "./components/base/component-options";
 export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
 export { HookIndex, typedMatcher } from "./components/base/hook-index";
 export { ArrivalLog, stepLabel, stepOperation } from "./components/base/wait-message";
+export * from "./components/datasource/adapter-options";
+export { connectionError, hideSecrets, secretsOf } from "./components/datasource/driver-error";
 export { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./errors/catalogue";
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
 export { redactText, redactValue } from "./errors/redact";
 export { describeValue, shorten, shortList } from "./errors/shorten";
+export { withLimit } from "./execution/time-limit";
