@@ -87,7 +87,7 @@ describe("Multi-source generation", () => {
 		expect(openapiContent).toContain("z.object({");
 
 		// Verify path parameter handling: z.string() for parameterized, z.literal() for non-parameterized
-		expect(openapiContent).toContain("path: z.string(),"); // getPetById has {petId}
+		expect(openapiContent).toContain("path: Object.assign(z.string(), { value: '/pets/{petId}' }),"); // getPetById has {petId}
 		expect(openapiContent).toContain("path: z.literal('/pets'),"); // listPets + createPet have no path params
 
 		// Verify header schema naming uses singular convention

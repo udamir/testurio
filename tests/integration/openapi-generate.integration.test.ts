@@ -271,8 +271,10 @@ export const createPetBody = z.object({
 			expect(content).toContain("method: z.literal('GET')");
 			expect(content).toContain("method: z.literal('POST')");
 			expect(content).toContain("path: z.literal('/pets')");
-			// getPetById has a path param — path is z.string() rather than a literal
-			expect(content).toMatch(/getPetById:[\s\S]*?path:\s*z\.string\(\)/);
+			// getPetById has a path param — path is z.string() with the route, rather than a literal
+			expect(content).toMatch(
+				/getPetById:[\s\S]*?path:\s*Object\.assign\(z\.string\(\), \{ value: '\/pets\/\{petId\}' \}\)/
+			);
 
 			// Must have type helpers
 			expect(content).toContain("PetStoreOperations");

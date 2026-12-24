@@ -6,10 +6,12 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { Client, HttpProtocol, TestScenario, testCase } from "testurio";
+import { pathToFileURL } from "node:url";
+import { Client, HttpProtocol, type TestResult, TestScenario, testCase } from "testurio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { compile, loadSchemas, OutputDirectory } from "../helpers/cli-output";
+import { getFreePort } from "../helpers/free-port";
 
 const FIXTURES = path.resolve(__dirname, "../fixtures/cli");
 const output = new OutputDirectory("cli-openapi-output");
@@ -319,6 +321,49 @@ components: { schemas: { ${schemas} } }
 		expect(response.parse({ code: 500, body: {} })).toMatchObject({
 			body: { default: "x/", data: { pattern: "/data/" } },
 		});
+	});
+
+	it("gives a server the route of a path with parameters", async () => {
+		const file = await output.generate(path.join(FIXTURES, "routes.yaml"), "routes.ts");
+		const usage = await output.write(
+			"routes.usage.ts",
+			`import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import type { z } from "zod";
+import { operations } from "./routes";
+type Path = z.infer<(typeof operations)["getUser"]["request"]>["path"];
+export const path: Path = "/users/1";
+export function run(port: number) {
+	const address = { host: "127.0.0.1", port };
+	const server = new Server("mock", { protocol: new HttpProtocol({ schema: operations }), listenAddress: address });
+	const client = new Client("api", { protocol: new HttpProtocol({ schema: operations }), targetAddress: address });
+	return new TestScenario({ name: "routes", components: [server, client] }).run(
+		testCase("routes", (test) => {
+			const mock = test.use(server);
+			const api = test.use(client);
+			mock.onRequest("getUser").mockResponse((request) => ({ code: 200, body: { id: "user " + request.path } }));
+			mock.onRequest("getFile").mockResponse((request) => ({ code: 200, body: { id: "file " + request.path } }));
+			mock.onRequest("getQuoted").mockResponse(() => ({ code: 200, body: { id: "quoted" } }));
+			api.request("getUser", { method: "GET", path });
+			api.onResponse("getUser").assert("user", (response) => response.body.id === "user /users/1");
+			api.request("getFile", { method: "GET", path: "/users/1/files/a%20b.json" });
+			api.onResponse("getFile").assert("file", (response) => response.body.id === "file /users/1/files/a%20b.json");
+			api.request("getQuoted", { method: "GET", path: "/it's/1" });
+			api.onResponse("getQuoted").assert("quoted", (response) => response.body.id === "quoted");
+		})
+	);
+}
+`
+		);
+		expect(compile([file, usage])).toEqual([]);
+
+		const module: unknown = await import(/* @vite-ignore */ pathToFileURL(usage).href);
+		const { run } = z.object({ run: z.custom<(port: number) => Promise<TestResult>>() }).parse(module);
+		const result = await run(await getFreePort());
+		expect(result.passed, result.testCases[0].error).toBe(true);
+
+		const request = (await loadSchemas(file))("operations", "getUser", "request");
+		expect(request.safeParse({ method: "GET", path: "/users/1" }).success).toBe(true);
+		expect(request.safeParse({ method: "GET", path: 1 }).success).toBe(false);
 	});
 
 	it("T-CLI-02 writes hostile names and texts as data", async () => {

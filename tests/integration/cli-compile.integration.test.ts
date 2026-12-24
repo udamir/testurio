@@ -25,6 +25,7 @@ const SPECIFICATIONS = [
 	"fixtures/cli/recursive.proto",
 	"fixtures/cli/recursive.yaml",
 	"fixtures/cli/responses.yaml",
+	"fixtures/cli/routes.yaml",
 	"fixtures/cli/slashes.yaml",
 	"fixtures/cli/runtime-types.proto",
 	"fixtures/cli/shared-oneofs.proto",
