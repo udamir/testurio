@@ -280,6 +280,47 @@ components: { schemas: { ${schemas} } }
 		10_000
 	);
 
+	it.each([
+		["", (text: string) => text],
+		// Orval writes the schemas of such a document in another way
+		[
+			" of a document with recursive schemas",
+			(text: string) =>
+				`${text}    Tree: { type: object, properties: { child: { $ref: "#/components/schemas/Tree" } } }\n`,
+		],
+	])("keeps a slash at the start and at the end of a pattern%s", async (name, change) => {
+		const text = await readFile(path.join(FIXTURES, "slashes.yaml"), "utf-8");
+		const input = await output.write(`slashes${name.length}.yaml`, change(text));
+		const file = await output.generate(input, `slashes${name.length}.ts`);
+		expect(compile([file])).toEqual([]);
+		const read = await loadSchemas(file);
+		const folder = (value: string) =>
+			read("operations", "getFile", "request").safeParse({ method: "GET", path: "/files/1", query: { folder: value } })
+				.success;
+		expect([folder("/api/x"), folder("/apix"), folder("x/api/")]).toEqual([true, false, false]);
+		const response = read("operations", "getFile", "response");
+		const end = (body: string) => response.safeParse({ code: 200, body }).success;
+		expect([end("/the/end"), end("the end")]).toEqual([true, false]);
+
+		const accepts = (field: string, value: unknown) =>
+			response.safeParse({ code: 500, body: { [field]: value } }).success;
+		expect([accepts("only", "a/b"), accepts("only", "ab")]).toEqual([true, false]);
+		expect([accepts("escaped", "a/"), accepts("escaped", "ab")]).toEqual([true, false]);
+		expect([accepts("class", "/ab/"), accepts("class", "/ab"), accepts("class", "ab/")]).toEqual([true, false, false]);
+		expect([accepts("backslash", "a\\/"), accepts("backslash", "a\\")]).toEqual([true, false]);
+		expect([accepts("unicode", "/\u00e9/"), accepts("unicode", "\u00e9")]).toEqual([true, false]);
+		expect([accepts("delimited", "abc"), accepts("delimited", "/abc/")]).toEqual([true, false]);
+		const hostile = "'); globalThis.injected = 'pattern'; ('";
+		expect([accepts("hostile", `/${hostile}/`), accepts("hostile", hostile)]).toEqual([true, false]);
+		expect(Object.keys(globalThis)).not.toContain("injected");
+
+		expect([accepts("pattern", "/a/"), accepts("pattern", "a")]).toEqual([true, false]);
+		expect([accepts("default", "x/"), accepts("default", "x")]).toEqual([true, false]);
+		expect(response.parse({ code: 500, body: {} })).toMatchObject({
+			body: { default: "x/", data: { pattern: "/data/" } },
+		});
+	});
+
 	it("T-CLI-02 writes hostile names and texts as data", async () => {
 		const file = await output.generate(path.join(FIXTURES, "hostile.yaml"), "hostile.ts");
 		expect(compile([file])).toEqual([]);

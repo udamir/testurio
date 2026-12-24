@@ -18,6 +18,7 @@ import {
 	primaryStatusCode,
 	statusSuffix,
 } from "./operations-map.js";
+import { protectSlashes } from "./patterns.js";
 
 export interface OrvalResult {
 	/** The generated Zod schema code, normalized to use `z` import */
@@ -57,6 +58,7 @@ export async function generateZodSchemas(
 	// output, so that ids which are no identifiers, or differ only in a character, cannot break it.
 	const placeholders = new OperationPlaceholders(spec);
 	const orvalSpec = placeholders.apply(spec, operations);
+	protectSlashes(orvalSpec);
 
 	// Write bundled spec to temp file (Orval reads from disk)
 	const tempDir = await mkdtemp(path.join(tmpdir(), "testurio-orval-"));
