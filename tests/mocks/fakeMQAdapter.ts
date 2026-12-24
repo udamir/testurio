@@ -6,7 +6,7 @@
  * Supports dynamic topic subscription via subscribe()/unsubscribe().
  */
 
-import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } from "testurio";
+import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter, PublishResult } from "testurio";
 
 /**
  * Fake message type for testing.
@@ -47,6 +47,14 @@ export interface FakeMQAdapterOptions {
 	failOnPublish?: boolean;
 	/** Delay operations by ms */
 	operationDelay?: number;
+	/** The broker refuses every subscription */
+	failOnSubscribe?: boolean;
+	/** The broker never confirms a subscription */
+	hangOnSubscribe?: boolean;
+	/** The adapter reconnects on purpose while it subscribes, as Kafka does for a further topic */
+	reconnectOnSubscribe?: boolean;
+	/** What publish() tells about the number of receivers */
+	receivers?: number;
 }
 
 /**
@@ -108,7 +116,7 @@ class FakeMQPublisherAdapter implements IMQPublisherAdapter<FakePublishOptions, 
 		return this._isConnected;
 	}
 
-	async publish(topic: string, payload: unknown, options?: FakePublishOptions): Promise<void> {
+	async publish(topic: string, payload: unknown, options?: FakePublishOptions): Promise<PublishResult> {
 		if (this.options.operationDelay) {
 			await new Promise((resolve) => setTimeout(resolve, this.options.operationDelay));
 		}
@@ -130,12 +138,14 @@ class FakeMQPublisherAdapter implements IMQPublisherAdapter<FakePublishOptions, 
 		};
 
 		this.broker.publish(topic, message);
+		return { receivers: this.options.receivers };
 	}
 
-	async publishBatch(topic: string, messages: FakeBatchMessage[]): Promise<void> {
+	async publishBatch(topic: string, messages: FakeBatchMessage[]): Promise<PublishResult> {
 		for (const msg of messages) {
 			await this.publish(topic, msg.payload, { key: msg.key, headers: msg.headers });
 		}
+		return { receivers: this.options.receivers };
 	}
 
 	async close(): Promise<void> {
@@ -155,7 +165,10 @@ class FakeMQSubscriberAdapter implements IMQSubscriberAdapter<FakeMessage> {
 	private unsubscribes: Map<string, () => void> = new Map();
 	private subscribedTopics: Set<string> = new Set();
 
-	constructor(private readonly broker: InMemoryBroker) {
+	constructor(
+		private readonly broker: InMemoryBroker,
+		private readonly options: FakeMQAdapterOptions = {}
+	) {
 		this.id = `fake-sub-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 	}
 
@@ -164,6 +177,13 @@ class FakeMQSubscriberAdapter implements IMQSubscriberAdapter<FakeMessage> {
 	}
 
 	async subscribe(topic: string | string[]): Promise<void> {
+		if (this.options.hangOnSubscribe) await new Promise(() => {});
+		if (this.options.reconnectOnSubscribe) {
+			this._isConnected = false;
+			this.disconnectHandler?.();
+			this._isConnected = !this.options.failOnSubscribe;
+		}
+		if (this.options.failOnSubscribe) throw new Error("Subscription refused");
 		const inputTopics = Array.isArray(topic) ? topic : [topic];
 		for (const t of inputTopics) {
 			if (this.subscribedTopics.has(t)) continue;
@@ -212,7 +232,6 @@ class FakeMQSubscriberAdapter implements IMQSubscriberAdapter<FakeMessage> {
 		this.unsubscribes.clear();
 		this.subscribedTopics.clear();
 		this._isConnected = false;
-		this.disconnectHandler?.();
 	}
 
 	// Test helper: simulate error
@@ -263,7 +282,7 @@ export class FakeMQAdapter implements IMQAdapter<FakeMessage, FakePublishOptions
 			await new Promise((resolve) => setTimeout(resolve, this.options.operationDelay));
 		}
 
-		const adapter = new FakeMQSubscriberAdapter(this.broker);
+		const adapter = new FakeMQSubscriberAdapter(this.broker, this.options);
 		this.subscriberAdapters.push(adapter);
 		return adapter;
 	}

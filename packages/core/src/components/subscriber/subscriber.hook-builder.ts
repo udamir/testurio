@@ -29,10 +29,10 @@ export class SubscriberHookBuilder<TMessage> extends PayloadHookBuilder<TMessage
 	}
 
 	/**
-	 * Validate the message payload against a schema.
+	 * Validate against a schema.
 	 *
-	 * No-args: looks up schema from component registry at runtime.
-	 * With schema: uses explicit schema and narrows the type.
+	 * Without an argument the payload is checked with the schema of its topic, as the component has it.
+	 * With one the whole message is checked, and the next handler gets the result.
 	 *
 	 * @param schema - Optional explicit schema (overrides registry lookup)
 	 * @returns hook builder with validated type
@@ -46,7 +46,7 @@ export class SubscriberHookBuilder<TMessage> extends PayloadHookBuilder<TMessage
 	}
 
 	/**
-	 * Drop the message (stop processing).
+	 * End the handlers of this step. Other hooks still get the message, and a wait has got it.
 	 */
 	drop(): this {
 		return this.addHandler({
