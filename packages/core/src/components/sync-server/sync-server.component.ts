@@ -328,7 +328,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	}
 
 	private checkChange(step: Step, invalid: InvalidPart | undefined): void {
-		const handler = step.handlers.findLast(({ type }) => CHANGES.has(type));
+		const handler = step.handlers.filter(({ type }) => CHANGES.has(type)).at(-1);
 		if (invalid) throw this.invalidAnswer(step, handler?.type ?? step.type, invalid);
 	}
 
