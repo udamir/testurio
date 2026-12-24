@@ -11,6 +11,7 @@ import {
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	type IMQSubscriberAdapter,
+	type QueueMessage,
 } from "testurio";
 import { RedisPubSubPublisherAdapter } from "./pubsub.publisher.adapter";
 import { RedisPubSubSubscriberAdapter } from "./pubsub.subscriber.adapter";
@@ -42,7 +43,7 @@ import type { RedisPubSubAdapterConfig } from "./pubsub.types";
  * // Subscribe to patterns via patternSub.onMessage("events:*")
  * ```
  */
-export class RedisPubSubAdapter implements IMQAdapter {
+export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 	readonly type = "redis-pubsub";
 	private readonly config: RedisPubSubAdapterConfig;
 	private publisherRedis: Redis | null = null;
@@ -97,7 +98,7 @@ export class RedisPubSubAdapter implements IMQAdapter {
 		return adapter;
 	}
 
-	async createSubscriber(codec: Codec = defaultJsonCodec): Promise<IMQSubscriberAdapter> {
+	async createSubscriber(codec: Codec = defaultJsonCodec): Promise<IMQSubscriberAdapter<QueueMessage>> {
 		// Create dedicated Redis connection for subscriber
 		const redis = this.createSubscriberRedis();
 

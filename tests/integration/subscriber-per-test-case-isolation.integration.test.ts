@@ -14,7 +14,6 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { KafkaAdapter } from "@testurio/adapter-kafka";
-import type { Step } from "testurio";
 import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { describe, expect, it, vi } from "vitest";
 import { getKafkaConfig, isKafkaAvailable } from "../containers";
@@ -298,9 +297,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 	});
 
 	// 5.14 — batched subscribe efficiency.
-	// Expected failure, defect F-06: a message goes to the first matching hook only,
-	// so the `onMessage` hooks take the messages and `waitMessage` times out.
-	it.fails("5.14 multiple hook-derived topics in one TC yield a single Kafka subscribe+run cycle", async () => {
+	it("5.14 multiple hook-derived topics in one TC yield a single Kafka subscribe+run cycle", async () => {
 		const kafka = getKafkaConfig();
 		const adapter = new KafkaAdapter({
 			brokers: kafka.brokers,
@@ -448,11 +445,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 	});
 
 	// 5.25 — disconnect-reconnect restart preserves per-topic fromBeginning.
-	// Expected failure, product defect: KafkaSubscriberAdapter.restartConsumerWithTopics()
-	// disconnects the consumer to add a topic, and Subscriber treats this as a lost
-	// connection: it rejects and removes the pending `waitMessage` hook of topicB
-	// ("No hook found for step ...").
-	it.fails("5.25 restart on new topic preserves per-topic fromBeginning for already-active topics", async () => {
+	it("5.25 restart on new topic preserves per-topic fromBeginning for already-active topics", async () => {
 		const kafka = getKafkaConfig();
 		const adapter = new KafkaAdapter({
 			brokers: kafka.brokers,
@@ -520,23 +513,6 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 // =============================================================================
 // Tests that DO NOT require a Kafka broker (use FakeMQAdapter).
 // =============================================================================
-
-/**
- * Build a Step manually for the persistent-hook throw tests. Bypasses the
- * normal step-builder/TestScenario lifecycle so we can probe the
- * `Subscriber.registerHook` precondition directly with `testCaseId: undefined`.
- */
-function buildScenarioLevelStep(type: "onMessage" | "waitMessage", topic: string, component: Subscriber): Step {
-	return {
-		id: `manual-${type}`,
-		type,
-		component,
-		params: { topic, topics: [topic] },
-		handlers: [],
-		mode: type === "waitMessage" ? "wait" : "hook",
-		testCaseId: undefined,
-	};
-}
 
 describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 	// 5.5 — imperative single + array form + empty-array shortcut.
@@ -650,25 +626,29 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		expect(connected).toEqual([false]);
 	});
 
-	// 5.21a — persistent-hook throw at scenario-level.
-	it("5.21a Subscriber hook outside a testCase body throws at registerHook", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
-		const step = buildScenarioLevelStep("onMessage", "t-5-21a", subscriber);
-		await expect(subscriber.registerHook(step)).rejects.toThrow(/inside testCase\(\) bodies/);
+	// 5.21a — the call outside of a test case throws.
+	it("5.21a Subscriber hook outside a testCase body throws at the call", async () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
+		const scenario = new TestScenario({ name: "5.21a", components: [subscriber] });
+		scenario.init((test) => {
+			test.use(subscriber).onMessage("t-5-21a");
+		});
+		const result = await scenario.run(testCase("not reached", (test) => test.use(subscriber).subscribe("t-5-21a")));
+		expect(result.passed).toBe(false);
+		expect(result.error).toMatch(/inside testCase\(\) bodies/);
 	});
 
-	// 5.24 — doStop blocks new materialization.
-	it("5.24 doStop sets _isStopping; later clearHooks is a safe idempotent no-op", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
+	// 5.24 — a start after a stop accepts test cases again.
+	it("5.24 works again after a stop; clearHooks of an unknown test case does nothing", async () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
 
-		// Exercise the lifecycle directly via BaseComponent.start/stop — no
-		// scenario needed for this internal-state assertion.
 		await subscriber.start();
 		await subscriber.stop();
-
-		// After stop, clearHooks for an unmaterialized TC is safe (idempotent path).
 		await expect(Promise.resolve(subscriber.clearHooks("late-tc-id"))).resolves.toBeUndefined();
+
+		const result = await new TestScenario({ name: "5.24", components: [subscriber] }).run(
+			testCase("after a stop", (test) => test.use(subscriber).subscribe("t-5-24"))
+		);
+		expect(result.passed, result.error).toBe(true);
 	});
 });

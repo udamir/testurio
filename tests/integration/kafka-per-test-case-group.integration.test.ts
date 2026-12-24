@@ -13,7 +13,6 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { KafkaAdapter } from "@testurio/adapter-kafka";
-import type { Step } from "testurio";
 import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getKafkaConfig, isKafkaAvailable } from "../containers";
@@ -117,18 +116,6 @@ describe.skipIf(!isKafkaAvailable())("Kafka Per-TC Auto-Generated Consumer Group
 // 5.21 b/c — init/stop persistent-hook throws (no Kafka required).
 // =============================================================================
 
-function buildScenarioLevelStep(type: "onMessage" | "waitMessage", topic: string, component: Subscriber): Step {
-	return {
-		id: `manual-${type}`,
-		type,
-		component,
-		params: { topic, topics: [topic] },
-		handlers: [],
-		mode: type === "waitMessage" ? "wait" : "hook",
-		testCaseId: undefined,
-	};
-}
-
 describe("Subscriber persistent-hook throw (init / stop handler paths)", () => {
 	let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 	beforeEach(() => {
@@ -138,19 +125,19 @@ describe("Subscriber persistent-hook throw (init / stop handler paths)", () => {
 		consoleErrorSpy.mockRestore();
 	});
 
-	// 5.21b — `scenario.init` handler registering a Subscriber wait — throws.
-	it("5.21b Subscriber waitMessage registered inside scenario.init throws", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
-		const step = buildScenarioLevelStep("waitMessage", "init-t", subscriber);
-		await expect(subscriber.registerHook(step)).rejects.toThrow(/Scenario-level/);
+	// 5.21b — the call in `init()` throws.
+	it("5.21b Subscriber waitMessage registered inside scenario.init throws", () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
+		const steps = subscriber.createStepBuilder({ phase: "init", registerStep: () => {} });
+		expect(() => steps.waitMessage("init-t")).toThrow(
+			expect.objectContaining({ code: "ERR_HOOK_OUTSIDE_TEST_CASE", message: expect.stringContaining("init()") })
+		);
 	});
 
-	// 5.21c — `scenario.stop` handler registering a Subscriber onMessage — throws.
-	it("5.21c Subscriber onMessage registered inside scenario.stop throws", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
-		const step = buildScenarioLevelStep("onMessage", "stop-t", subscriber);
-		await expect(subscriber.registerHook(step)).rejects.toThrow(/inside testCase\(\) bodies/);
+	// 5.21c — the call in `stop()` throws.
+	it("5.21c Subscriber onMessage registered inside scenario.stop throws", () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
+		const steps = subscriber.createStepBuilder({ phase: "stop", registerStep: () => {} });
+		expect(() => steps.onMessage("stop-t")).toThrow(/inside testCase\(\) bodies/);
 	});
 });

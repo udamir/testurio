@@ -5,7 +5,7 @@
  */
 
 import amqplib, { type ChannelModel } from "amqplib";
-import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } from "testurio";
+import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter, QueueMessage } from "testurio";
 import { RabbitMQPublisherAdapter } from "./rabbitmq.publisher.adapter";
 import { RabbitMQSubscriberAdapter } from "./rabbitmq.subscriber.adapter";
 import type { RabbitMQAdapterConfig } from "./rabbitmq.types";
@@ -29,7 +29,7 @@ import type { RabbitMQAdapterConfig } from "./rabbitmq.types";
  * // Topics are subscribed dynamically via subscriber.onMessage("orders.#")
  * ```
  */
-export class RabbitMQAdapter implements IMQAdapter {
+export class RabbitMQAdapter implements IMQAdapter<QueueMessage> {
 	readonly type = "rabbitmq";
 	private readonly config: RabbitMQAdapterConfig;
 	private connection: ChannelModel | null = null;
@@ -78,7 +78,7 @@ export class RabbitMQAdapter implements IMQAdapter {
 		return adapter;
 	}
 
-	async createSubscriber(codec: Codec): Promise<IMQSubscriberAdapter> {
+	async createSubscriber(codec: Codec): Promise<IMQSubscriberAdapter<QueueMessage>> {
 		const connection = await this.ensureConnection();
 
 		const adapter = new RabbitMQSubscriberAdapter(

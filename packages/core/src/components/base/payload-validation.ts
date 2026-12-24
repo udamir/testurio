@@ -11,7 +11,7 @@ import type { SchemaLike } from "../../validation";
 import { readThrown } from "./user-function";
 
 export interface PayloadCheck {
-	/** Component, its type, the operation and the direction */
+	/** Component, its type, the operation and the direction; `kind` when it is not a validate() */
 	place: ErrorDetails;
 	/** Schema of the call, or the registered one */
 	schema: SchemaLike | undefined;
@@ -25,7 +25,7 @@ export function validatePayload(value: unknown, { place, schema, known }: Payloa
 		return schema.parse(value);
 	} catch (cause) {
 		if (cause instanceof ValidationError) throw cause;
-		const details = { ...place, kind: "Validation", issues: describeIssues(cause), actual: describeValue(value) };
+		const details = { kind: "Validation", ...place, issues: describeIssues(cause), actual: describeValue(value) };
 		throw createError("ERR_VALIDATION", details, { cause });
 	}
 }

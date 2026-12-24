@@ -88,8 +88,8 @@ describe("Error of a failed test case", () => {
 		const { testCases } = await scenario.run(waitInVain("orders"), waitInVain("deals"));
 
 		expect(testCases.map(({ error }) => error?.match(/Arrived instead: .*/)?.[0])).toEqual([
-			'Arrived instead: "orders" (1)',
-			'Arrived instead: "deals" (1)',
+			'Arrived instead: "orders" (1), the first was {',
+			'Arrived instead: "deals" (1), the first was {',
 		]);
 	});
 });
