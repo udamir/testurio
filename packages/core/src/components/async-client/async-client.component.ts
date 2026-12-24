@@ -302,7 +302,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		const hook = this.findMatchingHook(eventMessage);
 		if (!hook) {
-			// No hook registered for this event type - ignore
+			this.noteUnmatched(message.type);
 			return;
 		}
 

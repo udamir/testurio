@@ -430,7 +430,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		}
 
 		if (!hook) {
-			// No hook and not proxy - ignore
+			this.noteUnmatched(message.type);
 			return;
 		}
 

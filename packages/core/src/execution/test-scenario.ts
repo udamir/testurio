@@ -27,6 +27,11 @@ export interface TestScenarioConfig {
 	metadata?: Record<string, unknown>;
 }
 
+/** The different messages, one per line */
+function joinMessages(errors: Error[]): string {
+	return [...new Set(errors.map((error) => error.message))].join("\n");
+}
+
 /**
  * TestScenario - orchestrates test execution
  */
@@ -437,17 +442,24 @@ export class TestScenario {
 			}
 		}
 
-		// If test passed but there are unhandled errors, mark as failed
+		// If test passed but there are unhandled errors, mark as failed. If a step
+		// failed, they are often the cause (a mock whose assertion failed does not
+		// answer), so they are told as well.
 		let finalResult = result;
-		if (result.passed && unhandledErrors.length > 0) {
-			const firstError = unhandledErrors[0];
+		const [firstError] = unhandledErrors;
+		if (result.passed && firstError) {
 			finalResult = {
 				...result,
 				passed: false,
-				error: firstError.message,
+				error: joinMessages(unhandledErrors),
 				stackTrace: firstError.stack,
 				failedSteps: result.failedSteps + 1,
 			};
+		} else if (!result.passed) {
+			const others = unhandledErrors.filter((error) => !result.error?.includes(error.message));
+			if (others.length > 0) {
+				finalResult = { ...result, error: `${result.error}\nErrors outside of the steps:\n${joinMessages(others)}` };
+			}
 		}
 
 		// Cleanup test-case-scoped components

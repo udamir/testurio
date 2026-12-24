@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Clearer errors.** A wait step that runs out of time names the component, the step and the messages that arrived without a matching hook in its test case. The error of a failed test case also contains the errors outside of its steps, for example the failed assertion of a mock that therefore did not answer; when only such errors exist, all of them are told instead of the first.
+
 ### Fixed
 
 - **The steps of `testCase().after()` run also when an earlier step failed.** They were skipped, so a failed test case never cleaned up. Every after step is tried, also when another one fails; the error of the test case stays the first one.
