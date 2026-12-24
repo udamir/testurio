@@ -9,17 +9,14 @@
  * import { TestScenario } from 'testurio';
  * import { AllureReporter } from '@testurio/reporter-allure';
  *
- * const scenario = new TestScenario({
- *   name: 'API Test',
- *   components: [...],
- *   reporters: [
- *     new AllureReporter({
- *       resultsDir: 'allure-results',
- *       environmentInfo: { 'Node.js': process.version },
- *       includePayloads: 'both',
- *     }),
- *   ],
- * });
+ * const scenario = new TestScenario({ name: 'API Test', components: [...] });
+ * scenario.addReporter(
+ *   new AllureReporter({
+ *     resultsDir: 'allure-results',
+ *     environmentInfo: { 'Node.js': process.version },
+ *     includePayloads: true,
+ *   })
+ * );
  *
  * // After running tests:
  * // $ allure generate allure-results -o allure-report
@@ -48,6 +45,7 @@ export {
 	convertStep,
 	convertTestCase,
 	convertToContainer,
+	type TestCaseOrigin,
 } from "./result-converter";
 // Types
 export type { AllureReporterOptions } from "./types";

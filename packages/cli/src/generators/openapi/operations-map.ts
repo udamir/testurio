@@ -422,10 +422,15 @@ export function buildOperationsMap(
 		}
 
 		// --- Unified request z.object fields ---
+		// A request has a concrete path, so its schema cannot be the literal of the template. The HTTP
+		// protocol finds the route of a hook in `value`, where a literal has it too.
 		const hasPathParams = op.path.includes("{");
+		const pathValue = quote(op.path);
 		const reqFields: string[] = [
 			`      method: z.literal(${quote(op.method)}),`,
-			hasPathParams ? `      path: z.string(),` : `      path: z.literal(${quote(op.path)}),`,
+			hasPathParams
+				? `      path: Object.assign(z.string(), { value: ${pathValue} }),`
+				: `      path: z.literal(${pathValue}),`,
 		];
 
 		// `z.never().optional()` for body-less requests: at runtime, parse({method, path})
@@ -457,7 +462,7 @@ export function buildOperationsMap(
 	const headerSchema =
 		headerSchemaEntries.length > 0 ? `// ===== Header Schemas =====\n\n${headerSchemaEntries.join("\n\n")}` : "";
 
-	const operationsMap = `// ===== Operations =====\n\n/**\n * Unified operations artifact — single source of truth for runtime validation\n * AND TypeScript types.\n *\n * Runtime validation:\n *   new HttpProtocol({ schema: operations })\n *\n * Explicit-generic typing:\n *   new HttpProtocol<typeof operations>()\n */\nexport const operations = {\n${opsEntries.join(",\n")},\n};`;
+	const operationsMap = `// ===== Operations =====\n\n/**\n * Unified operations artifact — single source of truth for runtime validation\n * AND TypeScript types.\n *\n * Runtime validation:\n *   new HttpProtocol({ schema: operations })\n *\n * Explicit-generic typing:\n *   new HttpProtocol<typeof operations>()\n *\n * The \`value\` of a path with parameters is its route, for the hooks of a server.\n */\nexport const operations = {\n${opsEntries.join(",\n")},\n};`;
 
 	// Inline mapped type — derives the service interface from `operations` via z.infer.
 	// Self-contained: depends only on `zod` (already imported), no testurio import needed.

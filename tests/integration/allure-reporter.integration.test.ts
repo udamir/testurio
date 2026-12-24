@@ -335,8 +335,7 @@ describe("Allure Reporter Integration Tests", () => {
 
 			const reporter = new AllureReporter({
 				resultsDir: tempDir,
-				includePayloads: "parameters",
-				maxPayloadSize: 500,
+				includePayloads: "attachments",
 			});
 
 			const scenario = new TestScenario({
@@ -661,7 +660,6 @@ describe("Allure Reporter Integration Tests", () => {
 			const reporter = new AllureReporter({
 				resultsDir: tempDir,
 				includePayloads: "both",
-				maxPayloadSize: 200,
 			});
 
 			const scenario = new TestScenario({

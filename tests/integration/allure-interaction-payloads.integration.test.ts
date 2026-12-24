@@ -87,7 +87,6 @@ describe("AllureReporter — per-step payloads via step.metadata (FR-9 v2)", () 
 		const reporter = new AllureReporter({
 			resultsDir: tempDir,
 			includePayloads: "both",
-			maxPayloadSize: 4000,
 		});
 
 		const scenario = new TestScenario({

@@ -5,26 +5,56 @@
  * Implements the TestReporter interface from Testurio core.
  */
 
-import type { StepResult as AllureStepResult } from "allure-js-commons";
-import type { TestCaseResult, TestReporter, TestResult, TestStepResult } from "testurio";
-import { convertStep, convertTestCase, convertToContainer } from "./result-converter";
+import type { EventRef, TestCaseResult, TestReporter, TestResult } from "testurio";
+import {
+	checkOptions,
+	invalidOption,
+	isObject,
+	type OptionCheck,
+	type OptionRules,
+	redactValue,
+} from "testurio/internal";
+import { convertTestCase, convertToContainer } from "./result-converter";
 import type { AllureReporterOptions } from "./types";
 import { FileSystemWriter } from "./writers/file-writer";
 import type { AllureWriter } from "./writers/writer";
 
-/**
- * Internal reporter state
- */
-interface ReporterState {
-	/** Scenario start info */
-	scenarioInfo?: { name?: string; startTime: number };
-	/** Accumulated test case results for container */
+/** What is known about one run of a scenario */
+interface RunState {
+	/** The results that are written, for the container */
 	testCaseUuids: string[];
-	/** Currently active test case UUID */
-	currentTestCaseUuid?: string;
-	/** Accumulated steps for current test case */
-	currentSteps: AllureStepResult[];
+	/** How many test cases with a name have started */
+	counts: Map<string, number>;
+	/** Number among the test cases with the same name, by the id of the test case */
+	indexes: Map<string, number>;
 }
+
+const text: OptionCheck = (owner, path, value) => {
+	if (typeof value !== "string" || value === "") throw invalidOption(owner, path, "a text", value);
+};
+
+const urlPattern: OptionCheck = (owner, path, value) => {
+	if (typeof value !== "string" || !value.includes("{id}")) throw invalidOption(owner, path, "a URL with {id}", value);
+};
+
+const OPTION_RULES: OptionRules = {
+	resultsDir: text,
+	environmentInfo: (owner, path, value) => {
+		if (!isObject(value)) throw invalidOption(owner, path, "an object of texts", value);
+	},
+	labels: (owner, path, value) => {
+		if (!Array.isArray(value)) throw invalidOption(owner, path, "a list of { name, value }", value);
+	},
+	categories: text,
+	tmsUrlPattern: urlPattern,
+	issueUrlPattern: urlPattern,
+	defaultEpic: text,
+	defaultFeature: text,
+	includePayloads: (owner, path, value) => {
+		if (typeof value === "boolean" || value === "attachments" || value === "both") return;
+		throw invalidOption(owner, path, 'true, false or "attachments"', value);
+	},
+};
 
 /**
  * Allure Reporter
@@ -35,49 +65,26 @@ interface ReporterState {
  *
  * @example
  * ```typescript
- * const scenario = new TestScenario({
- *   name: 'API Tests',
- *   components: [server, client],
- *   reporters: [
- *     new AllureReporter({
- *       resultsDir: 'allure-results',
- *       environmentInfo: { 'Node.js': process.version },
- *     }),
- *   ],
- * });
+ * const scenario = new TestScenario({ name: 'API Tests', components: [server, client] });
+ * scenario.addReporter(
+ *   new AllureReporter({
+ *     resultsDir: 'allure-results',
+ *     environmentInfo: { 'Node.js': process.version },
+ *   })
+ * );
  * ```
  */
 export class AllureReporter implements TestReporter {
 	readonly name = "allure";
-	private options: Required<Pick<AllureReporterOptions, "resultsDir" | "maxPayloadSize">> & AllureReporterOptions;
-	private writer: AllureWriter;
-	private state: ReporterState;
+	private readonly options: AllureReporterOptions & { resultsDir: string };
+	private writer?: AllureWriter;
+	private isCustomWriter = false;
+	/** By the id of the scenario: scenarios that run at the same time may share a reporter */
+	private readonly runs = new Map<string | undefined, RunState>();
 
-	constructor(options?: AllureReporterOptions) {
-		this.options = {
-			resultsDir: "allure-results",
-			maxPayloadSize: 1000,
-			...options,
-		};
-		this.writer = new FileSystemWriter(this.options.resultsDir);
-		this.state = {
-			testCaseUuids: [],
-			currentSteps: [],
-		};
-
-		if (options?.includePayloads === "parameters") {
-			console.warn(
-				'[AllureReporter] includePayloads: "parameters" is deprecated and now behaves as "attachments". ' +
-					"JSON payloads render in the Allure JSON viewer with prettification and syntax highlighting. " +
-					'Update your reporter config to "attachments" to silence this warning.'
-			);
-		}
-		if (options?.maxPayloadSize !== undefined) {
-			console.warn(
-				"[AllureReporter] maxPayloadSize is deprecated and no longer applied to payloads. " +
-					"Attachments are written at full size; the Allure JSON viewer handles folding."
-			);
-		}
+	constructor(options: AllureReporterOptions = {}) {
+		checkOptions("AllureReporter", options, OPTION_RULES);
+		this.options = { ...options, resultsDir: options.resultsDir ?? "allure-results" };
 	}
 
 	/**
@@ -88,80 +95,66 @@ export class AllureReporter implements TestReporter {
 	}
 
 	/**
-	 * Get the writer instance (for testing)
+	 * Get the writer instance. The default one makes the results directory.
 	 */
 	getWriter(): AllureWriter {
+		this.writer ??= new FileSystemWriter(this.options.resultsDir);
 		return this.writer;
 	}
 
 	/**
-	 * Set a custom writer (for testing)
+	 * Set a custom writer
 	 */
 	setWriter(writer: AllureWriter): void {
 		this.writer = writer;
+		this.isCustomWriter = true;
 	}
 
 	/**
 	 * Called when test execution starts
 	 */
-	onStart(result: { name?: string; startTime: number }): void {
-		// Reset state for new scenario
-		this.state = {
-			scenarioInfo: result,
-			testCaseUuids: [],
-			currentSteps: [],
-		};
+	onStart({ scenario }: { name?: string; startTime: number } & Partial<EventRef>): void {
+		this.runs.set(scenario?.id, { testCaseUuids: [], counts: new Map(), indexes: new Map() });
+		// The directory may be gone since the last run
+		if (!this.isCustomWriter && this.runs.size === 1) this.writer = undefined;
 	}
 
 	/**
 	 * Called when a test case starts
 	 */
-	onTestCaseStart(_testCase: { name: string }): void {
-		// Reset current steps for new test case
-		this.state.currentSteps = [];
-		this.state.currentTestCaseUuid = undefined;
-	}
-
-	/**
-	 * Called when a test step completes
-	 */
-	onStepComplete(step: TestStepResult): void {
-		// Convert and accumulate step
-		const allureStep = convertStep(step, this.state.currentSteps.length, this.options, this.writer);
-		this.state.currentSteps.push(allureStep);
+	onTestCaseStart({ name, scenario, testCase }: { name: string } & Partial<EventRef>): void {
+		const run = this.runs.get(scenario?.id);
+		if (!run || !testCase) return;
+		const index = run.counts.get(name) ?? 0;
+		run.counts.set(name, index + 1);
+		run.indexes.set(testCase.id, index);
 	}
 
 	/**
 	 * Called when a test case completes
 	 */
-	onTestCaseComplete(result: TestCaseResult): void {
-		// Convert test case to Allure format
-		const allureResult = convertTestCase(result, this.options, this.writer);
-
-		// Use accumulated steps (they include any attachment processing)
-		// But convertTestCase also creates steps, so we use its result for consistency
-		// The accumulated steps were used for real-time attachment writing
-
-		// Write result file
-		this.writer.writeTestResult(allureResult);
-
-		// Store UUID for container
-		this.state.testCaseUuids.push(allureResult.uuid);
-		this.state.currentTestCaseUuid = allureResult.uuid;
+	onTestCaseComplete(result: TestCaseResult & Partial<EventRef>): void {
+		const { scenario, testCaseId } = result;
+		const run = this.runs.get(scenario?.id);
+		const writer = this.getWriter();
+		const origin = { scenario: scenario?.name, index: run?.indexes.get(testCaseId) };
+		const allureResult = convertTestCase(result, this.options, writer, origin);
+		writer.writeTestResult(allureResult);
+		run?.testCaseUuids.push(allureResult.uuid);
 	}
 
 	/**
 	 * Called when test execution completes
 	 */
-	onComplete(result: TestResult): void {
-		// Create and write container
-		const container = convertToContainer(result, this.state.testCaseUuids);
-		this.writer.writeContainer(container);
+	onComplete(result: TestResult & Partial<EventRef>): void {
+		const id = result.scenario?.id;
+		const testCaseUuids = this.runs.get(id)?.testCaseUuids ?? [];
+		this.runs.delete(id);
 
-		// Write environment info if configured
-		if (this.options.environmentInfo) {
-			this.writer.writeEnvironment(this.options.environmentInfo);
-		}
+		const writer = this.getWriter();
+		writer.writeContainer(convertToContainer(result, testCaseUuids));
+		const { environmentInfo } = this.options;
+		if (environmentInfo) writer.writeEnvironment(redactValue(environmentInfo) as typeof environmentInfo);
 	}
 
 	/**
