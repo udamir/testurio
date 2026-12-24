@@ -2,7 +2,8 @@
  * Lets time pass between two steps of a test case.
  */
 
-import { DataSource, generateId, type TestCaseBuilder } from "testurio";
+import { DataSource, type TestCaseBuilder } from "testurio";
+import { generateId } from "testurio/internal";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 export function pause(test: TestCaseBuilder, ms: number): void {

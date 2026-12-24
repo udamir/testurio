@@ -4,8 +4,9 @@
  * Tests for the HTTP protocol path parameter matching functionality.
  */
 
-import type { Handler, HttpRequest, ITestCaseContext, MessageMatcher, Step } from "testurio";
-import { BaseComponent, HttpProtocol } from "testurio";
+import type { HttpRequest, MessageMatcher } from "testurio";
+import { HttpProtocol } from "testurio";
+import { BaseComponent, type Handler, type ITestCaseContext, type Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
 // Minimal test component for hook matching
@@ -45,7 +46,7 @@ class TestComponent extends BaseComponent {
 
 	// Expose protected method for testing
 	public testFindMatchingHook<T>(message: T) {
-		return this.findMatchingHook(message);
+		return this.dispatch(message).hooks[0] ?? null;
 	}
 }
 

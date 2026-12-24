@@ -180,15 +180,11 @@ The package exports its core utilities for programmatic usage:
 ```typescript
 import {
   defineConfig,
-  detectSourceType,
   resolveInputs,
   loadConfig,
   createCli,
   buildSourcesFromInputs,
   resolveOutputPath,
-  SUPPORTED_EXTENSIONS,
-  OPENAPI_EXTENSIONS,
-  PROTO_EXTENSIONS,
 } from '@testurio/cli';
 ```
 

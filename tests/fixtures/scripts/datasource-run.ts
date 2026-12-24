@@ -7,14 +7,8 @@ import { inspect } from "node:util";
 import { ClickHouseAdapter, type ClickHouseAdapterConfig } from "@testurio/adapter-clickhouse";
 import { MongoAdapter, type MongoAdapterConfig } from "@testurio/adapter-mongo";
 import { PostgresAdapter, type PostgresAdapterConfig } from "@testurio/adapter-pg";
-import {
-	type Component,
-	DataSource,
-	type DataSourceHookBuilder,
-	scenario,
-	type TestCaseBuilder,
-	testCase,
-} from "testurio";
+import { DataSource, type DataSourceHookBuilder, scenario, type TestCaseBuilder, testCase } from "testurio";
+import type { Component } from "testurio/internal";
 
 export type DataSourceRunInput = {
 	runs?: number;

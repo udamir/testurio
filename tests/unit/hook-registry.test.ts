@@ -4,8 +4,7 @@
  * Tests for hook functionality in BaseComponent
  */
 
-import type { Handler, ITestCaseContext, Step } from "testurio";
-import { BaseComponent } from "testurio";
+import { BaseComponent, type Handler, type ITestCaseContext, type Step } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 
 /**
@@ -41,7 +40,7 @@ class TestComponent extends BaseComponent {
 
 	// Expose protected method for testing
 	public testFindMatchingHook<T>(message: T) {
-		return this.findMatchingHook(message);
+		return this.dispatch(message).hooks[0] ?? null;
 	}
 }
 
@@ -102,7 +101,7 @@ describe("BaseComponent Hook Functionality", () => {
 		});
 	});
 
-	describe("findMatchingHook", () => {
+	describe("dispatch", () => {
 		it("should find matching hooks", () => {
 			const step = createStep({ testCaseId: "tc_1", params: { messageType: "Order" } });
 			step.component = component;

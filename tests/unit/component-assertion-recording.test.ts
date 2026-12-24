@@ -9,17 +9,8 @@
  * subclasses that expose it.
  */
 
-import {
-	AsyncClient,
-	AsyncServer,
-	Client,
-	DataSource,
-	type Handler,
-	HttpProtocol,
-	Server,
-	type Step,
-	Subscriber,
-} from "testurio";
+import { AsyncClient, AsyncServer, Client, DataSource, HttpProtocol, Server, Subscriber } from "testurio";
+import type { Handler, Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { WebSocketProtocol } from "../../packages/protocol-ws/src";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";

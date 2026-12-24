@@ -2,9 +2,8 @@
  * What a wait step tells when it does not get its message.
  */
 
-import type { Step } from "testurio";
 import { TimeoutError } from "testurio";
-import { ArrivalLog } from "testurio/internal";
+import { ArrivalLog, type Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { HookComponent, handler, hookStep, waitStep } from "../helpers/hook-component";
 

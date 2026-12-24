@@ -4,13 +4,13 @@
 
 import {
 	type AsyncServerOptions,
-	createDeferred,
 	DataSource,
 	type IAsyncClientAdapter,
 	scenario,
 	type TestCaseBuilder,
 	testCase,
 } from "testurio";
+import { createDeferred } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import {
 	type AsyncTestProtocol,

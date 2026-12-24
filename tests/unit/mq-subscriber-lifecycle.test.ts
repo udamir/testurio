@@ -2,16 +2,8 @@
  * Subscriber and Publisher: who gets a message, and what is told when the broker does not play along.
  */
 
-import {
-	type Component,
-	Publisher,
-	type Step,
-	Subscriber,
-	scenario,
-	type TestCaseBuilder,
-	type TesturioError,
-	testCase,
-} from "testurio";
+import { Publisher, Subscriber, scenario, type TestCaseBuilder, type TesturioError, testCase } from "testurio";
+import type { Component, Step } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 import { errorOf } from "../helpers/clean-end";
 import { createFakeMQAdapter, type FakeMQAdapterOptions } from "../mocks/fakeMQAdapter";

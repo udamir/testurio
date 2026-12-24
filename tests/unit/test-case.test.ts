@@ -4,8 +4,8 @@
  * Tests for the new three-phase execution model TestCase.
  */
 
-import type { Component, ITestCaseContext, Step } from "testurio";
-import { TestCase, TestCaseBuilder, testCase } from "testurio";
+import { TestCase, testCase } from "testurio";
+import { type Component, type ITestCaseContext, type Step, TestCaseBuilder } from "testurio/internal";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**

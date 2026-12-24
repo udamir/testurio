@@ -538,23 +538,6 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		this.trackUnhandledError(this.describeMatcherError(hook.step, hook.matcherError), hook.testCaseId);
 	}
 
-	/**
-	 * Find the first unresolved hook matching `message`.
-	 *
-	 * @param testCaseId - When provided, only hooks owned by this test case
-	 *   (or persistent scenario-level hooks) are considered. Omit for
-	 *   inbound-driven dispatch where the originating test case is unknown.
-	 * @deprecated `dispatch()` gives all hooks of a message
-	 */
-	protected findMatchingHook(message: unknown, testCaseId?: string): Hook | null {
-		for (const hook of this.hooks.candidates(messageTypeOf(message), testCaseId)) {
-			if (hook.resolved || hook.taken || !this.matches(hook, message)) continue;
-			hook.callCount = (hook.callCount ?? 0) + 1;
-			return hook;
-		}
-		return null;
-	}
-
 	protected removeHook(hookId: string): void {
 		const hook = this.hooks.byId(hookId);
 		if (hook) this.hooks.remove(hook);

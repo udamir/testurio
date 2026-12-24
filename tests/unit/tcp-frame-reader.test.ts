@@ -2,9 +2,10 @@
  * Framing of the TCP protocol: the reader of a stream, and the options that choose the framing.
  */
 
-import { FrameReader, type FramingConfig, frameMessage, TcpProtocol, writeLength } from "@testurio/protocol-tcp";
+import { type FramingConfig, frameMessage, TcpProtocol, writeLength } from "@testurio/protocol-tcp";
 import type { Codec } from "testurio";
 import { describe, expect, it } from "vitest";
+import { FrameReader } from "../../packages/protocol-tcp/src/framing";
 
 type LengthField = 1 | 2 | 4 | 8;
 

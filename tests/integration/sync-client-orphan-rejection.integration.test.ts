@@ -16,7 +16,8 @@
  * will revisit the broader contract.
  */
 
-import { Client, type Component, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import type { Component } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
 

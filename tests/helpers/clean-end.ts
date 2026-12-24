@@ -1,4 +1,5 @@
-import type { Component, TestResult } from "testurio";
+import type { TestResult } from "testurio";
+import type { Component } from "testurio/internal";
 import { expect } from "vitest";
 
 /** After a run no component may be left running */

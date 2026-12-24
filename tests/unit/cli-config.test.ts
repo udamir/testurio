@@ -5,14 +5,16 @@ import {
 	buildSourcesFromInputs,
 	configSchema,
 	defineConfig,
-	detectSourceType,
 	expandDirectorySources,
-	OPENAPI_EXTENSIONS,
-	PROTO_EXTENSIONS,
 	resolveInputs,
 	resolveOutputPath,
-	SUPPORTED_EXTENSIONS,
 } from "@testurio/cli";
+import {
+	detectSourceType,
+	OPENAPI_EXTENSIONS,
+	PROTO_EXTENSIONS,
+	SUPPORTED_EXTENSIONS,
+} from "@testurio/cli/config/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const FIXTURES_DIR = path.resolve(__dirname, "../fixtures");

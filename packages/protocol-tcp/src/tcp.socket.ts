@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import type net from "node:net";
 import tls from "node:tls";
-import { toError } from "testurio";
-import { createError, describeValue } from "testurio/internal";
+import { createError, describeValue, toError } from "testurio/internal";
 import { FrameReader, type FramingConfig, frameMessage } from "./framing";
 import type { ISocket, TcpConnectionContext } from "./types";
 

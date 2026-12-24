@@ -6,8 +6,8 @@
  * - "serverMessage" for onEvent steps (events from backend)
  */
 
-import type { Step } from "testurio";
-import { AsyncServer, TestCaseBuilder } from "testurio";
+import { AsyncServer } from "testurio";
+import { type Step, TestCaseBuilder } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 import { WebSocketProtocol } from "../../packages/protocol-ws/src";
 

@@ -24,6 +24,6 @@
  * ```
  */
 
-export * from "./types";
-export * from "./ws.adapters";
-export * from "./ws.protocol";
+export type { WsConnectionContext, WsConnectParams, WsProtocolOptions, WsServiceDefinition } from "./types";
+export type { WsClientAdapter, WsServerAdapter } from "./ws.adapters";
+export { createWebSocketProtocol, WebSocketProtocol } from "./ws.protocol";

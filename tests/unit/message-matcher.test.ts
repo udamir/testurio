@@ -1,14 +1,13 @@
 /**
  * Hook Matching Tests
  *
- * Tests hook matching via BaseComponent.findMatchingHook using isMatch function
+ * Tests hook matching via BaseComponent.dispatch using isMatch function
  */
 
-import type { Handler, ITestCaseContext, Step } from "testurio";
-import { BaseComponent } from "testurio";
+import { BaseComponent, type Handler, type ITestCaseContext, type Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
-// Minimal test component with exposed findMatchingHook
+// Minimal test component with exposed dispatch
 class TestComponent extends BaseComponent {
 	protected async doStart(): Promise<void> {}
 	protected async doStop(): Promise<void> {}
@@ -50,7 +49,7 @@ class TestComponent extends BaseComponent {
 
 	// Expose protected method for testing
 	public testFindMatchingHook<T>(message: T) {
-		return this.findMatchingHook(message);
+		return this.dispatch(message).hooks[0] ?? null;
 	}
 }
 

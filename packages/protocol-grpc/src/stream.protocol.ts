@@ -43,8 +43,8 @@ import type {
 	ServerProtocolConfig,
 	UnknownFields,
 } from "testurio";
-import { BaseAsyncProtocol, DEFAULT_TIMEOUTS } from "testurio";
-import { checkOptions, checkSchemaMap, type OptionRules } from "testurio/internal";
+import { BaseAsyncProtocol } from "testurio";
+import { checkOptions, checkSchemaMap, DEFAULT_TIMEOUTS, type OptionRules } from "testurio/internal";
 import { checkFields } from "./message-checks";
 import { COMMON_RULES, checkName } from "./options";
 import { type GrpcMethodDefinition, type GrpcSchema, refuseUnary, SchemaRegistry } from "./schema-loader";

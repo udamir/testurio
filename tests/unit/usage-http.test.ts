@@ -2,7 +2,8 @@
  * Mistakes in the steps of Client and Server over HTTP, found where they are written.
  */
 
-import { Client, HttpProtocol, Server, TestCaseBuilder, TesturioError } from "testurio";
+import { Client, HttpProtocol, Server, TesturioError } from "testurio";
+import { TestCaseBuilder } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { call as callUntyped } from "../helpers/all-components";

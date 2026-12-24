@@ -174,18 +174,6 @@ export interface HttpRequestOptions extends SyncRequestOptions {
 }
 
 /**
- * HTTP protocol options (for client configuration)
- */
-export interface HttpOptions {
-	/** Base URL */
-	baseUrl?: string;
-	/** Request timeout in milliseconds */
-	timeout?: number;
-	/** Default headers */
-	headers?: HttpHeaders;
-}
-
-/**
  * HTTP Request type for sync protocols (runtime type)
  */
 export interface HttpRequest<TBody = unknown> {
@@ -263,65 +251,3 @@ export interface DefaultHttpOperations {
 export type HttpOperations<T = object> = {
 	[K in keyof T]: SyncOperation<HttpRequest, HttpResponse>;
 };
-
-/**
- * Check if protocol is in loose mode (using default operations)
- *
- * @template S - Service definition from protocol
- * @returns true if loose mode, false if strict mode
- *
- * Detection logic:
- * - If `string extends keyof S` is true, it means S has an index signature
- * - Index signature = loose mode (any string key is valid)
- * - Specific keys only = strict mode (only defined keys are valid)
- *
- * @example
- * ```typescript
- * type Loose = IsHttpLooseMode<DefaultHttpOperations>; // true
- * type Strict = IsHttpLooseMode<{ getUsers: {...} }>; // false
- * ```
- */
-export type IsHttpLooseMode<S> = string extends keyof S ? true : false;
-
-/**
- * Get valid operation ID type based on mode
- *
- * @template A - Protocol type
- * @returns string (loose mode) or keyof service (strict mode)
- *
- * @example
- * ```typescript
- * // Loose mode protocol
- * type LooseId = HttpOperationId<HttpProtocol>; // string
- *
- * // Strict mode protocol
- * type StrictId = HttpOperationId<HttpProtocol<MyApi>>; // "getUsers" | "createUser"
- * ```
- */
-export type HttpOperationId<S> = IsHttpLooseMode<S> extends true ? string : keyof S & string;
-
-/**
- * HTTP Protocol type marker
- *
- * Declares the types used by HttpProtocol for type inference.
- * Components use `$types` to extract request/response/service types.
- *
- * @template S - HTTP service definition (operation ID -> { request, response })
- *
- * @example
- * ```typescript
- * // HttpProtocol declares this internally:
- * declare readonly __types: HttpProtocolTypes<S>;
- *
- * // Components extract types via:
- * type Service = ProtocolService<HttpProtocol<MyService>>; // MyService
- * type Request = ExtractRequestData<HttpProtocol<MyService>, 'getUsers'>; // { method, path }
- * ```
- */
-export interface HttpProtocolTypes<S extends HttpOperations = HttpOperations> {
-	readonly request: HttpRequest;
-	readonly response: HttpResponse;
-	readonly options: HttpRequestOptions;
-	/** Service definition for type-safe operations */
-	readonly service: S;
-}

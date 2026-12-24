@@ -2,16 +2,8 @@
  * Handlers that work the same in every component.
  */
 
-import {
-	type Component,
-	Publisher,
-	type Step,
-	Subscriber,
-	TestScenario,
-	TesturioError,
-	testCase,
-	ValidationError,
-} from "testurio";
+import { Publisher, Subscriber, TestScenario, TesturioError, testCase, ValidationError } from "testurio";
+import type { Component, Step } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { type AnyHook, call, type Exchange, idleComponents, RECEIVERS } from "../helpers/all-components";

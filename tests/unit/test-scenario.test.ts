@@ -4,8 +4,9 @@
  * Tests for the new three-phase execution model TestScenario.
  */
 
-import type { Component, ITestCaseContext, Step, TestScenarioConfig } from "testurio";
+import type { TestScenarioConfig } from "testurio";
 import { scenario, TestScenario, testCase } from "testurio";
+import type { Component, ITestCaseContext, Step } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 
 /**

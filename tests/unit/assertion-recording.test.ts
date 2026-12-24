@@ -7,8 +7,8 @@
  * `TestStepResult.assertions` slot.
  */
 
-import type { AssertionResult, Step } from "testurio";
-import { recordAssertion } from "testurio";
+import type { AssertionResult } from "testurio";
+import { recordAssertion, type Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
 function makeStep(metadata?: Record<string, unknown>): Step {

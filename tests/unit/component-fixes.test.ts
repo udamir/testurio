@@ -6,8 +6,7 @@
  * - 5.3: Hook execution order (deterministic, all matching hooks)
  */
 
-import type { Handler, ITestCaseContext, Step } from "testurio";
-import { BaseComponent } from "testurio";
+import { BaseComponent, type Handler, type ITestCaseContext, type Step } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 
 /**
@@ -61,7 +60,7 @@ class TestComponent extends BaseComponent {
 
 	// Expose protected method for testing
 	public testFindMatchingHook<T>(message: T) {
-		return this.findMatchingHook(message);
+		return this.dispatch(message).hooks[0] ?? null;
 	}
 
 	public async testReceive<T>(message: T) {
@@ -70,7 +69,7 @@ class TestComponent extends BaseComponent {
 
 	// Execute handlers for a hook's step
 	public async testExecuteHookHandlers<T>(message: T) {
-		const hook = this.findMatchingHook(message);
+		const hook = this.dispatch(message).hooks[0];
 		if (!hook?.step) {
 			return message;
 		}

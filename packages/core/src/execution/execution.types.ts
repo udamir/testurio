@@ -16,55 +16,6 @@ import type { TestWarning } from "../errors/create-error";
 export type TestPhase = "init" | "before" | "test" | "after" | "stop";
 
 /**
- * Step types
- */
-export type StepType =
-	// Connection management
-	| "connect"
-	| "disconnect"
-	// Async protocol operations
-	| "sendMessage"
-	| "waitForMessage"
-	// Sync protocol operations
-	| "request"
-	| "onResponse"
-	| "waitForResponse"
-	// Utility operations
-	| "wait"
-	| "waitUntil"
-	| "assert"
-	// Hook registration (internal)
-	| "registerHook"
-	// Custom operations
-	| "custom";
-
-/**
- * Test step - represents a single action in the test flow
- */
-export interface TestStep {
-	id?: string;
-	type: StepType;
-	componentName?: string;
-	messageType?: string;
-	phase: TestPhase;
-	timeout?: number;
-	description?: string;
-	action: () => Promise<void> | void;
-	metadata?: Record<string, unknown>;
-}
-
-/**
- * Step execution context
- */
-export interface StepExecutionContext {
-	currentStep: TestStep;
-	totalSteps: number;
-	stepIndex: number;
-	testContext: Record<string, unknown>;
-	abortSignal?: AbortSignal;
-}
-
-/**
  * Step info for execution results.
  * Contains only the data needed for reporting, no action function.
  */
@@ -257,20 +208,3 @@ export interface TestResult {
 	/** Stack trace of the first of them */
 	stackTrace?: string;
 }
-
-/**
- * Test execution options
- */
-export interface TestExecutionOptions {
-	failFast?: boolean;
-	timeout?: number;
-	concurrency?: number;
-	retry?: number;
-	retryDelay?: number;
-	[key: string]: unknown;
-}
-
-/**
- * Test execution status
- */
-export type TestExecutionStatus = "pending" | "running" | "passed" | "failed" | "skipped" | "timeout" | "cancelled";

@@ -13,7 +13,8 @@ import {
 	RedisPubSubAdapter,
 	type RedisPubSubAdapterConfig,
 } from "@testurio/adapter-redis";
-import { type Component, DataSource, Publisher, Subscriber, scenario, type TestCaseBuilder, testCase } from "testurio";
+import { DataSource, Publisher, Subscriber, scenario, type TestCaseBuilder, testCase } from "testurio";
+import type { Component } from "testurio/internal";
 import { Probe } from "../../helpers/probe-component";
 
 export type QueueRunInput = {

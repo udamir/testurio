@@ -3,17 +3,13 @@
  */
 
 import { Duplex } from "node:stream";
-import {
-	GrpcSchema,
-	GrpcStreamProtocol,
-	GrpcStreamServerConnectionAdapter,
-	GrpcUnaryProtocol,
-	loadGrpcSchema,
-} from "@testurio/protocol-grpc";
+import { GrpcStreamProtocol, GrpcUnaryProtocol, loadGrpcSchema } from "@testurio/protocol-grpc";
 import type { DisconnectReason } from "testurio";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
 import * as protoLoader from "../../packages/protocol-grpc/node_modules/@grpc/proto-loader";
+import { GrpcSchema } from "../../packages/protocol-grpc/src/schema-loader";
+import { GrpcStreamServerConnectionAdapter } from "../../packages/protocol-grpc/src/stream.adapters";
 import { ANY_PORT, unaryClient, unaryOptions, unaryServer } from "../helpers/grpc-peers";
 import { runCase } from "../helpers/run-case";
 

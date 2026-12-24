@@ -17,7 +17,7 @@
  *   const pub = test.use(publisher);
  *   const sub = test.use(subscriber);
  *   pub.publish("events", { type: "user.created", userId: "123" });
- *   sub.waitMessage("events").assert((msg) => msg.payload?.type === "user.created");
+ *   sub.waitMessage("events").assert((msg) => msg.topic === "events");
  * });
  *
  * await new TestScenario({ name: "demo", components: [subscriber, publisher] }).run(tc);
@@ -25,6 +25,8 @@
  *
  * @example All test cases share one consumer group
  * ```typescript
+ * import { KafkaAdapter } from "@testurio/adapter-kafka";
+ *
  * const adapter = new KafkaAdapter({
  *   brokers: ["localhost:9092"],
  *   defaultSubscribeParams: { groupId: "shared-events", fromBeginning: true },

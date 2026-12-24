@@ -147,14 +147,10 @@ error: Orval failed to generate Zod schemas from OpenAPI spec.
 ```typescript
 import {
   defineConfig,
-  detectSourceType,
   resolveInputs,
   loadConfig,
   createCli,
   buildSourcesFromInputs,
   resolveOutputPath,
-  SUPPORTED_EXTENSIONS,
-  OPENAPI_EXTENSIONS,
-  PROTO_EXTENSIONS,
 } from '@testurio/cli';
 ```

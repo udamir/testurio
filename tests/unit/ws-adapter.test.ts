@@ -3,10 +3,11 @@
  */
 
 import { readFileSync } from "node:fs";
-import { WebSocketProtocol, WsClientAdapter } from "@testurio/protocol-ws";
+import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { type Codec, CodecError, type DisconnectReason, type Message } from "testurio";
 import { describe, expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
+import { WsClientAdapter } from "../../packages/protocol-ws/src/ws.adapters";
 import { connectAdapter, newConnection, openSocket, record, startWsServer } from "../helpers/ws-peers";
 
 const news = (n: number, text = ""): Message => ({ type: "news", payload: { n, text } });

@@ -6,8 +6,7 @@
  * duration badge.
  */
 
-import type { StepExecutionResult } from "testurio";
-import { toTestStepResult } from "testurio";
+import { type StepExecutionResult, toTestStepResult } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
 function makeExecutionResult(overrides: Partial<StepExecutionResult> = {}): StepExecutionResult {

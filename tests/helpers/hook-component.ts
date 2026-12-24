@@ -2,12 +2,14 @@
  * The hook matching of BaseComponent without a protocol. A message is `{ type, payload }`.
  */
 
-import type { Handler, ITestCaseContext, Step } from "testurio";
-import { BaseComponent } from "testurio";
 import {
+	BaseComponent,
 	type Dispatch,
 	type DispatchOptions,
+	type Handler,
 	type HookDecision,
+	type ITestCaseContext,
+	type Step,
 	type StepContext,
 	typedMatcher,
 } from "testurio/internal";

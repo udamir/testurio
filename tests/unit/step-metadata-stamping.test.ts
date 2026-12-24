@@ -6,10 +6,15 @@
  *   through the result projections.
  */
 
-import type { Component, Step, StepExecutionResult } from "testurio";
+import {
+	type Component,
+	type Step,
+	type StepExecutionResult,
+	stampMetadata,
+	toTestStepResult,
+} from "testurio/internal";
 // Re-import internal toTestStepResult — exported from testurio's index since
 // step-executor.ts re-exports it via the execution module.
-import { stampMetadata, toTestStepResult } from "testurio";
 import { describe, expect, it } from "vitest";
 
 const makeStep = (overrides: Partial<Step> = {}): Step =>

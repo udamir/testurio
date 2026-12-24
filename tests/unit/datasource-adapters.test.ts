@@ -5,8 +5,8 @@
 import { ClickHouseAdapter } from "@testurio/adapter-clickhouse";
 import { MongoAdapter } from "@testurio/adapter-mongo";
 import { PostgresAdapter } from "@testurio/adapter-pg";
-import { DataSource, type Step, scenario, type TestResult, TesturioError, testCase } from "testurio";
-import { connectionError, hideSecrets, secretsOf } from "testurio/internal";
+import { DataSource, scenario, type TestResult, TesturioError, testCase } from "testurio";
+import { connectionError, hideSecrets, type Step, secretsOf } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { errorOf } from "../helpers/clean-end";
 import { getFreePort } from "../helpers/free-port";

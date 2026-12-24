@@ -5,10 +5,9 @@
 import { createWarning, type TestWarning } from "../../errors/create-error";
 import { TesturioError } from "../../errors/testurio-error";
 import type { IBaseProtocol, MessageDirection } from "../../protocols/base";
-import { BaseComponent, messageTypeOf } from "./base.component";
+import { BaseComponent } from "./base.component";
 import type { PayloadMatcher } from "./base.types";
 import { createMessageMatcher } from "./base.utils";
-import type { Hook } from "./hook.types";
 import type { Step } from "./step.types";
 
 export abstract class ServiceComponent<
@@ -54,25 +53,6 @@ export abstract class ServiceComponent<
 		if (testCaseId) this.messageWarnings.delete(testCaseId);
 		else this.messageWarnings.clear();
 		return super.clearHooks(testCaseId);
-	}
-
-	// =========================================================================
-	// Hook Utilities
-	// =========================================================================
-
-	/**
-	 * Find all hooks matching `message`.
-	 *
-	 * @param testCaseId - When provided, only hooks owned by this test case
-	 *   (or persistent scenario-level hooks) are considered. Omit for
-	 *   inbound-driven dispatch where the originating test case is unknown.
-	 */
-	protected findAllMatchingHooks(message: unknown, testCaseId?: string): Hook[] {
-		const matching: Hook[] = [];
-		for (const hook of this.hooks.candidates(messageTypeOf(message), testCaseId)) {
-			if (this.matches(hook, message)) matching.push(hook);
-		}
-		return matching;
 	}
 
 	// =========================================================================

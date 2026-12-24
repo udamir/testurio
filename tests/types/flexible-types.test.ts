@@ -16,7 +16,7 @@ import type {
 	IsSyncLooseMode,
 	ProtocolService,
 	SyncOperationId,
-} from "testurio";
+} from "testurio/internal";
 import type { HttpProtocol } from "../../packages/core/src";
 import type {
 	ExtractClientResponse,
