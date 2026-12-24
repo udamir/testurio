@@ -14,9 +14,14 @@ import type { IsSyncLooseMode, ProtocolService, WithStatus } from "../../protoco
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
- * Uses $request phantom type from ISyncProtocol.
+ * Uses $request phantom type from ISyncProtocol. A protocol whose client may write a request in more
+ * ways than a hook gets it has the phantom type $clientRequest for them.
  */
-type ProtocolRawRequest<A> = A extends { $request: infer R } ? R : unknown;
+type ProtocolRawRequest<A> = A extends { readonly $clientRequest: infer C }
+	? C
+	: A extends { $request: infer R }
+		? R
+		: unknown;
 
 /**
  * Extract protocol's raw response type (for loose mode fallback).

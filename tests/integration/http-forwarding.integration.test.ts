@@ -203,7 +203,7 @@ describe("HTTP forwarding with a change", () => {
 			response: (message) => void responses.push(message),
 		});
 		await call({ ...JSON_BODY, port, path: "/p?q=1" });
-		expect(requests[0]).toMatchObject({ method: "POST", path: "/p", query: "q=1", body: { a: 1 } });
+		expect(requests[0]).toMatchObject({ method: "POST", path: "/p", query: { q: "1" }, body: { a: 1 } });
 		expect(responses[0]).toMatchObject({ code: 200, body: { a: 1 }, headers: { "content-encoding": "gzip" } });
 	});
 
@@ -222,7 +222,7 @@ describe("HTTP forwarding with a change", () => {
 		const { port, seen } = await setUp(undefined, {
 			request: ({ headers, ...rest }) => {
 				const { "x-old": _, ...kept } = headers ?? {};
-				return { ...rest, method: "PUT", path: "/other", query: "z=1", headers: { ...kept, "X-New": ["1", "2"] } };
+				return { ...rest, method: "PUT", path: "/other", query: { z: "1" }, headers: { ...kept, "X-New": ["1", "2"] } };
 			},
 		});
 		await call({ ...JSON_BODY, port, path: "/a?b", headers: { ...JSON_BODY.headers, "X-Old": "1", "X-Kept": "1" } });

@@ -22,7 +22,13 @@ import type {
 } from "../base";
 import { BaseSyncProtocol, DEFAULT_TIMEOUTS } from "../base";
 import { HttpClientAdapter, HttpServerAdapter } from "./http.adapters";
-import type { DefaultHttpOperations, HttpRequest, HttpResponse, TransformHttpService } from "./http.types";
+import type {
+	DefaultHttpOperations,
+	HttpRequest,
+	HttpRequestOptions,
+	HttpResponse,
+	TransformHttpService,
+} from "./http.types";
 import { checkAnswer, checkRequest, requestForSchema } from "./message-checks";
 import { createRouteMatcher, type Route, routeOfSchema } from "./routes";
 
@@ -89,6 +95,8 @@ export class HttpProtocol<S = never>
 	readonly needsRoute = true;
 	/** Phantom type of the route of a server hook: a schema can hold it, a service type is not there at runtime */
 	declare readonly $route: [S] extends [never] ? Route : S extends SyncSchemaInput ? Partial<Route> : Route;
+	/** Phantom type of what a client sends: its query is also a text or has other values than texts */
+	declare readonly $clientRequest: Omit<HttpRequest, "query"> & Pick<HttpRequestOptions, "query">;
 	override readonly schema?: SyncSchemaInput;
 
 	constructor(private options: HttpProtocolOptions<S> = {} as HttpProtocolOptions<S>) {

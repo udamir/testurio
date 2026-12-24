@@ -4,6 +4,7 @@
 
 import { createError } from "../../errors/create-error";
 import type { TesturioError } from "../../errors/testurio-error";
+import { NO_TLS, NOT_TRUSTED } from "../tls";
 
 export interface FailedRequest {
 	operation: string;
@@ -17,11 +18,6 @@ export interface FailedRequest {
 	/** A proxy sent the request to its backend */
 	isUpstream: boolean;
 }
-
-/** Codes of Node for a certificate that is not trusted */
-const NOT_TRUSTED = /SELF_SIGNED|UNABLE_TO_|^CERT_|ALTNAME_INVALID|HOSTNAME_MISMATCH/;
-/** OpenSSL reads the plain text of a server as a broken TLS record */
-const NO_TLS = /wrong version number|packet length too long/;
 
 function codeOf(cause: unknown): string | undefined {
 	if (typeof cause !== "object" || cause === null || !("code" in cause)) return undefined;

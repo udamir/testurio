@@ -35,8 +35,8 @@ function createPair() {
 	return { server, client, components: [server, client] };
 }
 
-const byId = (id: string) => ({ matcher: (request: HttpRequest) => request.query === `id=${id}` });
-const idOf = (request: HttpRequest) => ({ code: 200, body: { id: request.query?.slice(3) } });
+const byId = (id: string) => ({ matcher: (request: HttpRequest) => request.query?.id === id });
+const idOf = (request: HttpRequest) => ({ code: 200, body: { id: request.query?.id } });
 
 describe("all hooks of a request", () => {
 	it("T-HOK-07: onRequest() and waitRequest() of one route both get it", async () => {

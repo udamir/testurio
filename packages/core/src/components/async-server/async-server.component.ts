@@ -16,7 +16,6 @@
  * - A proxy sends every message on, unless a hook drops or answers it
  */
 
-import { setTimeout as delay } from "node:timers/promises";
 import { checkAddress, checkTls, isObject, required } from "../../errors/checks";
 import { createError, createWarning, type TestWarning } from "../../errors/create-error";
 import { addPlace } from "../../errors/place";
@@ -191,6 +190,16 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	get isProxy(): boolean {
 		return this._targetAddress !== undefined;
+	}
+
+	/** Refuse a reason of disconnect() that the protocol cannot send */
+	checkDisconnect(reason: DisconnectReason): void {
+		const invalid = this.protocol.checkDisconnect?.(reason);
+		if (!invalid) return;
+		const { part, expected, received, cause } = invalid;
+		const argument = part ? `reason.${part}` : "reason";
+		const details = { owner: describeComponent(this), method: "disconnect", argument, expected, received };
+		throw createError("ERR_INVALID_ARGUMENT", details, { cause });
 	}
 
 	/** Address on which the server listens. With port 0 it is known after the start, if the protocol tells it. */
@@ -846,18 +855,12 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				if (connection) this._links.set(params.linkId as string, step.testCaseId, connection);
 				return undefined;
 
-			case "delay": {
-				const ms = params.ms as number | (() => number);
-				await delay(typeof ms === "function" ? await this.callUser(step, "delay", ms) : ms, undefined, { signal });
-				return undefined;
-			}
-
 			case "onDisconnect":
 				await this.callUser(step, "handler", params.handler as () => void);
 				return undefined;
 
 			default:
-				return this.executeCommonHandler(handler, step, payload);
+				return this.executeCommonHandler(handler, step, payload, signal);
 		}
 	}
 

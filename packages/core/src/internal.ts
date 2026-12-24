@@ -89,6 +89,7 @@ export type {
 	WithFlexibleHeaders,
 	WithRequiredParams,
 } from "./protocols/http/http.types";
+export { NO_TLS, NOT_TRUSTED, serverTls } from "./protocols/tls";
 export { AssertionCollector } from "./recording/assertion-collector";
 export { createDeferred, type Deferred, generateId, toError } from "./utils";
 export type {

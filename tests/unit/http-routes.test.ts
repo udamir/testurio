@@ -39,7 +39,7 @@ describe("path templates", () => {
 	});
 
 	it("T-HTS-04: the method may be in lower case, the query is not part of the path", () => {
-		const request: HttpRequest = { method: "GET", path: "/users/42", query: "id=1" };
+		const request: HttpRequest = { method: "GET", path: "/users/42", query: { id: "1" } };
 		expect(matcherOf("get", "/users/{id}")("", request)).toBe(true);
 		expect(request.params).toEqual({ id: "42" });
 		expect(matcherOf("POST", "/users/{id}")("", request)).toBe(false);

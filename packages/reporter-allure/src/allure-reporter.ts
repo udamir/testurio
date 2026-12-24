@@ -5,6 +5,7 @@
  * Implements the TestReporter interface from Testurio core.
  */
 
+import type { FixtureResult } from "allure-js-commons";
 import type { EventRef, TestCaseResult, TestReporter, TestResult } from "testurio";
 import {
 	checkOptions,
@@ -14,7 +15,7 @@ import {
 	type OptionRules,
 	redactValue,
 } from "testurio/internal";
-import { convertTestCase, convertToContainer } from "./result-converter";
+import { convertStopError, convertTestCase, convertToContainer } from "./result-converter";
 import type { AllureReporterOptions } from "./types";
 import { FileSystemWriter } from "./writers/file-writer";
 import type { AllureWriter } from "./writers/writer";
@@ -27,6 +28,8 @@ interface RunState {
 	counts: Map<string, number>;
 	/** Number among the test cases with the same name, by the id of the test case */
 	indexes: Map<string, number>;
+	/** What failed after the test cases */
+	afters: FixtureResult[];
 }
 
 const text: OptionCheck = (owner, path, value) => {
@@ -45,7 +48,6 @@ const OPTION_RULES: OptionRules = {
 	labels: (owner, path, value) => {
 		if (!Array.isArray(value)) throw invalidOption(owner, path, "a list of { name, value }", value);
 	},
-	categories: text,
 	tmsUrlPattern: urlPattern,
 	issueUrlPattern: urlPattern,
 	defaultEpic: text,
@@ -114,7 +116,7 @@ export class AllureReporter implements TestReporter {
 	 * Called when test execution starts
 	 */
 	onStart({ scenario }: { name?: string; startTime: number } & Partial<EventRef>): void {
-		this.runs.set(scenario?.id, { testCaseUuids: [], counts: new Map(), indexes: new Map() });
+		this.runs.set(scenario?.id, { testCaseUuids: [], counts: new Map(), indexes: new Map(), afters: [] });
 		// The directory may be gone since the last run
 		if (!this.isCustomWriter && this.runs.size === 1) this.writer = undefined;
 	}
@@ -148,19 +150,21 @@ export class AllureReporter implements TestReporter {
 	 */
 	onComplete(result: TestResult & Partial<EventRef>): void {
 		const id = result.scenario?.id;
-		const testCaseUuids = this.runs.get(id)?.testCaseUuids ?? [];
+		const { testCaseUuids = [], afters } = this.runs.get(id) ?? {};
 		this.runs.delete(id);
 
 		const writer = this.getWriter();
-		writer.writeContainer(convertToContainer(result, testCaseUuids));
+		writer.writeContainer(convertToContainer(result, testCaseUuids, afters));
 		const { environmentInfo } = this.options;
 		if (environmentInfo) writer.writeEnvironment(redactValue(environmentInfo) as typeof environmentInfo);
 	}
 
 	/**
-	 * Called when an error occurs
+	 * Called for an error outside of the test cases. One of the start is in the result of every test case.
 	 */
-	onError(error: Error): void {
+	onError(error: Error, ref?: EventRef): void {
+		const run = this.runs.get(ref?.scenario.id);
+		if (run && run.testCaseUuids.length > 0) run.afters.push(convertStopError(error));
 		// Log error but don't throw - let other reporters continue
 		console.error(`[AllureReporter] Error: ${error.message}`);
 	}

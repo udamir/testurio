@@ -181,6 +181,14 @@ describe.skipIf(!isMongoDBAvailable())("MongoDB", () => {
 			config: { uri: `mongodb://${host}:${port}/?directConnection=true` },
 		}));
 	});
+
+	it("T-DS-12: connections that are opened while the network is dead do not hold up the end", async () => {
+		await endsOnDeadNetwork(getMongoDBConfig(), ({ host, port }) => ({
+			type: "mongodb",
+			config: { uri: `mongodb://${host}:${port}/?directConnection=true` },
+			queries: 5,
+		}));
+	});
 });
 
 describe.skipIf(!isClickHouseAvailable())("ClickHouse", () => {

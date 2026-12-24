@@ -460,6 +460,9 @@ export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnec
 	extends IBaseProtocol<M, IAsyncServerAdapter, IAsyncClientAdapter> {
 	/** Phantom type for connection parameters inference */
 	readonly $connectParams?: TConnectParams;
+
+	/** Find what is wrong with the reason that a server gives to `disconnect()`, when the test is declared */
+	checkDisconnect?(reason: DisconnectReason): InvalidPart | undefined;
 }
 
 /**

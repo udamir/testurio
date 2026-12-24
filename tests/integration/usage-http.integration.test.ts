@@ -4,11 +4,12 @@
 
 import * as http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import { Client, DataSource, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
 import { call, HOST, listen, startBackend } from "../helpers/http-peers";
 import { act, runCase } from "../helpers/run-case";
+import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 const G = { method: "GET", path: "/g" } as const;
 const local = (port: number) => ({ host: HOST, port });
@@ -200,6 +201,22 @@ describe("T-USE-65: components that do not run", () => {
 		const result = await scenario.run(testCase("t", (test) => act(test, () => server.address)));
 		expect(result.passed).toBe(false);
 		expect(result.error).toContain('Client "api" is not started (state: stopped)');
+	});
+
+	it("a DataSource before its start, and a step after its stop", async () => {
+		const db = new DataSource("db", { adapter: createFakeAdapter() });
+		expect(() => db.getClient()).toThrow(
+			expect.objectContaining({ code: "ERR_NOT_STARTED", details: expect.objectContaining({ state: "created" }) })
+		);
+		const scenario = new TestScenario({ name: "s", components: [db] });
+		scenario.stop((test) => {
+			act(test, () => db.stop());
+			test.use(db).exec("late", async (client) => client);
+		});
+		const result = await scenario.run(testCase("t", (test) => act(test, () => db.getClient())));
+		expect(result.passed).toBe(false);
+		expect(result.error).toContain('DataSource "db" is not started (state: stopped)');
+		expect(() => db.getClient()).toThrow(expect.objectContaining({ code: "ERR_NOT_STARTED" }));
 	});
 });
 

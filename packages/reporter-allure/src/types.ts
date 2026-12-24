@@ -17,9 +17,6 @@ export interface AllureReporterOptions {
 	/** Default labels for all tests */
 	labels?: Label[];
 
-	/** Categories definition file path */
-	categories?: string;
-
 	/** URL pattern for TMS links (use {id} placeholder) */
 	tmsUrlPattern?: string;
 

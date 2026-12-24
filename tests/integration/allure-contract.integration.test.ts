@@ -49,6 +49,16 @@ function reported(): Reported[] {
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+interface Container {
+	children: string[];
+	afters: Array<{ name: string; status: string; statusDetails: { message: string } }>;
+}
+
+function containers(): Container[] {
+	const names = fs.readdirSync(folder).filter((name) => name.endsWith("-container.json"));
+	return names.map((name) => JSON.parse(fs.readFileSync(path.join(folder, name), "utf-8")));
+}
+
 const statuses = () => Object.fromEntries(reported().map(({ name, status }) => [name, status]));
 
 /** Holds a port until the end of `use` */
@@ -226,5 +236,40 @@ describe("Allure files of a run", () => {
 			expect((await twice.run(first)).warnings).toEqual([]);
 			expect(fs.readdirSync(lost)).toHaveLength(2);
 		});
+	});
+
+	it("shows a failing stop() in the tear down", async () => {
+		const store = new DataSource("db", { adapter: createFakeAdapter() });
+		const result = await scenario({ name: "s", components: [store] })
+			.addReporter(allure())
+			.stop((test) => {
+				test.use(store).exec("remove the users", async () => {
+					throw new Error("table is locked");
+				});
+			})
+			.run(testCase("passes", (test) => test.use(store).exec("read", async () => 1)));
+
+		expect(result.passed).toBe(false);
+		expect(statuses()).toEqual({ passes: "passed" });
+		const [container] = containers();
+		expect(container.children).toEqual(reported().map(({ uuid }) => uuid));
+		expect(container.afters).toHaveLength(1);
+		expect(container.afters[0]).toMatchObject({ name: "stop()", status: "broken" });
+		expect(container.afters[0].statusDetails.message).toContain("table is locked");
+	});
+
+	it("has no tear down for an error of init(), which is in every test case", async () => {
+		const store = new DataSource("db", { adapter: createFakeAdapter() });
+		await scenario({ name: "s", components: [store] })
+			.addReporter(allure())
+			.init((test) => {
+				test.use(store).exec("add the users", async () => {
+					throw new Error("no such table");
+				});
+			})
+			.run(testCase("does not run", () => {}));
+
+		expect(statuses()).toEqual({ "does not run": "broken" });
+		expect(containers()[0].afters).toEqual([]);
 	});
 });

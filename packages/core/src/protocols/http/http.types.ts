@@ -185,8 +185,8 @@ export interface HttpRequest<TBody = unknown> {
 	params?: Record<string, string>;
 	/** Request headers (any string key, case-insensitive at runtime) */
 	headers?: HttpHeaders;
-	/** Query string (without leading ?) */
-	query?: string;
+	/** Values of the query, all as texts. A name that comes more than once has a list. */
+	query?: Record<string, string | string[]>;
 	/** Request body */
 	body?: TBody;
 }

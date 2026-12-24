@@ -10,6 +10,7 @@ import {
 	type TestResult as AllureTestResult,
 	type Attachment,
 	ContentType,
+	type FixtureResult,
 	type Label,
 	LabelName,
 	type Link,
@@ -314,9 +315,35 @@ export function convertTestCase(
 }
 
 /**
- * Convert TestResult to Allure TestResultContainer
+ * Convert an error of the scenario stop() or of the stop of a component. The report shows it in the tear
+ * down of every test case. Its texts hold no secrets.
  */
-export function convertToContainer(testResult: TestResult, testCaseUuids: string[]): TestResultContainer {
+export function convertStopError(error: Error): FixtureResult {
+	const time = Date.now();
+	const result: FixtureResult = {
+		name: "stop()",
+		status: Status.BROKEN,
+		statusDetails: { message: error.message, trace: error.stack },
+		stage: Stage.FINISHED,
+		start: time,
+		stop: time,
+		steps: [],
+		attachments: [],
+		parameters: [],
+	};
+	return redactValue(result) as FixtureResult;
+}
+
+/**
+ * Convert TestResult to Allure TestResultContainer
+ *
+ * @param afters - What failed after the test cases
+ */
+export function convertToContainer(
+	testResult: TestResult,
+	testCaseUuids: string[],
+	afters: FixtureResult[] = []
+): TestResultContainer {
 	const uuid = randomUUID();
 
 	return {
@@ -324,6 +351,6 @@ export function convertToContainer(testResult: TestResult, testCaseUuids: string
 		name: testResult.name,
 		children: testCaseUuids,
 		befores: [],
-		afters: [],
+		afters,
 	};
 }

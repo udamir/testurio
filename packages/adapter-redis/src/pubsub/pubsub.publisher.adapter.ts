@@ -6,8 +6,15 @@
 
 import type { Redis } from "ioredis";
 import type { Codec, IMQPublisherAdapter, PublishOptions, PublishResult } from "testurio";
-import { createError } from "testurio/internal";
+import { createError, withLimit } from "testurio/internal";
 import { commandFailure, isClosing, withoutSecrets } from "../connection";
+
+/** How long the server may take to answer (ms) */
+const ANSWER_LIMIT = 10_000;
+
+function inTime<T>(work: Promise<T>): Promise<T> {
+	return withLimit(work, ANSWER_LIMIT, () => new Error(`the server did not answer within ${ANSWER_LIMIT} ms`));
+}
 
 /**
  * Redis Pub/Sub publisher adapter implementation.
@@ -52,7 +59,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 		const wire = await this.encode(topic, payload, options);
 		this.checkOpen(topic);
 		try {
-			return { receivers: await this.redis.publish(topic, wire) };
+			return { receivers: await inTime(this.redis.publish(topic, wire)) };
 		} catch (cause) {
 			throw this.publishError(topic, cause);
 		}
@@ -74,7 +81,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 
 		let results: Awaited<ReturnType<typeof pipeline.exec>>;
 		try {
-			results = await pipeline.exec();
+			results = await inTime(pipeline.exec());
 		} catch (cause) {
 			throw this.publishError(topic, cause);
 		}

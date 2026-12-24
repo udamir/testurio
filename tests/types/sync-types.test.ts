@@ -42,6 +42,20 @@ describe("retry()", () => {
 	});
 });
 
+describe("query", () => {
+	it("a client writes a text or an object, a server hook gets an object of texts", () => {
+		const client = new Client("api", { protocol: new HttpProtocol(), targetAddress: address });
+		const api = client.createStepBuilder(context);
+		api.request("text", { ...G, query: "page=1" });
+		api.request("object", { ...G, query: { page: 1, tag: ["a", "b"] } });
+
+		const server = new Server("s", { protocol: new HttpProtocol(), listenAddress: address });
+		const hook = server.createStepBuilder(context).onRequest("g", G);
+		// @ts-expect-error a name can come more than once
+		hook.assert((request) => request.query?.tag.startsWith("a"));
+	});
+});
+
 describe("onRequest()", () => {
 	it("T-TYP-03: HTTP needs method and path, unless there is a schema", () => {
 		const request = z.object({ method: z.literal("GET"), path: z.literal("/g") });
@@ -52,7 +66,7 @@ describe("onRequest()", () => {
 
 		const loose = new Server("s", { protocol: new HttpProtocol(), listenAddress: address });
 		loose.createStepBuilder(context).onRequest("g", G);
-		loose.createStepBuilder(context).waitRequest("g", { ...G, matcher: ({ query }) => query === "" });
+		loose.createStepBuilder(context).waitRequest("g", { ...G, matcher: ({ query }) => query?.id === "1" });
 		const typed = new Server("s", { protocol: new HttpProtocol<Job>(), listenAddress: address });
 		expect(() => {
 			// @ts-expect-error no request could match it

@@ -255,7 +255,44 @@ describe("T-HTX-01: hooks of the proxy", () => {
 					seen = request;
 				}),
 		});
-		expect(seen).toMatchObject({ method: "POST", path: "/p", query: "q=1", body: { a: 1 }, headers: { "x-a": "1" } });
+		expect(seen).toMatchObject({
+			method: "POST",
+			path: "/p",
+			query: { q: "1" },
+			body: { a: 1 },
+			headers: { "x-a": "1" },
+		});
+	});
+
+	it("get the query as an object, and send it on as it came until they change it", async () => {
+		const queries: HttpRequest["query"][] = [];
+		const change: Record<string, (request: HttpRequest) => Partial<HttpRequest>> = {
+			"/body": () => ({ body: "new" }),
+			"/path": () => ({ path: "/other" }),
+			"/query": ({ query }) => ({ query: { ...query, x: "2 3" } }),
+			"/none": () => ({ query: undefined }),
+		};
+		const text = "a=1&a=2&x=%2F+&e";
+		await passes(
+			async ({ ask, seen }) => {
+				for (const path of Object.keys(change)) await ask({ path: `${path}?${text}` });
+				await ask({ path: "/body" });
+				const changed = "/query?a=1&a=2&x=2+3&e=";
+				expect(seen.map(({ url }) => url)).toEqual([`/body?${text}`, `/other?${text}`, changed, "/none", "/body"]);
+			},
+			{
+				hooks: (proxy) => {
+					for (const path of Object.keys(change)) {
+						proxy.onRequest(path, { method: "GET", path }).proxy((request) => {
+							queries.push(request.query);
+							return { ...request, ...change[path](request) };
+						});
+					}
+				},
+			}
+		);
+		expect(queries[0]).toEqual({ a: ["1", "2"], x: "/ ", e: "" });
+		expect(queries[4]).toEqual({});
 	});
 
 	it("H02, H03: change the request", () =>
@@ -273,7 +310,7 @@ describe("T-HTX-01: hooks of the proxy", () => {
 						...request,
 						method: "PUT",
 						path: "/other",
-						query: "z=1",
+						query: { z: "1" },
 						headers: { ...request.headers, "x-new": "1" },
 						body: { a: "ж longer" },
 					})),

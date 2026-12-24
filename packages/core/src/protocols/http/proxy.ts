@@ -15,7 +15,7 @@ import {
 	withoutHeaders,
 } from "./headers";
 import type { HttpHeaders, HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
-import { queryText } from "./query";
+import { queryText, queryValues } from "./query";
 import type { FullRequest, FullResponse, HeaderList } from "./wire.types";
 
 /** A message as it arrived */
@@ -36,7 +36,12 @@ const responses = new WeakMap<object, Original<FullResponse>>();
 
 export function parseRequest({ wire, plain }: Original<FullRequest>): HttpRequest {
 	const [path, query] = splitTarget(wire.target);
-	return { method: wire.method, path, query, ...parseContent(wire.headers, { body: wire.body, plain }) };
+	return {
+		method: wire.method,
+		path,
+		query: queryValues(query),
+		...parseContent(wire.headers, { body: wire.body, plain }),
+	};
 }
 
 export function parseResponse({ wire, plain }: Original<FullResponse>): HttpResponse {
@@ -113,10 +118,13 @@ export function requestToForward(received: HttpRequest, request: HttpRequestOpti
 	if (!original) return undefined;
 	const before = parseRequest(original);
 	const { wire } = original;
-	const isSameTarget = request.path === before.path && (request.query ?? "") === before.query;
+	const [, text] = splitTarget(wire.target);
+	const { path, query = {} } = request;
+	const isSameQuery = query === text || isDeepStrictEqual(query, before.query);
 	return {
 		method: request.method,
-		target: isSameTarget ? wire.target : targetOf(request),
+		// Written again, the same values can be other bytes
+		target: isSameQuery && path === before.path ? wire.target : targetOf({ path, query: isSameQuery ? text : query }),
 		...changeContent({ headers: forwardedHeaders(wire.headers), body: wire.body }, before, request),
 	};
 }

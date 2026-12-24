@@ -14,11 +14,12 @@
 import type {
 	AsyncSchemaInput,
 	ClientProtocolConfig,
+	DisconnectReason,
 	IAsyncClientAdapter,
 	IAsyncProtocol,
 	IAsyncServerAdapter,
 	InferAsyncMessages,
-	SchemaDefinition,
+	InvalidPart,
 	ServerProtocolConfig,
 } from "testurio";
 import { BaseAsyncProtocol } from "testurio";
@@ -30,6 +31,7 @@ import {
 	invalidOption,
 	type OptionRules,
 } from "testurio/internal";
+import { invalidClose } from "./ending";
 import type { WsConnectParams, WsProtocolOptions, WsServiceDefinition } from "./types";
 import { WsClientAdapter, WsServerAdapter } from "./ws.adapters";
 
@@ -107,16 +109,8 @@ export class WebSocketProtocol<S = never>
 		return this._options;
 	}
 
-	/**
-	 * Load JSON schema (optional for WebSocket)
-	 */
-	async loadSchema(schemaPath: string | string[]): Promise<SchemaDefinition> {
-		const paths = Array.isArray(schemaPath) ? schemaPath : [schemaPath];
-		return {
-			type: "json-schema",
-			content: { paths: paths.join(",") },
-			validate: true,
-		};
+	checkDisconnect(reason: DisconnectReason): InvalidPart | undefined {
+		return invalidClose(reason);
 	}
 
 	/**

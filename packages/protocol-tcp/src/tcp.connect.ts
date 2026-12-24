@@ -5,7 +5,7 @@
 import net from "node:net";
 import tls from "node:tls";
 import type { TlsConfig } from "testurio";
-import { connectFailure, createError, formatAddress } from "testurio/internal";
+import { connectFailure, createError, formatAddress, NO_TLS, NOT_TRUSTED } from "testurio/internal";
 import { TcpSocket, type TcpSocketCallbacks, type TcpSocketConfig } from "./tcp.socket";
 
 export interface ConnectTarget {
@@ -16,11 +16,6 @@ export interface ConnectTarget {
 	/** Without it the connection is not encrypted */
 	tls?: TlsConfig;
 }
-
-/** Codes of Node for a certificate that is not trusted */
-const NOT_TRUSTED = /SELF_SIGNED|UNABLE_TO_|^CERT_|ALTNAME_INVALID|HOSTNAME_MISMATCH/;
-/** OpenSSL reads the plain text of a server as a broken TLS record */
-const NO_TLS = /wrong version number|packet length too long/;
 
 /** @returns The connection, once messages can be sent: with TLS that is after the handshake. */
 export function connectSocket(

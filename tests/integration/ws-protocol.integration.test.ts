@@ -456,7 +456,7 @@ describe("endings", () => {
 		expect(errorOf(result)).toContain("the connection broke without a close frame (1006)");
 	});
 
-	it("T-WS-07: a wrong code fails its step", async () => {
+	it("T-WS-07: a wrong code fails its test case where it is declared", async () => {
 		const server = newServer();
 		const client = newClient(server);
 		const result = await runCase([server, client], (test) => {
@@ -464,7 +464,9 @@ describe("endings", () => {
 			test.use(client).connect();
 			test.use(server).disconnect("l", { code: 1005 });
 		});
-		expect(result.failure).toMatchObject({ code: "ERR_INVALID_ARGUMENT", component: "srv" });
+		expect(result.failure).toMatchObject({ code: "ERR_INVALID_ARGUMENT", status: "broken" });
+		expect(result.failure?.step).toBeUndefined();
+		expect(result.error).toContain('AsyncServer "srv"');
 	});
 
 	it("T-WS-08: a client that never answers does not hold up the stop", async () => {

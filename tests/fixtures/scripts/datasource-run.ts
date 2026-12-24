@@ -14,6 +14,8 @@ export type DataSourceRunInput = {
 	runs?: number;
 	/** Called after the first query of a run. The next one gets 200 ms. */
 	freezeUrl?: string;
+	/** MongoDB: queries at the same time after that. All but one of them open a connection. */
+	queries?: number;
 } & (
 	| { type: "postgres"; config: PostgresAdapterConfig }
 	| { type: "mongodb"; config: MongoAdapterConfig }
@@ -38,7 +40,10 @@ export interface DataSourceRunOutput {
 const input: DataSourceRunInput = JSON.parse(process.argv[2]);
 const { freezeUrl } = input;
 
-function createDatabase(): { component: Component; ping: (test: TestCaseBuilder) => DataSourceHookBuilder } {
+function createDatabase(): {
+	component: Component;
+	ping: (test: TestCaseBuilder, queries?: number) => DataSourceHookBuilder;
+} {
 	switch (input.type) {
 		case "postgres": {
 			const component = new DataSource("db", { adapter: new PostgresAdapter(input.config) });
@@ -46,7 +51,11 @@ function createDatabase(): { component: Component; ping: (test: TestCaseBuilder)
 		}
 		case "mongodb": {
 			const component = new DataSource("db", { adapter: new MongoAdapter(input.config) });
-			return { component, ping: (test) => test.use(component).exec("ping", (db) => db.command({ ping: 1 })) };
+			const ping = (test: TestCaseBuilder, queries = 1) =>
+				test
+					.use(component)
+					.exec("ping", (db) => Promise.all(Array.from({ length: queries }, () => db.command({ ping: 1 }))));
+			return { component, ping };
 		}
 		case "clickhouse": {
 			const component = new DataSource("db", { adapter: new ClickHouseAdapter(input.config) });
@@ -87,7 +96,7 @@ async function main(): Promise<void> {
 					test.use(network).exec("freeze", async () => {
 						await fetch(freezeUrl, { headers: { connection: "close" } });
 					});
-					ping(test).timeout(200);
+					ping(test, input.queries).timeout(200);
 				})
 			)
 		);

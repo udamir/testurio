@@ -337,6 +337,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 */
 	disconnect(linkId: string, reason?: DisconnectReason): void {
 		this.argumentsOf("disconnect").name("linkId", linkId);
+		if (reason) (this.component as AsyncServer<P>).checkDisconnect(reason);
 		this.registerStep({
 			type: "disconnect",
 			description: `Disconnect ${linkId}`,
