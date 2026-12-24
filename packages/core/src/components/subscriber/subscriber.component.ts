@@ -225,7 +225,8 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 
 		const hook = this.findMatchingHookForTestCase(testCaseId, topic, message);
 		if (!hook?.step) {
-			return; // No matching hook in this TC's scope — ignore.
+			this.noteUnmatched(topic, testCaseId);
+			return;
 		}
 
 		// Stamp incoming message for the reporter. For `waitMessage` the wait

@@ -21,6 +21,8 @@ import type { AssertionResult, StepExecutionResult, StepInfo, TestStepResult } f
 export interface StepExecutionOptions {
 	/** Stop execution on first failure */
 	failFast?: boolean;
+	/** Index of the first `after()` step: these steps run also when an earlier step failed */
+	cleanupFrom?: number;
 	/** Default timeout for steps (ms) */
 	timeout?: number;
 	/** Abort signal for cancellation */
@@ -60,6 +62,8 @@ export async function executeSteps(
 	const results: StepExecutionResult[] = [];
 	const components = new Set<Component>(steps.map((s) => s.component));
 	const failFast = options?.failFast !== false; // Default true
+	const cleanupFrom = options?.cleanupFrom ?? steps.length;
+	let failed = false;
 
 	try {
 		// =========================================================================
@@ -83,6 +87,8 @@ export async function executeSteps(
 		// PHASE 2: Execute steps in order
 		// =========================================================================
 		for (let i = 0; i < steps.length; i++) {
+			if (failed && failFast && i < cleanupFrom) continue;
+
 			const step = steps[i];
 			const startTime = Date.now();
 
@@ -122,10 +128,7 @@ export async function executeSteps(
 				};
 				results.push(result);
 				options?.onStepComplete?.(result, i);
-
-				if (failFast) {
-					break;
-				}
+				failed = true;
 			}
 		}
 	} finally {

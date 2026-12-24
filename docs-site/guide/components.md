@@ -142,7 +142,7 @@ const ws = new AsyncClient('ws-client', {
 | `onEvent(messageType)`             | hook   | Register a non-blocking event handler                           |
 | `waitEvent(messageType, options?)` | wait   | Block until event arrives                                       |
 | `onDisconnect()`                   | hook   | Handle the end of the connection, before or after this step     |
-| `waitDisconnect()`                 | wait   | Block until connection closes                                   |
+| `waitDisconnect({ matcher? })`     | wait   | Block until connection closes; with a matcher in any order      |
 
 ```typescript
 const tc = testCase('ping pong', (test) => {
@@ -197,10 +197,11 @@ stream.onDisconnect().assert('refused', (reason) => reason.code === status.UNAUT
 ```
 
 - `waitDisconnect()` requires the ending while the step waits.
+- `waitDisconnect({ matcher })` requires an ending that the matcher accepts, before or after the step started.
 - `onDisconnect()` works before or after the ending, but does not fail when the connection stays open. If the connection ends after the step, a failing assertion reports only its name.
 - Without either, a gRPC stream that ends with a status other than `OK` fails the test case.
 
-Use one test case per connection: the first ending resolves all `waitDisconnect()` steps of that client and rejects its `waitEvent()` steps, including later ones.
+An ending rejects the `waitEvent()` that runs at that moment, and one that starts before the next `connect()`. The waits of later steps go on with the next connection, so "refused, connect again, `waitEvent()`" works in one test case. The first ending resolves all `waitDisconnect()` steps without a matcher: give each step a matcher for its own ending, or use one test case per connection.
 
 ### Reconnection
 
@@ -316,7 +317,8 @@ const wsMock = new AsyncServer('ws-server', {
 | `waitEvent(eventType, options?)`        | wait   | Block until backend event arrives (proxy mode) |
 | `sendEvent(linkId, eventType, payload)` | action | Send event to linked connection                |
 | `broadcast(eventType, payload)`         | action | Send event to all connections                  |
-| `disconnect(linkId)`                    | action | Disconnect a linked connection                 |
+| `disconnect(linkId, reason?)`           | action | Disconnect a linked connection, with a reason (`code`, `message`) where the protocol sends one |
+| `onBackendDisconnect({ matcher? })`     | hook   | Expect that the backend ends connections with an error (proxy mode) |
 | `onDisconnect(linkId, handler)`         | hook   | Handle linked connection disconnect            |
 | `waitDisconnect(linkId)`                | wait   | Block until client disconnects                 |
 

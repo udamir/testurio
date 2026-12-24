@@ -12,7 +12,12 @@ import type { DisconnectReason, IAsyncClientAdapter, IAsyncServerAdapter, Messag
 import { generateId } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { extractGrpcMetadata } from "./metadata";
-import type { GrpcClientMethods, GrpcStreamClientMethod } from "./types";
+import type {
+	GrpcClientMethods,
+	GrpcConnectionContext,
+	GrpcStreamClientMethod,
+	GrpcStreamConnectParams,
+} from "./types";
 
 // =============================================================================
 // Message Type Extraction Helper
@@ -62,11 +67,14 @@ function extractMessageType(data: unknown, fallback: string): string {
  * Implements IAsyncClientAdapter to represent the connected client
  * from the server's perspective.
  */
-export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
+export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter<GrpcConnectionContext> {
 	readonly id: string;
+	readonly context: GrpcConnectionContext;
+	readonly forwardParams: GrpcStreamConnectParams;
 	private call: grpc.ServerDuplexStream<unknown, unknown>;
 	private methodName: string;
 	private _connected: boolean;
+	private closing = false;
 
 	private messageHandler?: (message: Message) => void;
 	private closeHandler?: () => void;
@@ -75,6 +83,10 @@ export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
 	constructor(call: grpc.ServerDuplexStream<unknown, unknown>, id: string, methodName: string) {
 		this.call = call;
 		this.id = id;
+		this.context = { metadata: extractGrpcMetadata(call.metadata) };
+		// Unchanged, with binary values and repeated names; the proxy has its own user agent
+		const { "user-agent": _userAgent, ...metadata } = call.metadata.toJSON();
+		this.forwardParams = { metadata };
 		this.methodName = methodName;
 		this._connected = true;
 
@@ -83,6 +95,8 @@ export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
 
 	private setupEventHandlers(): void {
 		this.call.on("data", (data: unknown) => {
+			// Sent by the client before it saw the status
+			if (this.closing) return;
 			const messageType = extractMessageType(data, this.methodName);
 			const traceId = generateId(messageType);
 
@@ -95,12 +109,11 @@ export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
 			this.messageHandler?.(message);
 		});
 
-		this.call.on("end", () => {
-			this._connected = false;
-			this.closeHandler?.();
-		});
+		this.call.on("end", () => this.handleEnd());
 
+		// Also emitted by close() with a status, which is no error
 		this.call.on("error", (err) => {
+			if (this.closing) return;
 			this._connected = false;
 			this.errorHandler?.(err);
 		});
@@ -140,9 +153,25 @@ export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
 		});
 	}
 
-	async close(): Promise<void> {
-		this.call.end();
+	async close({ error, ...reason }: DisconnectReason = {}): Promise<void> {
+		const code = reason.code ?? (error ? grpc.status.INTERNAL : grpc.status.OK);
+		const message = reason.message ?? error?.message ?? "";
+		if (code === grpc.status.OK) {
+			this.call.end();
+			this._connected = false;
+			return;
+		}
+		if (this.closing) return;
+		this.closing = true;
+		// How @grpc/grpc-js ends a call with a status
+		this.call.emit("error", Object.assign(new Error(message), { code, details: message }));
+		this.handleEnd();
+	}
+
+	private handleEnd(): void {
 		this._connected = false;
+		this.closeHandler?.();
+		this.closeHandler = undefined;
 	}
 
 	get isConnected(): boolean {
@@ -232,8 +261,6 @@ export class GrpcStreamServerAdapter implements IAsyncServerAdapter {
 
 	private createBidiStreamHandler(methodName: string): grpc.handleBidiStreamingCall<unknown, unknown> {
 		return (call) => {
-			extractGrpcMetadata(call.metadata);
-
 			const connId = `grpc-server-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 			// Use GrpcStreamServerConnectionAdapter - no unsafe cast needed
@@ -333,7 +360,7 @@ export class GrpcStreamClientAdapter implements IAsyncClientAdapter {
 		ServiceClient: grpc.ServiceClientConstructor,
 		methodName: string,
 		tls?: TlsConfig,
-		metadata?: Record<string, string | string[]>
+		metadata?: GrpcStreamConnectParams["metadata"]
 	): Promise<GrpcStreamClientAdapter> {
 		const credentials = createClientCredentials(tls);
 		const client = new ServiceClient(`${host}:${port}`, credentials);

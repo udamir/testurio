@@ -20,7 +20,12 @@
  * - All execution logic is in the Component
  */
 
-import type { AsyncClientMessageType, AsyncServerMessageType, IAsyncProtocol } from "../../protocols/base";
+import type {
+	AsyncClientMessageType,
+	AsyncServerMessageType,
+	DisconnectReason,
+	IAsyncProtocol,
+} from "../../protocols/base";
 import type { ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
 import type { AsyncServer } from "./async-server.component";
@@ -126,6 +131,31 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		// Register the disconnect handler with the component
 		const component = this.component as AsyncServer<P>;
 		component.registerDisconnectHandler(linkId, handler);
+	}
+
+	/**
+	 * Expect that the backend of a proxy ends connections with an error (NON-STRICT).
+	 *
+	 * Without it, such an ending fails the test case, unless a disconnect hook of an AsyncClient
+	 * behind the proxy expects it. The client of the proxy sees the ending in both cases.
+	 * Covers any number of endings, and does not fail when none comes.
+	 *
+	 * @param options.matcher - Expect only an ending with this reason
+	 *
+	 * @example
+	 * ```typescript
+	 * // The program under test is the client; the backend may refuse it
+	 * proxy.onBackendDisconnect({ matcher: ({ code }) => code === status.UNAVAILABLE });
+	 * ```
+	 */
+	onBackendDisconnect(options?: { matcher?: (reason: DisconnectReason) => boolean }): void {
+		this.registerStep({
+			type: "onBackendDisconnect",
+			description: "Expect the backend to end connections",
+			params: { matcher: options?.matcher },
+			handlers: [],
+			mode: "hook",
+		});
 	}
 
 	/**
@@ -269,13 +299,20 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * Disconnect a specific linked connection.
 	 *
 	 * @param linkId - The link ID to disconnect
+	 * @param reason - What the client shall see, for protocols that can send it
+	 *
+	 * @example
+	 * ```typescript
+	 * srv.disconnect("client1", { code: status.UNAVAILABLE, message: "server stops" });
+	 * ```
 	 */
-	disconnect(linkId: string): void {
+	disconnect(linkId: string, reason?: DisconnectReason): void {
 		this.registerStep({
 			type: "disconnect",
 			description: `Disconnect ${linkId}`,
 			params: {
 				linkId,
+				reason,
 			},
 			handlers: [],
 			mode: "action",

@@ -131,7 +131,29 @@ stream
   .assert('UNAVAILABLE', (reason) => reason.code === status.UNAVAILABLE);
 ```
 
-Without a disconnect hook, a status other than `OK` fails the test case. Behind an `AsyncServer` proxy, such a status of the backend always fails it.
+Without a disconnect hook, a status other than `OK` fails the test case.
+
+An `AsyncServer` ends a stream with a chosen status: `server.disconnect('link', { code: status.UNAVAILABLE, message: 'server stops' })`.
+
+### Proxy
+
+An `AsyncServer` proxy opens the backend stream with the metadata of its client, and ends the stream of the client with the final status of the backend, after the events before it. A status other than `OK` fails the test case, unless a disconnect hook of an `AsyncClient` that is connected to the proxy expects it. For any other client, for example the program under test, `onBackendDisconnect()` of the proxy names the endings that are expected:
+
+```typescript
+test.use(proxy).onBackendDisconnect({ matcher: ({ code }) => code === status.UNAVAILABLE });
+```
+
+It covers any number of endings and does not fail when none comes. The client sees the status in every case.
+
+### Telling Connections Apart
+
+The matcher of `onConnection()` and `waitConnection()` receives the metadata of the call (names in lower case):
+
+```typescript
+server.onConnection('first', {
+  matcher: (context) => (context as GrpcConnectionContext).metadata['client-id'] === 'c-1',
+});
+```
 
 ## Typing Modes
 

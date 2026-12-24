@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-24
+
+### Added
+
+- **`AsyncClient.waitDisconnect({ matcher })`** waits for an ending with a given reason, before or after the step started.
+
+- **`AsyncServer.disconnect(linkId, { code, message })`** ends a connection with a chosen reason. gRPC streams send it as the status; WebSocket and TCP ignore it.
+
+- **`targetAddress` of an `AsyncServer` can be a function** that chooses the backend for each client connection, or refuses the client with a reason. For gRPC streams it receives the metadata of the client.
+
+- **`AsyncServer.onBackendDisconnect({ matcher? })`** expects that the backend of a proxy ends connections with an error.
+
+### Changed
+
+- **A gRPC stream proxy passes on the metadata of the client and the final status of the backend**, instead of no metadata and `OK`.
+
+- **A failed ending of the backend no longer fails a test case when it is expected**: by a disconnect hook of the `AsyncClient` behind the proxy, or by `onBackendDisconnect()`.
+
+- **Clearer errors.** A wait step that runs out of time names the component, the step and the messages that arrived without a matching hook. A failed test case also reports the errors outside of its steps, for example the failed assertion of a mock.
+
+### Fixed
+
+- **The steps of `testCase().after()` run also when an earlier step failed.** They were skipped, so a failed test case never cleaned up.
+
+- **`onConnection()` and `waitConnection()` of a gRPC stream server pass `{ metadata }` to the matcher**, as documented. It always got `undefined`.
+
+- **`waitEvent()` works after a reconnect in the same test case.** The end of a connection removed the waits of all later steps.
+
+- **A proxy ends the connection of the client only after the events before the ending were passed on.**
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

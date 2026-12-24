@@ -115,6 +115,8 @@ const tc = testCase('my test', (test) => {
   });
 ```
 
+The steps of `after` run also when an earlier step failed, and each of them is tried. The error of the test case is always the first one.
+
 ## Component Shutdown
 
 Components stop in reverse order:

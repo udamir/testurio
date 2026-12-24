@@ -183,7 +183,7 @@ new AsyncClient(name: string, options: AsyncClientOptions)
 | `waitEvent(messageType, options?)`         | wait   | Block until event arrives                                               |
 | `disconnect()`                             | action | Close the connection                                                    |
 | `onDisconnect()`                           | hook   | Handle the end of the connection, before or after this step             |
-| `waitDisconnect()`                         | wait   | Block until connection closes                                           |
+| `waitDisconnect({ matcher? })`             | wait   | Block until connection closes; with a matcher in any order              |
 
 ### DisconnectReason
 
@@ -222,7 +222,8 @@ new AsyncServer(name: string, options: AsyncServerOptions)
 | `waitEvent(eventType, options?)`        | wait   | Block until backend event arrives (proxy mode) |
 | `sendEvent(linkId, eventType, payload)` | action | Send event to linked connection                |
 | `broadcast(eventType, payload)`         | action | Send event to all connections                  |
-| `disconnect(linkId)`                    | action | Disconnect a linked connection                 |
+| `disconnect(linkId, reason?)`           | action | Disconnect a linked connection, with a reason (`code`, `message`) where the protocol sends one |
+| `onBackendDisconnect({ matcher? })`     | hook   | Expect that the backend ends connections with an error (proxy mode) |
 | `onDisconnect(linkId, handler)`         | hook   | Handle linked connection disconnect            |
 | `waitDisconnect(linkId)`                | wait   | Block until client disconnects                 |
 

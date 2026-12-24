@@ -107,13 +107,18 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * client.sendMessage("Logout", {});
 	 * client.waitDisconnect().timeout(1000).assert((reason) => reason.code === status.UNAVAILABLE);
 	 * ```
+	 *
+	 * @param options.matcher - Accept only an ending with this reason. As for waitEvent(), the
+	 *   strict ordering check is then off: an ending before the step started is accepted too.
 	 */
-	waitDisconnect(): AsyncClientHookBuilder<DisconnectReason> {
+	waitDisconnect(options?: {
+		matcher?: (reason: DisconnectReason) => boolean;
+	}): AsyncClientHookBuilder<DisconnectReason> {
 		return this.registerStep(
 			{
 				type: "waitDisconnect",
 				description: `Wait for disconnection`,
-				params: {},
+				params: { matcher: options?.matcher },
 				handlers: [],
 				mode: "wait",
 			},

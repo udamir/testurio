@@ -8,7 +8,7 @@
  */
 
 import { createDeferred, generateId } from "../../utils";
-import type { Component, ComponentState, ITestCaseContext } from "./base.types";
+import type { Component, ComponentState, ITestCaseContext, UnhandledError } from "./base.types";
 import type { Hook } from "./hook.types";
 import type { Handler, Step } from "./step.types";
 
@@ -21,7 +21,9 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * attribute errors to the originating TC. Single-arg `trackUnhandledError`
 	 * calls store `testCaseId: undefined` (scenario-level error).
 	 */
-	protected unhandledErrors: { error: Error; testCaseId?: string }[] = [];
+	protected unhandledErrors: UnhandledError[] = [];
+	/** Messages without a matching hook for each test case: type -> number, for the text of a timeout */
+	private readonly unmatched = new Map<string | undefined, Map<string, number>>();
 
 	constructor(name: string) {
 		this.name = name;
@@ -132,7 +134,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * Get unhandled errors with their originating test case id (if any).
 	 * v5.5 — used by `TestScenario` to attribute per-TC errors to the right TC.
 	 */
-	getUnhandledErrorEntries(): ReadonlyArray<{ error: Error; testCaseId?: string }> {
+	getUnhandledErrorEntries(): ReadonlyArray<UnhandledError> {
 		return [...this.unhandledErrors];
 	}
 
@@ -194,8 +196,10 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	clearHooks(testCaseId?: string): void | Promise<void> {
 		if (testCaseId) {
 			this.hooks = this.hooks.filter((hook) => hook.persistent || hook.testCaseId !== testCaseId);
+			this.unmatched.delete(testCaseId);
 		} else {
 			this.hooks = [];
+			this.unmatched.clear();
 		}
 	}
 
@@ -319,14 +323,36 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			throw new Error(`Hook ${hook.id} has no pending`);
 		}
 
-		return Promise.race([
-			hook.pending.promise,
-			new Promise<never>((_, reject) => {
-				setTimeout(() => {
-					reject(new Error(`Timeout waiting for hook ${hook.id} (${timeout}ms)`));
-				}, timeout);
-			}),
-		]);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const expired = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error(this.describeTimeout(hook, timeout))), timeout);
+		});
+
+		try {
+			return await Promise.race([hook.pending.promise, expired]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	private describeTimeout(hook: Hook, timeout: number): string {
+		const waitedFor = `${this.name}: ${hook.step.description ?? hook.step.type}`;
+		const others = [...(this.unmatched.get(hook.testCaseId) ?? [])]
+			.map(([type, count]) => `${type} (${count})`)
+			.join(", ");
+		return `Timeout after ${timeout}ms: ${waitedFor}${others && `. Arrived without a matching hook: ${others}`}`;
+	}
+
+	/**
+	 * Remember a message that no hook took, to name it when a wait step runs out of time.
+	 * Without a known test case it is noted for every one that waits for something.
+	 */
+	protected noteUnmatched(messageType: string, testCaseId?: string): void {
+		const testCaseIds = testCaseId === undefined ? this.hooks.map((hook) => hook.testCaseId) : [testCaseId];
+		for (const id of new Set(testCaseIds)) {
+			const counts = this.unmatched.get(id) ?? new Map<string, number>();
+			this.unmatched.set(id, counts.set(messageType, (counts.get(messageType) ?? 0) + 1));
+		}
 	}
 
 	/**
