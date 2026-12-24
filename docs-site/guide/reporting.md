@@ -70,7 +70,7 @@ new AllureReporter({
 
 ### Per-Step Request/Response Payloads (`includePayloads`)
 
-When `includePayloads` is set, the Allure reporter writes each step's recorded request and response payloads as `application/json` attachments. The Allure 3.x HTML report's built-in JSON viewer prettifies, syntax-highlights, and folds them on click. **Payloads come from each component's `step.metadata`** — populated by the framework during `executeStep` — so this works regardless of whether `TestScenario({ recording: true })` is enabled.
+When `includePayloads` is set, the Allure reporter writes each step's recorded request and response payloads as `application/json` attachments. The Allure 3.x HTML report's built-in JSON viewer prettifies, syntax-highlights, and folds them on click. **Payloads come from each component's `step.metadata`** — populated by the framework during `executeStep`.
 
 | Mode | Effect |
 |------|--------|
@@ -96,8 +96,6 @@ When `includePayloads` is set, the Allure reporter writes each step's recorded r
 | `DataSource` | `exec` | `request` (description or `callback.toString()`) + `response` (callback result) |
 
 Steps without a payload (e.g. `assert`, `wait`, `disconnect`) produce no attachments — only the standard `component` parameter.
-
-> **Note:** `Interaction` recording (`TestScenario({ recording: true })`) is a separate facility that populates `TestResult.interactions`. The reporter's `includePayloads` does **not** depend on it.
 
 ### Per-Step Duration
 

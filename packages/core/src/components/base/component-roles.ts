@@ -82,6 +82,8 @@ export function findProxyLoop(components: Iterable<Component>): UsageError | und
 	return undefined;
 }
 
+export function formatAddress(address: Address): string;
+export function formatAddress(address: Address | undefined): string | undefined;
 export function formatAddress(address: Address | undefined): string | undefined {
 	return address && `${address.host.includes(":") ? `[${address.host}]` : address.host}:${address.port}`;
 }

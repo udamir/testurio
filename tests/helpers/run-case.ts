@@ -3,9 +3,7 @@
  */
 
 import {
-	type Component,
 	DataSource,
-	generateId,
 	type TestCaseBuilder,
 	type TestCaseResult,
 	type TestResult,
@@ -13,6 +11,7 @@ import {
 	type TestScenarioConfig,
 	testCase,
 } from "testurio";
+import { type Component, generateId } from "testurio/internal";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 type Build = (test: TestCaseBuilder) => void;

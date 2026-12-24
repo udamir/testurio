@@ -8,7 +8,8 @@ import { inspect } from "node:util";
 import { ClickHouseAdapter, type ClickHouseAdapterConfig } from "@testurio/adapter-clickhouse";
 import { MongoAdapter, type MongoAdapterConfig } from "@testurio/adapter-mongo";
 import { PostgresAdapter, type PostgresAdapterConfig } from "@testurio/adapter-pg";
-import { type Address, type Component, DataSource, scenario, type TestCaseBuilder, testCase } from "testurio";
+import { type Address, DataSource, scenario, type TestCaseBuilder, testCase } from "testurio";
+import type { Component } from "testurio/internal";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
 	getClickHouseConfig,
@@ -178,6 +179,14 @@ describe.skipIf(!isMongoDBAvailable())("MongoDB", () => {
 		await endsOnDeadNetwork(getMongoDBConfig(), ({ host, port }) => ({
 			type: "mongodb",
 			config: { uri: `mongodb://${host}:${port}/?directConnection=true` },
+		}));
+	});
+
+	it("T-DS-12: connections that are opened while the network is dead do not hold up the end", async () => {
+		await endsOnDeadNetwork(getMongoDBConfig(), ({ host, port }) => ({
+			type: "mongodb",
+			config: { uri: `mongodb://${host}:${port}/?directConnection=true` },
+			queries: 5,
 		}));
 	});
 });

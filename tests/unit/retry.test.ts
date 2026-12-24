@@ -9,7 +9,8 @@
  */
 
 import type { RetryOptions, RetryPredicate } from "testurio";
-import { normalizeRetryPolicy, RetryTimeoutError, runWithRetry } from "testurio";
+import { RetryTimeoutError } from "testurio";
+import { normalizeRetryPolicy, runWithRetry } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
 const alwaysRetry: RetryPredicate<unknown> = () => true;

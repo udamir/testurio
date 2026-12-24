@@ -238,8 +238,8 @@ export interface IBaseProtocol<M = unknown, TServerAdapter = unknown, TClientAda
 	/** Protocol type identifier (e.g., "http", "tcp", "websocket") */
 	readonly type: string;
 
-	/** Requests with one response, or messages over a connection. Unknown when missing. */
-	readonly kind?: "sync" | "async";
+	/** Requests with one response, or messages over a connection */
+	readonly kind: "sync" | "async";
 
 	/** Phantom type for message type inference */
 	readonly $types: M;
@@ -420,18 +420,11 @@ export interface RequestContext {
  */
 export interface ISyncServerAdapter {
 	/** Address on which the server really listens */
-	readonly address?: Address;
+	readonly address: Address;
 
-	/**
-	 * Register request handler. It returns what becomes of the request.
-	 * The bare response, or null for a request that no hook wanted, is the older form of the same.
-	 */
+	/** Register request handler. It returns what becomes of the request. */
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (
-			messageType: string,
-			request: TReq,
-			context?: RequestContext
-		) => Promise<RequestOutcome<TRes> | TRes | null>
+		handler: (messageType: string, request: TReq, context?: RequestContext) => Promise<RequestOutcome<TRes>>
 	): void;
 
 	/** Stop server */
@@ -444,14 +437,10 @@ export interface ISyncServerAdapter {
  */
 export interface ISyncClientAdapter {
 	/**
-	 * Send request and wait for response. A number is the older form of `timeout`.
+	 * Send request and wait for response.
 	 * An adapter whose protocol knows failed answers resolves with a `RequestResult` of the response.
 	 */
-	request<TReq = unknown, TRes = unknown>(
-		messageType: string,
-		data: TReq,
-		options?: RequestOptions | number
-	): Promise<TRes>;
+	request<TReq = unknown, TRes = unknown>(messageType: string, data: TReq, options?: RequestOptions): Promise<TRes>;
 
 	/** Close client connection */
 	close(): Promise<void>;
@@ -471,6 +460,9 @@ export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnec
 	extends IBaseProtocol<M, IAsyncServerAdapter, IAsyncClientAdapter> {
 	/** Phantom type for connection parameters inference */
 	readonly $connectParams?: TConnectParams;
+
+	/** Find what is wrong with the reason that a server gives to `disconnect()`, when the test is declared */
+	checkDisconnect?(reason: DisconnectReason): InvalidPart | undefined;
 }
 
 /**
@@ -479,7 +471,7 @@ export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnec
  */
 export interface IAsyncServerAdapter {
 	/** Address on which the server really listens */
-	readonly address?: Address;
+	readonly address: Address;
 
 	/** Register connection handler - called for each new client connection */
 	onConnection(handler: (connection: IAsyncClientAdapter) => void): void;

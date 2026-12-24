@@ -2,7 +2,8 @@
  * Wrong arguments of the steps of AsyncClient and AsyncServer are refused at the call.
  */
 
-import { type AsyncClientStepBuilder, type AsyncServerStepBuilder, TestCaseBuilder, TesturioError } from "testurio";
+import { type AsyncClientStepBuilder, type AsyncServerStepBuilder, TesturioError } from "testurio";
+import { TestCaseBuilder } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { type AsyncTestProtocol, newClient, newServer } from "../helpers/async-pairs";
 

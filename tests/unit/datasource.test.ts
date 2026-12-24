@@ -4,8 +4,8 @@
  * Unit tests for DataSource component, step builder, and testing utilities.
  */
 
-import type { Component } from "testurio";
-import { DataSource, TestCaseBuilder } from "testurio";
+import { DataSource } from "testurio";
+import { type Component, TestCaseBuilder } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { InMemoryClient } from "../mocks/fakeDSAdapter";
 import { createFakeAdapter, createInMemoryClient } from "../mocks/fakeDSAdapter";

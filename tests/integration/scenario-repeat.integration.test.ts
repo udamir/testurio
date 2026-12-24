@@ -7,7 +7,6 @@ import { WebSocketProtocol } from "@testurio/protocol-ws";
 import {
 	AsyncClient,
 	AsyncServer,
-	type BaseComponent,
 	Client,
 	DataSource,
 	HttpProtocol,
@@ -16,6 +15,7 @@ import {
 	scenario,
 	testCase,
 } from "testurio";
+import type { BaseComponent } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { errorOf } from "../helpers/clean-end";
 import { getFreePort } from "../helpers/free-port";

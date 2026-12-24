@@ -32,7 +32,7 @@ type RequestHandler = (
 	operation: string,
 	request: GrpcOperationRequest,
 	context: RequestContext
-) => Promise<RequestOutcome<GrpcAnswer> | GrpcAnswer | null>;
+) => Promise<RequestOutcome<GrpcAnswer>>;
 
 /** What a handler of @grpc/grpc-js passes to its callback */
 interface UnaryReply {
@@ -42,20 +42,15 @@ interface UnaryReply {
 	trailers?: grpc.Metadata;
 }
 
-/** null for a request that no hook wanted, and the bare answer, are the older forms */
-function toOutcome(result: RequestOutcome<GrpcAnswer> | GrpcAnswer | null | undefined): RequestOutcome<GrpcAnswer> {
-	if (!result) return { kind: "unhandled" };
-	return "kind" in result ? result : { kind: "answer", response: result };
-}
-
 /**
  * gRPC Unary Server Adapter
  *
  * Owns a running server, itself owned by the component
  */
 export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
-	private running?: RunningServer;
-	private requestHandler?: RequestHandler;
+	private running!: RunningServer;
+	/** Requests that arrive before it is set have no hook */
+	private requestHandler: RequestHandler = async () => ({ kind: "unhandled" });
 
 	private constructor() {}
 
@@ -75,8 +70,8 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 		return adapter;
 	}
 
-	get address(): Address | undefined {
-		return this.running?.address;
+	get address(): Address {
+		return this.running.address;
 	}
 
 	private handlerOf(operation: string): grpc.handleUnaryCall<unknown, unknown> {
@@ -95,7 +90,7 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 		const request = { payload: call.request, metadata: extractGrpcMetadata(call.metadata) };
 		const context = { signal: left.signal, unhandled: "UNIMPLEMENTED" };
 		try {
-			const outcome = toOutcome(await this.requestHandler?.(operation, request, context));
+			const outcome = await this.requestHandler(operation, request, context);
 			if (outcome.kind === "drop") {
 				return { error: { code: grpc.status.CANCELLED, details: "The request was dropped" } };
 			}
@@ -113,17 +108,13 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 	}
 
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (
-			messageType: string,
-			request: TReq,
-			context?: RequestContext
-		) => Promise<RequestOutcome<TRes> | TRes | null>
+		handler: (messageType: string, request: TReq, context?: RequestContext) => Promise<RequestOutcome<TRes>>
 	): void {
 		this.requestHandler = handler as RequestHandler;
 	}
 
 	async stop(): Promise<void> {
-		if (this.running) await shutdownServer(this.running.server);
+		await shutdownServer(this.running.server);
 	}
 }
 
@@ -186,9 +177,8 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 	async request<TReq = unknown, TRes = unknown>(
 		operation: string,
 		data: TReq,
-		options: RequestOptions | number = {}
+		{ timeout, signal, received }: RequestOptions = {}
 	): Promise<TRes> {
-		const { timeout, signal, received } = typeof options === "number" ? { timeout: options } : options;
 		const { schema, service } = this.options;
 		const method = schema.method(service, operation, refuseStream);
 		const request = toRequest(operation, data);

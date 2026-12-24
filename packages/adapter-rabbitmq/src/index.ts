@@ -5,7 +5,7 @@
  *
  * @example
  * ```typescript
- * import { Publisher, Subscriber } from "testurio";
+ * import { Publisher, Subscriber, testCase } from "testurio";
  * import { RabbitMQAdapter } from "@testurio/adapter-rabbitmq";
  *
  * // Create adapter with RabbitMQ configuration

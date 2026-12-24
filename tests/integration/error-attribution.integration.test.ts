@@ -8,7 +8,6 @@ import {
 	AsyncClient,
 	AsyncServer,
 	Client,
-	type Component,
 	DataSource,
 	HttpProtocol,
 	Server,
@@ -17,6 +16,7 @@ import {
 	TestScenario,
 	testCase,
 } from "testurio";
+import type { Component } from "testurio/internal";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketProtocol } from "../../packages/protocol-ws/src";
 import { getFreePort } from "../helpers/free-port";

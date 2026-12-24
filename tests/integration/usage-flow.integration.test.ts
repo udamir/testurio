@@ -13,7 +13,6 @@ import {
 	AsyncServer,
 	Client,
 	type Codec,
-	type Component,
 	ConsoleReporter,
 	DataSource,
 	HttpProtocol,
@@ -24,6 +23,7 @@ import {
 	type TestCaseBuilder,
 	testCase,
 } from "testurio";
+import type { Component } from "testurio/internal";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { errorOf, expectCleanEnd } from "../helpers/clean-end";
 import { getFreePort } from "../helpers/free-port";

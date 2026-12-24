@@ -15,18 +15,15 @@ import {
 	CodecError,
 	type DisconnectReason,
 	defaultJsonCodec,
-	generateId,
 	type IAsyncClientAdapter,
 	type IAsyncServerAdapter,
 	type Message,
 	type ServerProtocolConfig,
-	toError,
 } from "testurio";
-import { checkTls, createError, encodeValue } from "testurio/internal";
+import { checkTls, createError, encodeValue, formatAddress, generateId, serverTls, toError } from "testurio/internal";
 import { WebSocket, WebSocketServer } from "ws";
 import { closeFrame, endingOf, faultOf } from "./ending";
 import {
-	addressText,
 	connectError,
 	connectRequest,
 	contextOf,
@@ -94,9 +91,7 @@ export class WsServerAdapter implements IAsyncServerAdapter {
 	static async create(config: ServerProtocolConfig, options: WsAdapterOptions = {}): Promise<WsServerAdapter> {
 		const { host, port, path } = config.listenAddress;
 		const tls = checkTls(config.tls, { server: true });
-		const server = tls
-			? https.createServer({ cert: tls.cert, key: tls.key, ca: tls.ca }, refuseRequest)
-			: http.createServer(refuseRequest);
+		const server = tls ? https.createServer(serverTls(tls), refuseRequest) : http.createServer(refuseRequest);
 		const sockets = new Set<Socket>();
 		server.on("connection", (socket: Socket) => {
 			sockets.add(socket);
@@ -107,7 +102,7 @@ export class WsServerAdapter implements IAsyncServerAdapter {
 			server.listen({ host, port });
 			await once(server, "listening");
 		} catch (cause) {
-			const details = { address: addressText({ host, port }), reason: toError(cause).message };
+			const details = { address: formatAddress({ host, port }), reason: toError(cause).message };
 			throw createError("ERR_COMPONENT_START", details, { cause });
 		}
 
@@ -206,7 +201,7 @@ export class WsClientAdapter implements IAsyncClientAdapter<WsConnectionContext>
 		const timeout = config.timeouts?.connectionTimeout ?? options.timeout ?? DEFAULT_TIMEOUT;
 		const params = config.connectParams as WsConnectParams | ForwardedHandshake | undefined;
 		const tls = checkTls(config.tls);
-		const address = addressText(targetAddress);
+		const address = formatAddress(targetAddress);
 		const request = connectRequest(targetAddress, params, { isSecure: !!tls, protocols: [protocols].flat() });
 		// The client of a proxy has its subprotocol already
 		const agreed = params instanceof ForwardedHandshake ? params.protocols[0] : undefined;

@@ -3,7 +3,6 @@
  */
 
 import {
-	type Component,
 	DataSource,
 	Publisher,
 	Subscriber,
@@ -13,6 +12,7 @@ import {
 	type TesturioError,
 	testCase,
 } from "testurio";
+import type { Component } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 import { RECEIVERS } from "../helpers/all-components";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";

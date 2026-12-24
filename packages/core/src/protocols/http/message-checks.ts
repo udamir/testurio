@@ -9,7 +9,7 @@ import type { InvalidPart } from "../base";
 import { toHeaderList } from "./headers";
 import type { HttpHeaders, HttpResponse } from "./http.types";
 import { encodeContent } from "./proxy";
-import { isQueryValue } from "./query";
+import { isQueryValue, queryValues } from "./query";
 import { compilePath, fieldsOfSchema, METHOD, routeOfSchema } from "./routes";
 import type { FullResponse } from "./wire.types";
 
@@ -92,21 +92,23 @@ export function encodeResponse(response: HttpResponse): FullResponse {
 // ─── Schemas ───
 
 /**
- * A request as schemas describe it: the path template instead of the path, the query as an object
- * instead of its text, and headers in the case of the schema.
+ * A request as schemas describe it: the path template instead of the path, the query as an object with
+ * values of the types that the schema wants, and headers in the case of the schema.
  */
 export function requestForSchema(schema: SchemaLike | undefined, request: unknown): unknown {
 	const fields = fieldsOfSchema(schema);
 	if (!fields || !isObject(request)) return request;
-	const { path, query = "", headers } = request;
+	const { path, query, headers } = request;
 	const view = { ...request };
 
 	const template = routeOfSchema(schema).path;
 	if (template !== undefined && typeof path === "string" && isPathOf(template, path)) view.path = template;
 
 	const queryFields = fieldsOfSchema(fields.query);
-	if (queryFields && typeof query === "string") {
-		view.query = query === "" && accepts(fields.query, undefined) ? undefined : queryObject(query, queryFields);
+	if (queryFields && (typeof query === "string" || isObject(query))) {
+		const values = typeof query === "string" ? queryValues(query) : query;
+		const isEmpty = Object.keys(values).length === 0;
+		view.query = isEmpty && accepts(fields.query, undefined) ? undefined : typedQuery(values, queryFields);
 	}
 	const headerFields = fieldsOfSchema(fields.headers);
 	if (headerFields && isObject(headers)) view.headers = withNamesOf(headerFields, headers);
@@ -133,14 +135,14 @@ function accepts(schema: unknown, value: unknown): boolean {
 }
 
 /** Everything in a query is text. A value becomes a number, true, false or a list where its schema wants that. */
-function queryObject(query: string, fields: Record<string, unknown>): Record<string, unknown> {
-	const params = new URLSearchParams(query);
+function typedQuery(query: Record<string, unknown>, fields: Record<string, unknown>): Record<string, unknown> {
 	return Object.fromEntries(
-		[...new Set(params.keys())].map((name) => {
-			const texts = params.getAll(name);
+		Object.entries(query).map(([name, value]) => {
+			const texts = Array.isArray(value) ? value : [value];
+			if (!texts.every((text) => typeof text === "string")) return [name, value];
 			const values = texts.map(plainValue);
-			const candidates = texts.length > 1 ? [texts, values] : [texts[0], values[0], texts, values];
-			return [name, candidates.find((candidate) => accepts(fields[name], candidate)) ?? candidates[0]];
+			const candidates = Array.isArray(value) ? [value, values] : [value, values[0], texts, values];
+			return [name, candidates.find((candidate) => accepts(fields[name], candidate)) ?? value];
 		})
 	);
 }

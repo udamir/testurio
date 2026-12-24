@@ -2,7 +2,8 @@
  * The end of a retry loop: limit, abort, and what it leaves behind.
  */
 
-import { normalizeRetryPolicy, RetryTimeoutError, runWithRetry } from "testurio";
+import { RetryTimeoutError } from "testurio";
+import { normalizeRetryPolicy, runWithRetry } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 
 const forever = (interval: number, timeout = 5000) => normalizeRetryPolicy<unknown>(() => true, { timeout, interval });

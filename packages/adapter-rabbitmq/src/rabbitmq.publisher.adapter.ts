@@ -7,9 +7,12 @@
 import { randomUUID } from "node:crypto";
 import type { ChannelModel, ConfirmChannel } from "amqplib";
 import type { Codec, IMQPublisherAdapter, PublishResult } from "testurio";
-import { createError, driverText } from "testurio/internal";
+import { createError, driverText, withLimit } from "testurio/internal";
 import { endOf } from "./rabbitmq.connection";
 import { KEY_HEADER, type RabbitMQBatchMessage, type RabbitMQPublishOptions } from "./rabbitmq.types";
+
+/** How long the broker may take to confirm a message (ms) */
+const CONFIRM_LIMIT = 10_000;
 
 interface EncodedMessage {
 	routingKey: string;
@@ -138,7 +141,12 @@ export class RabbitMQPublisherAdapter implements IMQPublisherAdapter<RabbitMQPub
 	}
 
 	/** Resolves when the broker has the message, and tells whether a queue got it */
-	private async send({ routingKey, content, headers }: EncodedMessage): Promise<boolean> {
+	private send(message: EncodedMessage): Promise<boolean> {
+		const late = () => new Error(`the broker did not answer within ${CONFIRM_LIMIT} ms`);
+		return withLimit(this.sendAndConfirm(message), CONFIRM_LIMIT, late);
+	}
+
+	private async sendAndConfirm({ routingKey, content, headers }: EncodedMessage): Promise<boolean> {
 		if (this.isClosed) throw new Error("the publisher is closed");
 		if (this.lost) throw this.lost;
 		const open = await this.openChannel();

@@ -43,15 +43,7 @@ type RequestHandler = (
 	messageType: string,
 	request: HttpRequest,
 	context?: RequestContext
-) => Promise<RequestOutcome<HttpResponse> | HttpResponse | null>;
-
-/** The bare response, or null, is the older form of an outcome */
-function toOutcome(
-	result: RequestOutcome<HttpResponse> | HttpResponse | null | undefined
-): RequestOutcome<HttpResponse> {
-	if (!result) return { kind: "unhandled" };
-	return "kind" in result ? result : { kind: "answer", response: result };
-}
+) => Promise<RequestOutcome<HttpResponse>>;
 
 /** Status and method decide whether a body, and which of its headers, may be sent */
 function completeResponse(response: FullResponse, method: string): WireResponse {
@@ -79,8 +71,9 @@ function completeResponse(response: FullResponse, method: string): WireResponse 
  * Owns a running server, itself owned by the component
  */
 export class HttpServerAdapter implements ISyncServerAdapter {
-	private server?: WireServer;
-	private requestHandler?: RequestHandler;
+	private server!: WireServer;
+	/** Requests that arrive before it is set have no hook */
+	private requestHandler: RequestHandler = async () => ({ kind: "unhandled" });
 
 	private constructor() {}
 
@@ -102,16 +95,12 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 		return adapter;
 	}
 
-	get address(): Address | undefined {
-		return this.server && { host: this.server.host, port: this.server.port };
+	get address(): Address {
+		return { host: this.server.host, port: this.server.port };
 	}
 
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (
-			messageType: string,
-			request: TReq,
-			context?: RequestContext
-		) => Promise<RequestOutcome<TRes> | TRes | null>
+		handler: (messageType: string, request: TReq, context?: RequestContext) => Promise<RequestOutcome<TRes>>
 	): void {
 		this.requestHandler = handler as RequestHandler;
 	}
@@ -128,7 +117,7 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 		const isReadable = normalPath(request.path) !== undefined;
 		const context = { signal, unhandled: isReadable ? "404" : "400" };
 		try {
-			const outcome = toOutcome(await this.requestHandler?.(requestType(request), request, context));
+			const outcome = await this.requestHandler(requestType(request), request, context);
 			if (outcome.kind === "drop") return null;
 			if (outcome.kind === "answer") {
 				const { response, received = response } = outcome;
@@ -145,7 +134,7 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 	}
 
 	async stop(): Promise<void> {
-		await this.server?.close();
+		await this.server.close();
 	}
 }
 
@@ -195,9 +184,8 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 	async request<TReq = unknown, TRes = unknown>(
 		messageType: string,
 		data: TReq,
-		options: RequestOptions | number = {}
+		{ timeout, signal, received }: RequestOptions = {}
 	): Promise<TRes> {
-		const { timeout, signal, received } = typeof options === "number" ? { timeout: options } : options;
 		const request = data as HttpRequestOptions;
 		const forwarded = received === undefined ? undefined : requestToForward(received as HttpRequest, request);
 		const wire = forwarded ?? this.encode(messageType, request);

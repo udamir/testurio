@@ -3,8 +3,8 @@
  */
 
 import { createServer } from "node:net";
-import { type ComponentAddresses, DataSource, scenario, type TestStepStart, testCase, UsageError } from "testurio";
-import { createError } from "testurio/internal";
+import { DataSource, scenario, type TestStepStart, testCase, UsageError } from "testurio";
+import { type ComponentAddresses, createError } from "testurio/internal";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { errorOf, expectCleanEnd } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";

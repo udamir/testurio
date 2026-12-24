@@ -9,7 +9,7 @@
  * import { TestScenario } from 'testurio';
  * import { AllureReporter } from '@testurio/reporter-allure';
  *
- * const scenario = new TestScenario({ name: 'API Test', components: [...] });
+ * const scenario = new TestScenario({ name: 'API Test', components: [] });
  * scenario.addReporter(
  *   new AllureReporter({
  *     resultsDir: 'allure-results',

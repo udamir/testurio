@@ -2,7 +2,7 @@
  * Wait Event Correlation Integration Tests
  *
  * Tests the parallel send + filtered wait pattern enabled by:
- * 1. findMatchingHook skipping resolved hooks (FIFO for same-type waits)
+ * 1. dispatch() skipping resolved hooks (FIFO for same-type waits)
  * 2. executeWaitEvent/executeWaitMessage allowing pre-resolved hooks when matcher is present
  */
 

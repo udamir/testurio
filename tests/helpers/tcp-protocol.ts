@@ -4,15 +4,15 @@
 
 import * as net from "node:net";
 import { TcpProtocol, type TcpProtocolOptions } from "@testurio/protocol-tcp";
-import {
-	type ClientProtocolConfig,
-	createDeferred,
-	type DisconnectReason,
-	type IAsyncClientAdapter,
-	type IAsyncServerAdapter,
-	type Message,
-	type ServerProtocolConfig,
+import type {
+	ClientProtocolConfig,
+	DisconnectReason,
+	IAsyncClientAdapter,
+	IAsyncServerAdapter,
+	Message,
+	ServerProtocolConfig,
 } from "testurio";
+import { createDeferred } from "testurio/internal";
 import { onTestFinished } from "vitest";
 import { HOST, listen } from "./http-peers";
 

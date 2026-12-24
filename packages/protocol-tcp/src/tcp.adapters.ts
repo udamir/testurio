@@ -16,8 +16,16 @@ import type {
 	ServerProtocolConfig,
 	TlsConfig,
 } from "testurio";
-import { DEFAULT_TIMEOUTS, defaultJsonCodec, TesturioError, toError } from "testurio";
-import { checkTls, connectionError, createError, decodeMessage, encodeValue } from "testurio/internal";
+import { defaultJsonCodec, TesturioError } from "testurio";
+import {
+	checkTls,
+	connectionError,
+	createError,
+	DEFAULT_TIMEOUTS,
+	decodeMessage,
+	encodeValue,
+	toError,
+} from "testurio/internal";
 import { encodeFrame, type FramingConfig } from "./framing";
 import { connectSocket } from "./tcp.connect";
 import { TcpServer } from "./tcp.server";
@@ -57,7 +65,7 @@ export class TcpServerAdapter implements IAsyncServerAdapter {
 
 	private constructor(
 		private readonly server: TcpServer,
-		private readonly host: string
+		private listening: Address
 	) {}
 
 	/**
@@ -68,9 +76,8 @@ export class TcpServerAdapter implements IAsyncServerAdapter {
 	}
 
 	/** Address on which the server really listens */
-	get address(): Address | undefined {
-		const { address } = this.server;
-		return address && { host: this.host, port: address.port };
+	get address(): Address {
+		return this.listening;
 	}
 
 	/**
@@ -83,7 +90,7 @@ export class TcpServerAdapter implements IAsyncServerAdapter {
 		const { host, port } = listenAddress;
 		const tls = checkTls(tlsConfig, { server: true });
 		const server = new TcpServer();
-		const adapter = new TcpServerAdapter(server, host);
+		const adapter = new TcpServerAdapter(server, { host, port });
 
 		server.on("connection", (socket) => {
 			const connection = new TcpClientAdapter(socket.id, options, socket);
@@ -113,6 +120,7 @@ export class TcpServerAdapter implements IAsyncServerAdapter {
 				// Asked for, but not needed: the context tells whether the client has one
 				requestCert: tls?.ca !== undefined,
 			});
+			adapter.listening = { host, port: server.address?.port ?? port };
 		} catch (cause) {
 			throw connectionError({ address: listenAddress, cause, config: undefined });
 		}

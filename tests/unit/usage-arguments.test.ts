@@ -2,7 +2,8 @@
  * Checks of the arguments of steps and handlers. A mistake is reported at its own line.
  */
 
-import { DataSource, type Step, TestScenario, TesturioError, testCase } from "testurio";
+import { DataSource, TestScenario, TesturioError, testCase } from "testurio";
+import type { Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { call, idleComponents } from "../helpers/all-components";

@@ -11,8 +11,8 @@ import {
 	type Hook,
 	type ITestCaseContext,
 	type Step,
-} from "testurio";
-import type { StepContext } from "testurio/internal";
+	type StepContext,
+} from "testurio/internal";
 
 type Work = (context: { signal?: AbortSignal }) => unknown;
 

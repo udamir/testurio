@@ -152,7 +152,8 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 		let connection: Connection | undefined;
 		try {
 			if (this.connection) throw new Error("MongoAdapter is already initialized");
-			connection = { client: this.createClient(), sockets: new SocketLog() };
+			const client = this.createClient();
+			connection = { client, sockets: new SocketLog(client) };
 			this.connection = connection;
 			connection.client.on("error", (error: Error) => {
 				this.emit("error", error);
@@ -242,17 +243,26 @@ function notConnected(method: string): Error {
 }
 
 /**
- * Notes the sockets that the driver opens in connect(), in close() and for its monitoring. It gives no access to
- * them, and does not close one that waits for the first answer of a server that says nothing.
+ * Notes the sockets that the driver opens. It gives no access to them, and does not close one that waits for
+ * the first answer of a server that says nothing.
  */
 class SocketLog {
 	private readonly scope = new AsyncLocalStorage<true>();
 	private readonly sockets = new Set<Socket>();
+	private isConnecting = false;
 
-	constructor() {
+	constructor(client: MongoClient) {
 		subscribe("net.client.socket", this.note);
+		// A connection for a query of the user. The driver opens its socket directly after this event.
+		client.on("connectionCreated", () => {
+			this.isConnecting = true;
+			queueMicrotask(() => {
+				this.isConnecting = false;
+			});
+		});
 	}
 
+	/** Notes what the work opens, and the monitoring that it starts */
 	run<T>(work: () => T): T {
 		return this.scope.run(true, work);
 	}
@@ -264,7 +274,7 @@ class SocketLog {
 
 	private readonly note = (message: unknown): void => {
 		const socket: unknown = Reflect.get(Object(message), "socket");
-		if (!this.scope.getStore() || !(socket instanceof Socket)) return;
+		if (!(this.isConnecting || this.scope.getStore()) || !(socket instanceof Socket)) return;
 		this.sockets.add(socket);
 		socket.once("close", () => this.sockets.delete(socket));
 	};

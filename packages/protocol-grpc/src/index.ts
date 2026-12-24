@@ -17,11 +17,9 @@
  * ```
  */
 
-export * from "./credentials";
-export * from "./metadata";
-export * from "./schema-loader";
-export * from "./stream.adapters";
-export * from "./stream.protocol";
-export * from "./types";
-export * from "./unary.adapters";
-export * from "./unary.protocol";
+export { type LoadedSchema, loadGrpcSchema } from "./schema-loader";
+export type { GrpcStreamClientAdapter, GrpcStreamServerAdapter } from "./stream.adapters";
+export { createGrpcStreamProtocol, GrpcStreamProtocol } from "./stream.protocol";
+export type * from "./types";
+export type { GrpcUnaryClientAdapter, GrpcUnaryServerAdapter } from "./unary.adapters";
+export { createGrpcUnaryProtocol, GrpcUnaryProtocol } from "./unary.protocol";

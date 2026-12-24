@@ -18,8 +18,7 @@ import type {
 	Message,
 	ServerProtocolConfig,
 } from "testurio";
-import { generateId } from "testurio";
-import { createError, formatAddress } from "testurio/internal";
+import { createError, formatAddress, generateId } from "testurio/internal";
 import { createClientCredentials, targetNameOptions } from "./credentials";
 import { describeStatus } from "./message-checks";
 import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
@@ -231,7 +230,7 @@ function trailersOf(error: object | undefined): grpc.Metadata | undefined {
  * Serves the streams of all services and creates a GrpcStreamServerConnectionAdapter for each call.
  */
 export class GrpcStreamServerAdapter implements IAsyncServerAdapter {
-	private running?: RunningServer;
+	private running!: RunningServer;
 	private connectionHandler?: (connection: IAsyncClientAdapter) => void;
 
 	private constructor(private readonly schema: GrpcSchema) {}
@@ -252,8 +251,8 @@ export class GrpcStreamServerAdapter implements IAsyncServerAdapter {
 		return adapter;
 	}
 
-	get address(): Address | undefined {
-		return this.running?.address;
+	get address(): Address {
+		return this.running.address;
 	}
 
 	private handlerOf(methodName: string, method: GrpcMethodDefinition): grpc.UntypedHandleCall | undefined {
@@ -276,7 +275,7 @@ export class GrpcStreamServerAdapter implements IAsyncServerAdapter {
 	}
 
 	async stop(): Promise<void> {
-		if (this.running) await shutdownServer(this.running.server);
+		await shutdownServer(this.running.server);
 	}
 }
 

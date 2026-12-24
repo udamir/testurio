@@ -2,8 +2,7 @@
  * Which hooks get a message, and which of them decides about it.
  */
 
-import type { Hook, Step } from "testurio";
-import { HookIndex } from "testurio/internal";
+import { type Hook, HookIndex, type Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { HookComponent, handler, hookStep, waitStep } from "../helpers/hook-component";
 

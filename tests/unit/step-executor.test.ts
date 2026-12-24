@@ -4,8 +4,7 @@
  * Tests for the three-phase step execution model.
  */
 
-import type { Step } from "testurio";
-import { executeSteps, summarizeStepResults } from "testurio";
+import { executeSteps, type Step, summarizeStepResults } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 
 /**

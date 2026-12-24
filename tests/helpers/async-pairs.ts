@@ -11,12 +11,12 @@ import {
 	AsyncServer,
 	type AsyncServerOptions,
 	type Codec,
-	type Component,
 	type IAsyncProtocol,
 	scenario,
 	type TestCase,
 	type TestResult,
 } from "testurio";
+import type { Component } from "testurio/internal";
 import { expectCleanEnd } from "./clean-end";
 import { getFreePort } from "./free-port";
 

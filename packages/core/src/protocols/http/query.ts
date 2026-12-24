@@ -1,5 +1,5 @@
 /**
- * The query of a request: a text, or an object of values.
+ * The query of a request: a client gives a text or an object of values, a server hook gets an object.
  */
 
 import type { HttpQuery } from "./http.types";
@@ -23,4 +23,14 @@ export function queryText(query: string | HttpQuery | URLSearchParams = ""): str
 		for (const item of Array.isArray(value) ? value : [value]) params.append(name, String(item));
 	}
 	return params.toString();
+}
+
+/** The values as a server hook gets them */
+export function queryValues(query: string): Record<string, string | string[]> {
+	const params = new URLSearchParams(query);
+	const entries = [...new Set(params.keys())].map((name) => {
+		const texts = params.getAll(name);
+		return [name, texts.length > 1 ? texts : texts[0]] as const;
+	});
+	return Object.fromEntries(entries);
 }

@@ -8,6 +8,8 @@ import type { AddressInfo, Socket } from "node:net";
 import { pipeline } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
+import type { TlsConfig } from "../base";
+import { serverTls } from "../tls";
 import type { HeaderList, WireHandler, WireServer } from "./wire.types";
 
 /** Many parallel test cases connect at once */
@@ -18,8 +20,7 @@ const CLOSE_TIME = 40;
 export interface NodeServerOptions {
 	host: string;
 	port: number;
-	/** Certificate and key as PEM text */
-	tls?: { cert?: string; key?: string };
+	tls?: TlsConfig;
 }
 
 /** Node gives names and values as one flat list */
@@ -72,7 +73,7 @@ export function startNodeServer(options: NodeServerOptions, handler: WireHandler
 		res.on("close", () => !socket.destroyed && idle.add(socket));
 		void answer(handler, req, res);
 	};
-	const server = tls ? https.createServer(tls, listener) : http.createServer(listener);
+	const server = tls ? https.createServer(serverTls(tls), listener) : http.createServer(listener);
 
 	// server.closeAllConnections() does not know connections that are still in the TLS handshake
 	const sockets = new Set<Socket>();

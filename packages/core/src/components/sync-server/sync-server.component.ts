@@ -83,6 +83,8 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	/** When the request of a wait step had been handled */
 	private readonly handledAt = new WeakMap<Hook, number>();
 	private requestsInWork = 0;
+	/** Aborted at the end of the test case, so that no delay() outlives it */
+	private readonly ends = new Map<string | undefined, AbortController>();
 
 	readonly role: ComponentRole;
 	protected override readonly exclusiveHooks = true;
@@ -145,6 +147,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// =========================================================================
 
 	async registerHook(step: Step): Promise<Hook> {
+		if (!this.ends.has(step.testCaseId)) this.ends.set(step.testCaseId, new AbortController());
 		const hook = await super.registerHook(step, step.type === "waitRequest");
 		hook.callCount = 0;
 		return hook;
@@ -156,6 +159,11 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 	clearHooks(testCaseId?: string): void | Promise<void> {
 		this.findings.clear(testCaseId);
+		for (const [id, end] of this.ends) {
+			if (testCaseId !== undefined && id !== testCaseId) continue;
+			end.abort();
+			this.ends.delete(id);
+		}
 		return super.clearHooks(testCaseId);
 	}
 
@@ -379,8 +387,11 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 				return this.executeCommonHandler(handler, step, value);
 			}
 
-			default:
-				return this.executeCommonHandler(handler, step, payload, (context as HandlerContext | undefined)?.signal);
+			default: {
+				const signals = [(context as HandlerContext | undefined)?.signal, this.ends.get(step.testCaseId)?.signal];
+				const signal = AbortSignal.any(signals.filter((candidate) => candidate !== undefined));
+				return this.executeCommonHandler(handler, step, payload, signal);
+			}
 		}
 	}
 

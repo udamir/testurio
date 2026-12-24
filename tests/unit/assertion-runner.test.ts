@@ -2,9 +2,9 @@
  * What counts as a failed assertion, and what is recorded about it.
  */
 
-import type { AssertionResult, Handler, Step } from "testurio";
-import { AssertionFailedError, BaseHookBuilder, expect as texpect } from "testurio";
-import { runAssertion } from "testurio/internal";
+import type { AssertionResult } from "testurio";
+import { AssertionFailedError, expect as texpect } from "testurio";
+import { BaseHookBuilder, type Handler, runAssertion, type Step } from "testurio/internal";
 import { assert, describe, expect, it } from "vitest";
 import { HookComponent, handler, hookStep } from "../helpers/hook-component";
 

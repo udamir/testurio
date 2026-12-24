@@ -31,7 +31,7 @@ All methods except `onComplete` and `name` are optional. Implement only the even
 
 ## Per-Step Payloads (`TestStepResult.metadata`)
 
-Components stamp request/response payloads on `step.metadata` during execution; the runtime propagates them to `TestStepResult.metadata`. Custom reporters can read these directly without enabling `TestScenario({ recording: true })`:
+Components stamp request/response payloads on `step.metadata` during execution; the runtime propagates them to `TestStepResult.metadata`. Custom reporters can read these:
 
 ```typescript
 onStepComplete(step: TestStepResult): void {

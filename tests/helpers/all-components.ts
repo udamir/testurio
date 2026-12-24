@@ -6,7 +6,6 @@ import {
 	AsyncClient,
 	AsyncServer,
 	Client,
-	type Component,
 	DataSource,
 	HttpProtocol,
 	Publisher,
@@ -14,6 +13,7 @@ import {
 	Subscriber,
 	type TestCaseBuilder,
 } from "testurio";
+import type { Component } from "testurio/internal";
 import { WebSocketProtocol } from "../../packages/protocol-ws/src";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";

@@ -4,19 +4,13 @@
  */
 
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from "node:http";
-import { isIPv6 } from "node:net";
 import type { Address } from "testurio";
-import { createError } from "testurio/internal";
+import { createError, formatAddress, NO_TLS, NOT_TRUSTED } from "testurio/internal";
 import type { WsConnectionContext, WsConnectParams } from "./types";
 
 /** Headers of one connection: they are not sent on, RFC 9110 7.6.1. The new connection has its own Host. */
 const OWN_HEADERS =
 	/^(?:connection|proxy-.*|keep-alive|te|trailer|transfer-encoding|upgrade|host|expect|sec-websocket-.*)$/;
-
-/** Codes of Node for a certificate that is not trusted */
-const NOT_TRUSTED = /SELF_SIGNED|UNABLE_TO_|^CERT_|ALTNAME_INVALID|HOSTNAME_MISMATCH/;
-/** OpenSSL reads the plain text of a server as a broken TLS record */
-const NO_TLS = /wrong version number|packet length too long/;
 
 /** Request of a client that a proxy repeats at its backend */
 export class ForwardedHandshake {
@@ -66,10 +60,6 @@ function endToEnd(headers: IncomingHttpHeaders): IncomingHttpHeaders {
 	return Object.fromEntries(Object.entries(headers).filter(([name]) => !OWN_HEADERS.test(name) && !named.has(name)));
 }
 
-export function addressText({ host, port }: Address): string {
-	return `${isIPv6(host) ? `[${host}]` : host}:${port}`;
-}
-
 /**
  * @param params - Parameters of connect(), or what the client of a proxy has sent
  * @param protocols - Subprotocols when the parameters have none
@@ -79,7 +69,7 @@ export function connectRequest(
 	params: WsConnectParams | ForwardedHandshake = {},
 	{ isSecure, protocols }: { isSecure: boolean; protocols: string[] }
 ): ConnectRequest {
-	const base = `${isSecure ? "wss" : "ws"}://${addressText(address)}`;
+	const base = `${isSecure ? "wss" : "ws"}://${formatAddress(address)}`;
 	const urlOf = (path = "") => `${base}${path === "" || path.startsWith("/") ? "" : "/"}${path}`;
 	if (params instanceof ForwardedHandshake) {
 		// A path that the test gave to the target comes first
