@@ -9,6 +9,7 @@
 
 import { Client, HttpProtocol, type HttpResponse, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Response Type Definitions
@@ -76,12 +77,6 @@ interface ServiceOperations {
 	};
 }
 
-// Port counter for this test file (13xxx range)
-let portCounter = 13000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // Helper functions for creating HTTP components with typed adapters
 const createMockServer = (name: string, port: number) =>
 	new Server(name, {
@@ -108,8 +103,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.1 Basic Request Flow", () => {
 		it("should route GET request through proxy to mock and back", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -166,8 +161,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should handle POST request with payload", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -224,8 +219,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.2 Request Transformation", () => {
 		it("should allow proxy to intercept and transform request", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -273,8 +268,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.3 Response Transformation", () => {
 		it("should allow proxy to modify response", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -335,8 +330,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.4 Request Interception (Drop)", () => {
 		it("should allow proxy to block requests", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -390,8 +385,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.5 Multiple Endpoints", () => {
 		it("should handle multiple endpoints correctly", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -473,8 +468,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.6 Error Handling", () => {
 		it("should propagate mock errors through proxy to client", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -523,7 +518,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 
 		it("should handle 404 for unregistered endpoints", async () => {
 			// Simplified test: client directly to mock server (no proxy)
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = new Client("api", {
 				protocol: new HttpProtocol<ServiceOperations>(),
@@ -566,7 +561,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("1.7 Chained Request/Response API", () => {
 		it("should support request().onResponse().assert() chain", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 
@@ -605,7 +600,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should support multiple chained assertions", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 
@@ -637,7 +632,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should fail when chained assertion returns false", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 
@@ -653,7 +648,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 				api
 					.request("getUsers", { method: "GET", path: "/users" })
 					.onResponse()
-					.assert("expects 201 but gets 200", (res) => res.code === 201);
+					.assert("expects a user but gets none", (res) => res.body.length > 0);
 
 				backend.onRequest("getUsers", { method: "GET", path: "/users" }).mockResponse(() => ({
 					code: 200,
@@ -667,7 +662,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should support transform().assert() in chain", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 
@@ -710,7 +705,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should support timeout in chain", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 
@@ -725,7 +720,8 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 
 				api
 					.request("getUsers", { method: "GET", path: "/users" })
-					.onResponse(10000) // 10 second timeout
+					.onResponse()
+					.timeout(10000)
 					.assert((res) => res.code === 200);
 
 				backend.onRequest("getUsers", { method: "GET", path: "/users" }).mockResponse(() => ({
@@ -740,7 +736,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should work alongside separate onResponse calls", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 
@@ -766,7 +762,11 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 					});
 
 				// Separate pattern
-				api.request("createUser", { method: "POST", path: "/users", body: { name: "Charlie" } });
+				api.request("createUser", {
+					method: "POST",
+					path: "/users",
+					body: { name: "Charlie", email: "charlie@example.com" },
+				});
 				api.onResponse("createUser").assert((res) => {
 					response2 = res;
 					return true;
@@ -791,7 +791,7 @@ describe("Sync Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should pass traceId through chain", async () => {
-			const backendPort = getNextPort();
+			const backendPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const apiClient = createClient("api", backendPort);
 

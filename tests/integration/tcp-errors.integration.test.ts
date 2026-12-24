@@ -7,6 +7,7 @@
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Type Definitions
@@ -32,11 +33,12 @@ interface TcpTestService {
 describe("TCP Error Scenarios Integration Tests", () => {
 	describe("Connection Errors", () => {
 		it("should handle connection refused error", async () => {
+			const port = await getFreePort();
 			// Try to connect to a port with no server
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>(),
-				targetAddress: { host: "127.0.0.1", port: 18999 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -59,10 +61,11 @@ describe("TCP Error Scenarios Integration Tests", () => {
 		});
 
 		it("should handle connection with short timeout", async () => {
+			const port = await getFreePort();
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>({ timeout: 100 }),
-				targetAddress: { host: "127.0.0.1", port: 18998 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -86,15 +89,16 @@ describe("TCP Error Scenarios Integration Tests", () => {
 
 	describe("Message Handling", () => {
 		it("should handle normal message exchange", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new TcpProtocol<TcpTestService>(),
-				listenAddress: { host: "localhost", port: 18001 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>(),
-				targetAddress: { host: "localhost", port: 18001 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -125,15 +129,16 @@ describe("TCP Error Scenarios Integration Tests", () => {
 		});
 
 		it("should timeout when waiting for message that never arrives", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new TcpProtocol<TcpTestService>(),
-				listenAddress: { host: "localhost", port: 18002 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>(),
-				targetAddress: { host: "localhost", port: 18002 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -158,15 +163,16 @@ describe("TCP Error Scenarios Integration Tests", () => {
 
 	describe("Protocol Options", () => {
 		it("should work with custom delimiter", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new TcpProtocol<TcpTestService>({ delimiter: "\r\n" }),
-				listenAddress: { host: "localhost", port: 18003 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>({ delimiter: "\r\n" }),
-				targetAddress: { host: "localhost", port: 18003 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -190,15 +196,16 @@ describe("TCP Error Scenarios Integration Tests", () => {
 		});
 
 		it("should work with length-prefixed framing", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new TcpProtocol<TcpTestService>({ lengthFieldLength: 4 }),
-				listenAddress: { host: "localhost", port: 18004 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>({ lengthFieldLength: 4 }),
-				targetAddress: { host: "localhost", port: 18004 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -224,15 +231,16 @@ describe("TCP Error Scenarios Integration Tests", () => {
 
 	describe("Disconnect Handling", () => {
 		it("should handle client disconnect gracefully", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new TcpProtocol<TcpTestService>(),
-				listenAddress: { host: "localhost", port: 18005 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>(),
-				targetAddress: { host: "localhost", port: 18005 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({

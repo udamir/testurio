@@ -4,16 +4,17 @@
 
 import { TcpClient, type TcpClientConfig, TcpServer, type TcpServerConfig } from "@testurio/protocol-tcp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 describe("TcpServer and TcpClient", () => {
 	let server: TcpServer;
 	let client: TcpClient;
 	let port: number;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		server = new TcpServer();
 		client = new TcpClient();
-		port = 10000 + Math.floor(Math.random() * 50000);
+		port = await getFreePort();
 	});
 
 	afterEach(async () => {

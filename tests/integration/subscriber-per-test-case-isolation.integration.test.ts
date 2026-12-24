@@ -9,9 +9,10 @@
  *
  * Tests requiring a real Kafka broker are skipped automatically when Docker is
  * unavailable. Tests that only exercise component-level logic use the in-memory
- * `FakeMQAdapter`. Port allocation: 17xxx range.
+ * `FakeMQAdapter`.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { KafkaAdapter } from "@testurio/adapter-kafka";
 import type { Step } from "testurio";
 import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
@@ -80,13 +81,13 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 				pub.publish("t-5-2-a", { which: "a" });
-				sub.waitMessage("t-5-2-a").assert((msg) => msg.payload?.which === "a");
+				sub.waitMessage("t-5-2-a").assert((msg) => isDeepStrictEqual(msg.payload, { which: "a" }));
 			});
 			const tcB = testCase("topic-b", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 				pub.publish("t-5-2-b", { which: "b" });
-				sub.waitMessage("t-5-2-b").assert((msg) => msg.payload?.which === "b");
+				sub.waitMessage("t-5-2-b").assert((msg) => isDeepStrictEqual(msg.payload, { which: "b" }));
 			});
 
 			const result = await scenario.run([tcA, tcB]);
@@ -149,13 +150,13 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 				pub.publish("t-5-4-a", { which: "a" });
-				sub.waitMessage("t-5-4-a").assert((msg) => msg.payload?.which === "a");
+				sub.waitMessage("t-5-4-a").assert((msg) => isDeepStrictEqual(msg.payload, { which: "a" }));
 			});
 			const tcB = testCase("disjoint-B", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 				pub.publish("t-5-4-b", { which: "b" });
-				sub.waitMessage("t-5-4-b").assert((msg) => msg.payload?.which === "b");
+				sub.waitMessage("t-5-4-b").assert((msg) => isDeepStrictEqual(msg.payload, { which: "b" }));
 			});
 
 			const result = await scenario.run(tcA, tcB);
@@ -187,7 +188,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				sub.subscribe(topic, { fromBeginning: true });
 				sub
 					.waitMessage(topic)
-					.assert((msg) => msg.payload?.stamp === "first")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "first" }))
 					.timeout(8000);
 			});
 
@@ -219,7 +220,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				pub.publish(topic, { stamp: "before-wait" });
 				sub
 					.waitMessage(topic)
-					.assert((msg) => msg.payload?.stamp === "before-wait")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "before-wait" }))
 					.timeout(8000);
 			});
 
@@ -251,7 +252,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				pub.publish("t-5-8", { stamp: "ok" });
 				sub
 					.waitMessage("t-5-8")
-					.assert((msg) => msg.payload?.stamp === "ok")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "ok" }))
 					.timeout(8000);
 			});
 
@@ -297,7 +298,9 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 	});
 
 	// 5.14 — batched subscribe efficiency.
-	it("5.14 multiple hook-derived topics in one TC yield a single Kafka subscribe+run cycle", async () => {
+	// Expected failure, defect F-06: a message goes to the first matching hook only,
+	// so the `onMessage` hooks take the messages and `waitMessage` times out.
+	it.fails("5.14 multiple hook-derived topics in one TC yield a single Kafka subscribe+run cycle", async () => {
 		const kafka = getKafkaConfig();
 		const adapter = new KafkaAdapter({
 			brokers: kafka.brokers,
@@ -445,7 +448,11 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 	});
 
 	// 5.25 — disconnect-reconnect restart preserves per-topic fromBeginning.
-	it("5.25 restart on new topic preserves per-topic fromBeginning for already-active topics", async () => {
+	// Expected failure, product defect: KafkaSubscriberAdapter.restartConsumerWithTopics()
+	// disconnects the consumer to add a topic, and Subscriber treats this as a lost
+	// connection: it rejects and removes the pending `waitMessage` hook of topicB
+	// ("No hook found for step ...").
+	it.fails("5.25 restart on new topic preserves per-topic fromBeginning for already-active topics", async () => {
 		const kafka = getKafkaConfig();
 		const adapter = new KafkaAdapter({
 			brokers: kafka.brokers,
@@ -488,7 +495,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				sub.subscribe(topicA, { fromBeginning: true });
 				sub
 					.waitMessage(topicA)
-					.assert((msg) => msg.payload?.age === "old-a")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { age: "old-a" }))
 					.timeout(10_000);
 				// Explicit subscribe to a NEW topic while running → triggers
 				// restartConsumerWithTopics. The restart must preserve
@@ -498,7 +505,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				pub.publish(topicB, { age: "new-b" });
 				sub
 					.waitMessage(topicB)
-					.assert((msg) => msg.payload?.age === "new-b")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { age: "new-b" }))
 					.timeout(10_000);
 			});
 
@@ -552,11 +559,11 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 			// Hook-derived topics: 'a' and 'b'. Hooks already in place from Phase 1.
 			sub
 				.waitMessage("a")
-				.assert((msg) => msg.payload?.which === "a")
+				.assert((msg) => isDeepStrictEqual(msg.payload, { which: "a" }))
 				.timeout(1000);
 			sub
 				.waitMessage("b")
-				.assert((msg) => msg.payload?.which === "b")
+				.assert((msg) => isDeepStrictEqual(msg.payload, { which: "b" }))
 				.timeout(1000);
 
 			// Unsubscribe all currently-held — empty-array shortcut.

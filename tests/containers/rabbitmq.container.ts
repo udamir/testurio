@@ -49,7 +49,7 @@ export async function startRabbitMQContainer(options?: RabbitMQContainerOptions)
 	const password = options?.password ?? "guest";
 
 	// RabbitMQContainer constructor takes username and password as arguments
-	const container = new RabbitMQContainer(image).withExposedPorts(5672, 15672);
+	const container = new RabbitMQContainer(image).withExposedPorts(5672, 15672).withStartupTimeout(120_000);
 
 	const started = await container.start();
 

@@ -8,6 +8,7 @@
 import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
 import { Client, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Type Definitions - Aligned with test-service.proto
@@ -247,8 +248,9 @@ describe("gRPC Unary Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("3.1 Basic Unary Request Flow", () => {
 		it("should route unary request to mock and back", async () => {
-			const backendServer = createMockServer("backend", 5102);
-			const apiClient = createClient("api", 5102);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Basic gRPC Unary Chain Test",
@@ -299,8 +301,9 @@ describe("gRPC Unary Protocol Chain: Client → Mock", () => {
 		});
 
 		it("should handle unary request with complex payload", async () => {
-			const backendServer = createMockServer("backend", 5112);
-			const apiClient = createClient("api", 5112);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Complex Payload gRPC Test",
@@ -370,8 +373,9 @@ describe("gRPC Unary Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("3.2 OneOf Response (Success/Error)", () => {
 		it("should handle success response in oneof", async () => {
-			const backendServer = createMockServer("backend", 5122);
-			const apiClient = createClient("api", 5122);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "OneOf Success gRPC Test",
@@ -420,8 +424,9 @@ describe("gRPC Unary Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("3.3 Error Handling (OneOf Error)", () => {
 		it("should propagate gRPC errors via oneof", async () => {
-			const backendServer = createMockServer("backend", 5132);
-			const apiClient = createClient("api", 5132);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "gRPC Error Propagation Test",
@@ -467,8 +472,9 @@ describe("gRPC Unary Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("3.4 Multiple Methods", () => {
 		it("should handle multiple gRPC methods correctly", async () => {
-			const backendServer = createMockServer("backend", 5142);
-			const apiClient = createClient("api", 5142);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Multiple gRPC Methods Test",
@@ -537,9 +543,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("3.5 Proxy Forwarding", () => {
 		it("should forward unary request through proxy to backend", async () => {
-			const backendServer = createMockServer("backend", 5152);
-			const gatewayProxy = createProxyServer("gateway", 5153, 5152);
-			const apiClient = createClient("api", 5153);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Unary Proxy Chain Test",
@@ -598,9 +606,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should allow proxy to transform request before forwarding", async () => {
-			const backendServer = createMockServer("backend", 5154);
-			const gatewayProxy = createProxyServer("gateway", 5155, 5154);
-			const apiClient = createClient("api", 5155);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Proxy Transform Test",
@@ -661,9 +671,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should allow proxy to block requests", async () => {
-			const backendServer = createMockServer("backend", 5156);
-			const gatewayProxy = createProxyServer("gateway", 5157, 5156);
-			const apiClient = createClient("api", 5157);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Proxy Block Test",
@@ -722,9 +734,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("3.6 gRPC Metadata (Auth)", () => {
 		it("should pass request through proxy to backend with metadata", async () => {
-			const backendServer = createMockServer("backend", 5158);
-			const gatewayProxy = createProxyServer("gateway", 5159, 5158);
-			const apiClient = createClient("api", 5159);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Metadata Proxy Test",
@@ -790,9 +804,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("3.7 gRPC Error Responses (via OneOf)", () => {
 		it("should propagate error response through proxy", async () => {
-			const backendServer = createMockServer("backend", 5160);
-			const gatewayProxy = createProxyServer("gateway", 5161, 5160);
-			const apiClient = createClient("api", 5161);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Error Response Proxy Test",
@@ -837,9 +853,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("3.8 Response Metadata", () => {
 		it("should allow mock to return response with metadata", async () => {
-			const backendServer = createMockServer("backend", 5162);
-			const gatewayProxy = createProxyServer("gateway", 5163, 5162);
-			const apiClient = createClient("api", 5163);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Response Metadata Test",
@@ -901,9 +919,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("3.9 Required Metadata", () => {
 		it("should pass request with required authorization metadata", async () => {
-			const backendServer = createMockServer("backend", 5164);
-			const gatewayProxy = createProxyServer("gateway", 5165, 5164);
-			const apiClient = createClient("api", 5165);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Required Metadata Test",
@@ -958,9 +978,11 @@ describe("gRPC Unary Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should reject request without required authorization metadata", async () => {
-			const backendServer = createMockServer("backend", 5166);
-			const gatewayProxy = createProxyServer("gateway", 5167, 5166);
-			const apiClient = createClient("api", 5167);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Missing Required Metadata Test",

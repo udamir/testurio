@@ -14,12 +14,11 @@
  * and is explicitly deferred (see design.md → "Surfacing teardown rejections
  * as failures"). The follow-up task 038-sync-client-request-response-pairing
  * will revisit the broader contract.
- *
- * Port range: 36xxx (matches task index 036, per CLAUDE.md port allocation).
  */
 
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // =============================================================================
 // Type Definitions
@@ -32,19 +31,13 @@ interface OrphanService {
 	};
 }
 
-// Port counter for this test file (36xxx range — see CLAUDE.md).
-let portCounter = 36000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // =============================================================================
 // Tests
 // =============================================================================
 
 describe("Sync Client — orphan request rejection (task 036)", () => {
 	it("Test A: fire-and-forget request whose rejection arrives during scenario teardown is surfaced via getUnhandledErrors", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<OrphanService>(),
@@ -88,7 +81,7 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 	}, 15_000);
 
 	it("Test B: fire-and-forget happy-path request preserves result.passed === true", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<OrphanService>(),
@@ -138,7 +131,7 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		// drain in `TestScenario.executeTestCase` does not double-fail an
 		// already-failing test (`result.passed && unhandledErrors.length > 0`
 		// gate).
-		const port = getNextPort(); // unused — nothing listens here
+		const port = await getFreePort(); // unused — nothing listens here
 
 		const client = new Client("api", {
 			protocol: new HttpProtocol<OrphanService>(),

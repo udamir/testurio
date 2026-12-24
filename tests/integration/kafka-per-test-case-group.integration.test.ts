@@ -8,9 +8,10 @@
  * `KafkaAdapter` and swept via one shared `admin().deleteGroups([...])` call
  * at `dispose()` time (NOT per-TC — eliminates the LeaveGroup race).
  *
- * Skipped when Docker is unavailable. Port allocation: 18xxx range.
+ * Skipped when Docker is unavailable.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { KafkaAdapter } from "@testurio/adapter-kafka";
 import type { Step } from "testurio";
 import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
@@ -78,7 +79,7 @@ describe.skipIf(!isKafkaAvailable())("Kafka Per-TC Auto-Generated Consumer Group
 				pub.publish(topic, { stamp: "early" });
 				sub
 					.waitMessage(topic)
-					.assert((msg) => msg.payload?.stamp === "early")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "early" }))
 					.timeout(10_000);
 			});
 

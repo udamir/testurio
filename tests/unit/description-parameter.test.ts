@@ -15,20 +15,20 @@ import {
 	testCase,
 } from "../../packages/core/src";
 import { WebSocketProtocol } from "../../packages/protocol-ws/src";
+import { getFreePort } from "../helpers/free-port";
 
 describe("Description Parameter", () => {
 	describe("SyncClientHookBuilder.assert()", () => {
-		const PORT = 18000;
-
 		it("should include description in error message when assertion fails", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -55,14 +55,15 @@ describe("Description Parameter", () => {
 		});
 
 		it("should work without description (backwards compatible)", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT + 1 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT + 1 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -88,14 +89,15 @@ describe("Description Parameter", () => {
 		});
 
 		it("should support multiple assertions with descriptions", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT + 2 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT + 2 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -126,17 +128,16 @@ describe("Description Parameter", () => {
 	});
 
 	describe("SyncHookBuilderImpl (server)", () => {
-		const PORT = 18100;
-
 		it("assert() should include description in error message", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -160,7 +161,7 @@ describe("Description Parameter", () => {
 				api.onResponse("test").timeout(500);
 			});
 
-			const _result = await scenario.run(tc);
+			await scenario.run(tc);
 
 			// Server assertion should fail and be tracked as unhandled error
 			const serverErrors = server.getUnhandledErrors();
@@ -169,14 +170,15 @@ describe("Description Parameter", () => {
 		});
 
 		it("mockResponse() should accept description", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT + 1 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT + 1 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -201,14 +203,15 @@ describe("Description Parameter", () => {
 		});
 
 		it("delay() should accept description", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT + 2 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT + 2 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -237,20 +240,22 @@ describe("Description Parameter", () => {
 		});
 
 		it("proxy() should accept description", async () => {
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = new Server("backend", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT + 3 },
+				listenAddress: { host: "localhost", port: backendPort },
 			});
 
 			const proxy = new Server("proxy", {
 				protocol: new HttpProtocol(),
-				listenAddress: { host: "localhost", port: PORT + 4 },
-				targetAddress: { host: "localhost", port: PORT + 3 },
+				listenAddress: { host: "localhost", port: proxyPort },
+				targetAddress: { host: "localhost", port: backendPort },
 			});
 
 			const client = new Client("api", {
 				protocol: new HttpProtocol(),
-				targetAddress: { host: "localhost", port: PORT + 4 },
+				targetAddress: { host: "localhost", port: proxyPort },
 			});
 
 			const scenario = new TestScenario({
@@ -283,9 +288,8 @@ describe("Description Parameter", () => {
 	});
 
 	describe("AsyncClientHookBuilder", () => {
-		const PORT = 18200;
-
 		it("assert() should work with description (passing case)", async () => {
+			const port = await getFreePort();
 			interface WsMessages {
 				clientMessages: { ping: { seq: number } };
 				serverMessages: { pong: { seq: number } };
@@ -293,13 +297,13 @@ describe("Description Parameter", () => {
 
 			const wsServer = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<WsMessages>(),
-				listenAddress: { host: "localhost", port: PORT },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const wsClient = new AsyncClient("ws-client", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsMessages>(),
-				targetAddress: { host: "localhost", port: PORT },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -322,6 +326,7 @@ describe("Description Parameter", () => {
 		});
 
 		it("delay() should accept description and work correctly", async () => {
+			const port = await getFreePort();
 			interface WsMessages {
 				clientMessages: { ping: { seq: number } };
 				serverMessages: { pong: { seq: number } };
@@ -329,13 +334,13 @@ describe("Description Parameter", () => {
 
 			const wsServer = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<WsMessages>(),
-				listenAddress: { host: "localhost", port: PORT + 1 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const wsClient = new AsyncClient("ws-client", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsMessages>(),
-				targetAddress: { host: "localhost", port: PORT + 1 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -363,9 +368,8 @@ describe("Description Parameter", () => {
 	});
 
 	describe("AsyncServerHookBuilder", () => {
-		const PORT = 18300;
-
 		it("mockEvent() should accept description", async () => {
+			const port = await getFreePort();
 			interface WsMessages {
 				clientMessages: { subscribe: { channel: string } };
 				serverMessages: { subscribed: { id: string; status: string } };
@@ -373,13 +377,13 @@ describe("Description Parameter", () => {
 
 			const wsServer = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<WsMessages>(),
-				listenAddress: { host: "localhost", port: PORT },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const wsClient = new AsyncClient("ws-client", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsMessages>(),
-				targetAddress: { host: "localhost", port: PORT },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -405,6 +409,7 @@ describe("Description Parameter", () => {
 		});
 
 		it("mockEvent() should work without description (backwards compatible)", async () => {
+			const port = await getFreePort();
 			interface WsMessages {
 				clientMessages: { ping: { seq: number } };
 				serverMessages: { pong: { seq: number } };
@@ -412,13 +417,13 @@ describe("Description Parameter", () => {
 
 			const wsServer = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<WsMessages>(),
-				listenAddress: { host: "localhost", port: PORT + 1 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const wsClient = new AsyncClient("ws-client", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsMessages>(),
-				targetAddress: { host: "localhost", port: PORT + 1 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({

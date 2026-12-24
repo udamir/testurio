@@ -29,7 +29,7 @@ class TestComponent extends BaseComponent {
 		if (params.matcherFn) {
 			return (message: unknown) => {
 				const msg = message as { type: string; payload: HttpRequest };
-				return params.matcherFn?.(msg);
+				return params.matcherFn?.(msg) ?? false;
 			};
 		}
 		return () => false;
@@ -46,10 +46,6 @@ class TestComponent extends BaseComponent {
 	// Expose protected method for testing
 	public testFindMatchingHook<T>(message: T) {
 		return this.findMatchingHook(message);
-	}
-
-	setMatcher(fn: (msg: { type: string; payload: HttpRequest }) => boolean): void {
-		this._matcherFn = fn;
 	}
 }
 

@@ -163,11 +163,7 @@ describe.skipIf(!isKafkaAvailable())("Kafka Pub/Sub Integration", () => {
 			pub.publish("metadata-test", { data: "test" });
 
 			sub.waitMessage("metadata-test").assert((msg) => {
-				expect(msg.metadata).toBeDefined();
-				expect(msg.metadata).toHaveProperty("partition");
-				expect(msg.metadata).toHaveProperty("offset");
-				expect(typeof msg.metadata.partition).toBe("number");
-				expect(typeof msg.metadata.offset).toBe("string");
+				expect(msg.metadata).toMatchObject({ partition: expect.any(Number), offset: expect.any(String) });
 				return true;
 			});
 		});

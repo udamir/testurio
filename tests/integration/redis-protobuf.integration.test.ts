@@ -119,7 +119,7 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub Protobuf Codec Integration",
 			pub.publish("orders-pb", payload);
 
 			sub.waitMessage("orders-pb").assert((msg) => {
-				expect(msg.payload).toEqual(payload);
+				expect(msg).toHaveProperty("payload", payload);
 				return true;
 			});
 		});

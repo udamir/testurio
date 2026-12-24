@@ -16,6 +16,7 @@
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -74,12 +75,6 @@ interface ProxyTestService {
 	};
 }
 
-// Port counter for this test file (15xxx range)
-let portCounter = 15000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // Helper functions for creating TCP components
 const createMockServer = (name: string, port: number) =>
 	new AsyncServer(name, {
@@ -107,8 +102,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 	// ============================================================================
 	describe("0.1 Connection Management", () => {
 		it("should handle multiple clients connecting simultaneously", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client1 = createClient("client1", proxyPort);
@@ -137,20 +132,20 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 				test.use(client2).sendMessage("Login", { user: "bob", sessionId: "s2" });
 				test.use(client3).sendMessage("Login", { user: "charlie", sessionId: "s3" });
 
-				// All clients should receive their responses (use waitEvent for blocking)
+				// All clients should receive their responses (with a matcher, as a response may come before its wait starts)
 				test
 					.use(client1)
-					.waitEvent("LoginResponse")
+					.waitEvent("LoginResponse", { matcher: (p) => p.user === "alice" })
 					.timeout(2000)
 					.assert((p) => p.user === "alice");
 				test
 					.use(client2)
-					.waitEvent("LoginResponse")
+					.waitEvent("LoginResponse", { matcher: (p) => p.user === "bob" })
 					.timeout(2000)
 					.assert((p) => p.user === "bob");
 				test
 					.use(client3)
-					.waitEvent("LoginResponse")
+					.waitEvent("LoginResponse", { matcher: (p) => p.user === "charlie" })
 					.timeout(2000)
 					.assert((p) => p.user === "charlie");
 			});
@@ -164,8 +159,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should create separate backend connection per client (1:1 sessions)", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client1 = createClient("client1", proxyPort);
@@ -220,8 +215,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should maintain session isolation between clients", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client1 = createClient("client1", proxyPort);
@@ -249,10 +244,11 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 				test.use(client1).sendMessage("Ping", { seq: 1, clientId: "c1" });
 				test.use(client2).sendMessage("Ping", { seq: 2, clientId: "c2" });
 
-				// Each client should only receive their own response (use waitEvent for blocking)
+				// Each client should only receive their own response. The matcher takes any
+				// response, also one that comes before its wait starts.
 				test
 					.use(client1)
-					.waitEvent("Pong")
+					.waitEvent("Pong", { matcher: (p) => p.pong })
 					.timeout(2000)
 					.assert((p) => {
 						if (p.clientId !== "c1") client1ReceivedWrongMessage = true;
@@ -261,7 +257,7 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 
 				test
 					.use(client2)
-					.waitEvent("Pong")
+					.waitEvent("Pong", { matcher: (p) => p.pong })
 					.timeout(2000)
 					.assert((p) => {
 						if (p.clientId !== "c2") client2ReceivedWrongMessage = true;
@@ -281,8 +277,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 	// ============================================================================
 	describe("0.2 Automatic Message Forwarding", () => {
 		it("should forward ALL client messages to backend even without test handlers", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -315,8 +311,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should forward ALL backend events to client even without test handlers", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -359,8 +355,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should preserve message type, payload, and traceId during forwarding", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -398,8 +394,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 	// ============================================================================
 	describe("0.3 Message Integrity", () => {
 		it("should NOT duplicate messages when proxying", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -436,8 +432,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should deliver each message exactly once to backend", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -478,8 +474,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should deliver each event exactly once to client", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -524,8 +520,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 	// ============================================================================
 	describe("0.4 Hook Transformation", () => {
 		it("should apply hook transformations to client→backend messages", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -572,8 +568,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should apply hook transformations to backend→client events", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -624,8 +620,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should deliver transformed payload (not original) to destination", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -675,7 +671,7 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 	// based matcher filtering instead, which works correctly for all scenarios.
 	describe("0.5 Payload-Based Message Filtering", () => {
 		it("should only trigger onMessage for matching payload via matcher", async () => {
-			const serverPort = getNextPort();
+			const serverPort = await getFreePort();
 			const server = createMockServer("server", serverPort);
 			const client1 = createClient("client1", serverPort);
 			const client2 = createClient("client2", serverPort);
@@ -738,7 +734,7 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should not match messages from other clients when matcher is specified", async () => {
-			const serverPort = getNextPort();
+			const serverPort = await getFreePort();
 			const server = createMockServer("server", serverPort);
 			const client1 = createClient("client1", serverPort);
 			const client2 = createClient("client2", serverPort);
@@ -810,7 +806,7 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should work correctly with waitMessage and payload matcher filtering", async () => {
-			const serverPort = getNextPort();
+			const serverPort = await getFreePort();
 			const server = createMockServer("server", serverPort);
 			const client1 = createClient("client1", serverPort);
 			const client2 = createClient("client2", serverPort);
@@ -873,7 +869,7 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should match any message when no matcher is specified", async () => {
-			const serverPort = getNextPort();
+			const serverPort = await getFreePort();
 			const server = createMockServer("server", serverPort);
 			const client1 = createClient("client1", serverPort);
 			const client2 = createClient("client2", serverPort);
@@ -925,7 +921,7 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 	// ============================================================================
 	describe("0.6 Stress Tests", () => {
 		it("should handle single onMessage processing multiple sequential messages", async () => {
-			const serverPort = getNextPort();
+			const serverPort = await getFreePort();
 			const server = createMockServer("server", serverPort);
 			const client = createClient("client", serverPort);
 
@@ -967,8 +963,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should handle high-volume message throughput through proxy", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -1010,8 +1006,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should handle multiple clients sending messages concurrently through proxy", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client1 = createClient("client1", proxyPort);
@@ -1069,8 +1065,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should handle proxy with delay transformation under load", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -1132,8 +1128,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		it("should close backend connection when client disconnects", async () => {
 			// This test verifies linked disconnect handling
 			// When client disconnects, the corresponding backend connection should close
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -1170,8 +1166,8 @@ describe("AsyncServer Proxy Mode - Multi-Client", () => {
 		});
 
 		it("should not affect other sessions when one client disconnects", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client1 = createClient("client1", proxyPort);

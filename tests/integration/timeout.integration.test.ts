@@ -7,6 +7,7 @@
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Type Definitions
@@ -39,14 +40,15 @@ interface TimeoutWsService {
 describe("Timeout Integration Tests", () => {
 	describe("HTTP Request Timeouts", () => {
 		it("should respect request timeout on slow responses", async () => {
+			const port = await getFreePort();
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TimeoutHttpService>(),
-				listenAddress: { host: "127.0.0.1", port: 17001 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new Client("api", {
 				protocol: new HttpProtocol<TimeoutHttpService>(),
-				targetAddress: { host: "127.0.0.1", port: 17001 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -78,14 +80,15 @@ describe("Timeout Integration Tests", () => {
 		});
 
 		it("should handle fast responses without timeout", async () => {
+			const port = await getFreePort();
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TimeoutHttpService>(),
-				listenAddress: { host: "127.0.0.1", port: 17002 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new Client("api", {
 				protocol: new HttpProtocol<TimeoutHttpService>(),
-				targetAddress: { host: "127.0.0.1", port: 17002 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -112,11 +115,12 @@ describe("Timeout Integration Tests", () => {
 
 	describe("WebSocket Connection Timeout", () => {
 		it("should fail when connecting to non-existent server", async () => {
+			const port = await getFreePort();
 			// Use a port that's guaranteed not to have a server
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 17999 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -142,15 +146,16 @@ describe("Timeout Integration Tests", () => {
 		});
 
 		it("should connect successfully within timeout", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 17003 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 17003 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -176,15 +181,16 @@ describe("Timeout Integration Tests", () => {
 
 	describe("Async Message Timeout", () => {
 		it("should timeout when waiting for message that never arrives", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 17004 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 17004 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -209,16 +215,17 @@ describe("Timeout Integration Tests", () => {
 
 	describe("Default Timeout Values", () => {
 		it("should use default connection timeout when not specified", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 17005 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			// No explicit timeout - should use default
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<TimeoutWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 17005 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({

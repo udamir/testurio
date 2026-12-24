@@ -8,6 +8,7 @@
 import { GrpcStreamProtocol } from "@testurio/protocol-grpc";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -93,8 +94,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("4.1 Basic Streaming Flow", () => {
 		it("should route streaming message to mock and receive response", async () => {
-			const backendServer = createMockServer("backend", 5202);
-			const apiClient = createClient("api", 5202);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Basic gRPC Stream Chain Test",
@@ -124,8 +126,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 		});
 
 		it("should handle multiple streaming messages", async () => {
-			const backendServer = createMockServer("backend", 5212);
-			const apiClient = createClient("api", 5212);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Multiple Stream Messages Test",
@@ -161,8 +164,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("4.2 Bidirectional Streaming", () => {
 		it("should handle subscribe request and receive confirmation", async () => {
-			const backendServer = createMockServer("backend", 5220);
-			const apiClient = createClient("api", 5220);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Bidirectional Stream Test",
@@ -198,8 +202,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("4.3 Direct Message Flow", () => {
 		it("should forward streaming messages to backend", async () => {
-			const backendServer = createMockServer("backend", 5232);
-			const apiClient = createClient("api", 5232);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Direct Stream Test",
@@ -235,8 +240,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("4.4 Multiple Message Types", () => {
 		it("should handle different streaming message types correctly", async () => {
-			const backendServer = createMockServer("backend", 5240);
-			const apiClient = createClient("api", 5240);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Multiple Stream Message Types Test",
@@ -274,8 +280,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("4.5 Init/Stop Lifecycle", () => {
 		it("should execute init handler before streaming test cases", async () => {
-			const backendServer = createMockServer("backend", 5250);
-			const apiClient = createClient("api", 5250);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Stream Init Lifecycle Test",
@@ -313,8 +320,9 @@ describe("gRPC Streaming Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("4.6 Error Handling", () => {
 		it("should handle streaming errors gracefully", async () => {
-			const backendServer = createMockServer("backend", 5260);
-			const apiClient = createClient("api", 5260);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Stream Error Handling Test",
@@ -358,9 +366,11 @@ describe("gRPC Streaming Protocol Chain: Client → Proxy → Mock", () => {
 	// ============================================================
 	describe("4.7 Proxy Forwarding (Streaming)", () => {
 		it("should forward streaming messages through proxy to backend", async () => {
-			const backendServer = createMockServer("backend", 5270);
-			const gatewayProxy = createProxyServer("gateway", 5271, 5270);
-			const apiClient = createClient("api", 5271);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Stream Proxy Chain Test",
@@ -391,9 +401,11 @@ describe("gRPC Streaming Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should allow proxy to intercept streaming messages", async () => {
-			const backendServer = createMockServer("backend", 5272);
-			const gatewayProxy = createProxyServer("gateway", 5273, 5272);
-			const apiClient = createClient("api", 5273);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Stream Proxy Intercept Test",
@@ -433,9 +445,11 @@ describe("gRPC Streaming Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should handle bidirectional streaming through proxy", async () => {
-			const backendServer = createMockServer("backend", 5274);
-			const gatewayProxy = createProxyServer("gateway", 5275, 5274);
-			const apiClient = createClient("api", 5275);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "gRPC Bidirectional Stream Proxy Test",

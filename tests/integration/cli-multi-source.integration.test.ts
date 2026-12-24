@@ -44,12 +44,14 @@ describe("Multi-source generation", () => {
 		});
 
 		// Generate gRPC
+		const protoInput = path.join(PROTO_DIR, "test-service.proto");
 		const grpcSource: GrpcSource = {
 			type: "grpc",
-			input: path.join(PROTO_DIR, "test-service.proto"),
+			input: protoInput,
 			output: grpcOutput,
 			options: {
 				services: ["TestService"],
+				streaming: true,
 			},
 		};
 
@@ -62,7 +64,7 @@ describe("Multi-source generation", () => {
 
 		// Write both outputs
 		await writeGeneratedFiles(openapiFiles, openapiSource.input, logger);
-		await writeGeneratedFiles(grpcFiles, grpcSource.input, logger);
+		await writeGeneratedFiles(grpcFiles, protoInput, logger);
 
 		// Verify both files exist
 		expect(existsSync(openapiOutput)).toBe(true);

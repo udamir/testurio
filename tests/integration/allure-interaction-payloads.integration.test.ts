@@ -9,8 +9,6 @@
  * Validates the v2 step.metadata-stamping path end-to-end. `recording: true`
  * is explicitly NOT enabled — payloads come from `step.metadata`, decoupled
  * from the recorder.
- *
- * Port range: 30xxx (first new test to use this range).
  */
 
 import * as fs from "node:fs";
@@ -19,6 +17,7 @@ import * as path from "node:path";
 import { AllureReporter } from "@testurio/reporter-allure";
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Service Definition
@@ -34,10 +33,6 @@ interface UsersService {
 		response: { code: 201; body: { id: number; name: string } };
 	};
 }
-
-// Port counter for this test file (30xxx range — first new test to use this range)
-let portCounter = 30000;
-const getNextPort = (): number => portCounter++;
 
 // ============================================================================
 // Helpers
@@ -77,7 +72,7 @@ describe("AllureReporter — per-step payloads via step.metadata (FR-9 v2)", () 
 	});
 
 	it("emits per-step request/response parameters + attachments (recording OFF)", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<UsersService>(),
@@ -163,7 +158,7 @@ describe("AllureReporter — per-step payloads via step.metadata (FR-9 v2)", () 
 	});
 
 	it("emits NO per-step payload rows when includePayloads is omitted", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<UsersService>(),

@@ -13,10 +13,11 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { KafkaAdapter } from "@testurio/adapter-kafka";
 import { ProtobufCodec } from "@testurio/codec-protobuf";
-import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
+import { Publisher, type QueueMessage, Subscriber, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getKafkaConfig, isKafkaAvailable } from "../containers";
 
@@ -60,7 +61,7 @@ describe.skipIf(!isKafkaAvailable())("ProtobufCodec multi-binding (Kafka)", () =
 		});
 
 		const pub = new Publisher<MyTopics>("pub", { adapter, codec });
-		const sub = new Subscriber<MyTopics>("sub", { adapter, codec, autoSubscribe: true });
+		const sub = new Subscriber<MyTopics, QueueMessage>("sub", { adapter, codec, autoSubscribe: true });
 
 		const scenario = new TestScenario({ name: "pb-multi", components: [sub, pub] });
 
@@ -79,17 +80,17 @@ describe.skipIf(!isKafkaAvailable())("ProtobufCodec multi-binding (Kafka)", () =
 
 			s.waitMessage("orders.v1")
 				.timeout(30_000)
-				.assert((m) => m.payload.orderId === "o-1" && m.payload.amount === 42 && m.payload.status === "NEW");
+				.assert((m) => isDeepStrictEqual(m.payload, { orderId: "o-1", amount: 42, status: "NEW" }));
 			s.waitMessage("users.v1")
 				.timeout(30_000)
-				.assert((m) => m.payload.userId === "u-1" && m.payload.action === "LOGIN");
+				.assert((m) => isDeepStrictEqual(m.payload, { userId: "u-1", action: "LOGIN" }));
 			s.waitMessage("users.v2")
 				.timeout(30_000)
-				.assert((m) => m.payload.userId === "u-2" && m.payload.action === "LOGOUT");
+				.assert((m) => isDeepStrictEqual(m.payload, { userId: "u-2", action: "LOGOUT" }));
 			// Predicate matcher exercised end-to-end (closes C-4).
 			s.waitMessage("audit.signup")
 				.timeout(30_000)
-				.assert((m) => m.payload.userId === "u-3" && m.payload.action === "SIGNUP");
+				.assert((m) => isDeepStrictEqual(m.payload, { userId: "u-3", action: "SIGNUP" }));
 		});
 
 		const result = await scenario.run(tc);

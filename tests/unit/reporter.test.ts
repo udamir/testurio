@@ -51,6 +51,8 @@ const createStepResult = (overrides?: Partial<TestStepResult>): TestStepResult =
 	passed: true,
 	duration: 10,
 	description: "Wait 10ms",
+	startTime: Date.now() - 10,
+	endTime: Date.now(),
 	...overrides,
 });
 

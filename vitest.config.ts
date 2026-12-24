@@ -10,6 +10,11 @@ export default defineConfig({
     testTimeout: 30000,
     hookTimeout: 60000,
     globalSetup: ['./tests/global-setup.ts'],
+    coverage: {
+      include: ['packages/*/src/**/*.ts'],
+      reporter: ['text', 'html', 'json-summary'],
+      reportOnFailure: true,
+    },
   },
   resolve: {
     alias: {

@@ -7,6 +7,7 @@
 import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
 import { Client, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Proto Schema Setup
@@ -23,12 +24,6 @@ interface TestService {
 	};
 }
 
-// Port counter for this test file (20xxx range)
-let portCounter = 20000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // ============================================================================
 // gRPC Error Tests
 // ============================================================================
@@ -41,7 +36,7 @@ describe("gRPC Error Scenarios Integration Tests", () => {
 					protoPath: TEST_PROTO,
 					serviceName: TEST_SERVICE,
 				}),
-				targetAddress: { host: "127.0.0.1", port: getNextPort() },
+				targetAddress: { host: "127.0.0.1", port: await getFreePort() },
 			});
 
 			const scenario = new TestScenario({
@@ -73,7 +68,7 @@ describe("gRPC Error Scenarios Integration Tests", () => {
 					protoPath: TEST_PROTO,
 					serviceName: TEST_SERVICE,
 				}),
-				targetAddress: { host: "127.0.0.1", port: getNextPort() },
+				targetAddress: { host: "127.0.0.1", port: await getFreePort() },
 			});
 
 			const scenario = new TestScenario({

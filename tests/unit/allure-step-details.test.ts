@@ -16,7 +16,7 @@
 
 import { AllureReporter, convertStep, type FileSystemWriter } from "@testurio/reporter-allure";
 import type { TestStepResult } from "testurio";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 const makeStep = (overrides: Partial<TestStepResult> = {}): TestStepResult => ({
 	stepNumber: 1,
@@ -121,7 +121,7 @@ describe("convertStep — nested sub-steps for assertions", () => {
 });
 
 describe("AllureReporter — constructor deprecation warnings", () => {
-	let warnSpy: ReturnType<typeof vi.spyOn>;
+	let warnSpy: MockInstance<typeof console.warn>;
 
 	beforeEach(() => {
 		warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});

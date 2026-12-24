@@ -175,7 +175,7 @@ describe("DataSource", () => {
 });
 
 describe("DataSourceStepBuilder", () => {
-	let ds: DataSource<InMemoryClient, ReturnType<typeof createFakeAdapter<InMemoryClient>>>;
+	let ds: DataSource<ReturnType<typeof createFakeAdapter<InMemoryClient>>>;
 	let client: InMemoryClient;
 	let builder: TestCaseBuilder;
 

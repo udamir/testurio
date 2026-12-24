@@ -70,10 +70,9 @@ describe("toEqual", () => {
 
 describe("toStrictEqual", () => {
 	it("differs from toEqual on undefined properties", () => {
-		texpect({ a: 1 }).toEqual({ a: 1, b: undefined });
-		const err = expectExpectFailure(() =>
-			texpect({ a: 1 }).toStrictEqual({ a: 1, b: undefined } as unknown as { a: number })
-		);
+		const actual: { a: number; b?: undefined } = { a: 1 };
+		texpect(actual).toEqual({ a: 1, b: undefined });
+		const err = expectExpectFailure(() => texpect(actual).toStrictEqual({ a: 1, b: undefined }));
 		expect(err.operator).toBe("toStrictEqual");
 	});
 });

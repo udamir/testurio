@@ -11,6 +11,8 @@
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
+import { pause } from "../helpers/pause";
 
 // ============================================================================
 // Message Type Definitions
@@ -199,9 +201,10 @@ const createMockServer = (name: string, port: number) =>
 		listenAddress: { host: "localhost", port },
 	});
 
-const createClient = (name: string, port: number) =>
+/** With `manualConnect` the test case connects itself, after its connection hooks are in place. */
+const createClient = (name: string, port: number, { manualConnect = false } = {}) =>
 	new AsyncClient(name, {
-		autoConnect: true,
+		autoConnect: !manualConnect,
 		protocol: new TcpProtocol<AsyncTcpService>(),
 		targetAddress: { host: "localhost", port },
 	});
@@ -216,8 +219,9 @@ const createProxyServer = (name: string, listenPort: number, targetPort: number)
 describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 	describe("2.1 Init/Stop Lifecycle", () => {
 		it("should execute init handler before test cases", async () => {
-			const backend = createMockServer("backend", 4110);
-			const api = createClient("api", 4110);
+			const port = await getFreePort();
+			const backend = createMockServer("backend", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Init Lifecycle Test",
@@ -248,9 +252,11 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("2.2 Basic Message Flow", () => {
 		it("should route message through proxy to mock and receive response", async () => {
-			const backend = createMockServer("backend", 4122);
-			const gateway = createProxyServer("gateway", 4121, 4122);
-			const api = createClient("api", 4121);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const gateway = createProxyServer("gateway", gatewayPort, backendPort);
+			const api = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "Basic Async Chain Test",
@@ -287,9 +293,11 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should handle fire-and-forget messages", async () => {
-			const backend = createMockServer("backend", 4132);
-			const gateway = createProxyServer("gateway", 4131, 4132);
-			const api = createClient("api", 4131);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const gateway = createProxyServer("gateway", gatewayPort, backendPort);
+			const api = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "Fire-and-Forget Test",
@@ -329,8 +337,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("2.3 Bidirectional Communication", () => {
 		it("should handle subscribe request and receive response", async () => {
-			const backend = createMockServer("backend", 4140);
-			const api = createClient("api", 4140);
+			const port = await getFreePort();
+			const backend = createMockServer("backend", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Bidirectional Test",
@@ -364,9 +373,11 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("2.4 Message Through Proxy", () => {
 		it("should forward messages through proxy to backend", async () => {
-			const backend = createMockServer("backend", 4242);
-			const gateway = createProxyServer("gateway", 4241, 4242);
-			const api = createClient("api", 4241);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const gateway = createProxyServer("gateway", gatewayPort, backendPort);
+			const api = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "Proxy Forward Test",
@@ -399,8 +410,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("2.5 Multiple Message Types", () => {
 		it("should handle different message types correctly", async () => {
-			const backend = createMockServer("backend", 4170);
-			const api = createClient("api", 4170);
+			const port = await getFreePort();
+			const backend = createMockServer("backend", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Multiple Message Types Test",
@@ -433,8 +445,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("2.6 Response Payload", () => {
 		it("should receive response payload correctly", async () => {
-			const backend = createMockServer("backend", 4180);
-			const api = createClient("api", 4180);
+			const port = await getFreePort();
+			const backend = createMockServer("backend", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Response Payload Test",
@@ -467,8 +480,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("2.7 Error Handling", () => {
 		it("should handle handler errors gracefully", async () => {
-			const backend = createMockServer("backend", 4190);
-			const api = createClient("api", 4190);
+			const port = await getFreePort();
+			const backend = createMockServer("backend", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Error Handling Test",
@@ -505,9 +519,10 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.3 Server Broadcast to Multiple Clients", () => {
 		it("should broadcast to multiple clients", async () => {
-			const srv = createMockServer("server", 4300);
-			const client1 = createClient("client1", 4300);
-			const client2 = createClient("client2", 4300);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port);
+			const client2 = createClient("client2", port);
 
 			const scenario = new TestScenario({
 				name: "Broadcast Test",
@@ -527,22 +542,22 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 				c2.sendMessage("Ping", { timestamp: 2 });
 
 				// Server waits for first ping, then responds with broadcast
-				server.waitMessage("Ping").timeout(1000);
+				server.waitMessage("Ping", { matcher: (p) => p.timestamp === 1 }).timeout(1000);
 				// Wait for second ping to ensure both clients are connected
-				server.waitMessage("Ping").timeout(1000);
+				server.waitMessage("Ping", { matcher: (p) => p.timestamp === 2 }).timeout(1000);
 
 				// Server broadcasts to all connected clients
 				server.broadcast("Notification", { message: "Hello all" });
 
 				// Both clients must wait for the notification (use waitEvent)
-				c1.waitEvent("Notification")
+				c1.waitEvent("Notification", { matcher: (e) => e.message === "Hello all" })
 					.timeout(2000)
 					.assert((e) => {
 						client1Received = true;
 						return e.message === "Hello all";
 					});
 
-				c2.waitEvent("Notification")
+				c2.waitEvent("Notification", { matcher: (e) => e.message === "Hello all" })
 					.timeout(2000)
 					.assert((e) => {
 						client2Received = true;
@@ -559,8 +574,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.4 onEvent vs waitEvent Timing", () => {
 		it("should handle onEvent regardless of timing (non-strict)", async () => {
-			const srv = createMockServer("server", 4400);
-			const client1 = createClient("client1", 4400);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Non-Strict Hook Test",
@@ -576,6 +592,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 				// Link connection when it arrives
 				server.onConnection("client");
 
+				c1.connect();
 				// Client sends a ping to establish connection
 				c1.sendMessage("Ping", { timestamp: 1 });
 				server.waitMessage("Ping").timeout(1000);
@@ -599,8 +616,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should handle waitEvent when step is waiting before event arrives", async () => {
-			const srv = createMockServer("server", 4401);
-			const client1 = createClient("client1", 4401);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Strict Wait Test",
@@ -616,6 +634,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 				// Link connection when it arrives
 				server.onConnection("client");
 
+				c1.connect();
 				// Client sends a ping to establish connection
 				c1.sendMessage("Ping", { timestamp: 1 });
 				server.waitMessage("Ping").timeout(1000);
@@ -639,8 +658,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should demonstrate difference between onEvent and waitEvent", async () => {
-			const srv = createMockServer("server", 4402);
-			const client1 = createClient("client1", 4402);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "onEvent vs waitEvent Comparison",
@@ -663,6 +683,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 					return e.timestamp > 0;
 				});
 
+				c1.connect();
 				// Client sends ping
 				c1.sendMessage("Ping", { timestamp: 1 });
 
@@ -695,9 +716,11 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.5 Drop Message in Proxy", () => {
 		it("should drop unauthorized messages in proxy", async () => {
-			const backend = createMockServer("backend", 4502);
-			const proxy = createProxyServer("proxy", 4501, 4502);
-			const api = createClient("api", 4501);
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const proxy = createProxyServer("proxy", proxyPort, backendPort);
+			const api = createClient("api", proxyPort);
 
 			const scenario = new TestScenario({
 				name: "Drop Message Test",
@@ -739,9 +762,11 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.7 Proxy Transparent Forwarding (No Hook)", () => {
 		it("should forward as-is when no hook is registered", async () => {
-			const backend = createMockServer("backend", 4702);
-			const proxy = createProxyServer("proxy", 4701, 4702);
-			const api = createClient("api", 4701);
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const proxy = createProxyServer("proxy", proxyPort, backendPort);
+			const api = createClient("api", proxyPort);
 
 			const scenario = new TestScenario({
 				name: "Transparent Proxy Test",
@@ -774,8 +799,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.8 Message Ordering and Matching", () => {
 		it("should match messages by type, not arrival order", async () => {
-			const srv = createMockServer("server", 4800);
-			const api = createClient("api", 4800);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Message Ordering Test",
@@ -809,9 +835,10 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.10 mockEvent Same Session (Not Broadcast)", () => {
 		it("should send mockEvent only to triggering connection", async () => {
-			const srv = createMockServer("server", 4100);
-			const client1 = createClient("client1", 4100);
-			const client2 = createClient("client2", 4100);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port);
+			const client2 = createClient("client2", port);
 
 			const scenario = new TestScenario({
 				name: "MockEvent Session Test",
@@ -859,8 +886,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.11 sendEvent to Specific LinkId", () => {
 		it("should send event to linked connection", async () => {
-			const srv = createMockServer("server", 4111);
-			const client1 = createClient("client1", 4111);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "SendEvent Test",
@@ -876,6 +904,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 				// Link the connection when it arrives
 				server.onConnection("client");
 
+				c1.connect();
 				// Client establishes connection by sending ping
 				c1.sendMessage("Ping", { timestamp: 1 });
 
@@ -900,9 +929,10 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should send event to specific client using auth-based linking", async () => {
-			const srv = createMockServer("server", 4112);
-			const client1 = createClient("client1", 4112);
-			const client2 = createClient("client2", 4112);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port);
+			const client2 = createClient("client2", port);
 
 			const scenario = new TestScenario({
 				name: "SendEvent to Specific Client Test",
@@ -963,9 +993,10 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.12 ConnectionId Access in Test", () => {
 		it("should access connectionId from component", async () => {
-			const srv = createMockServer("server", 4120);
-			const client1 = createClient("client1", 4120);
-			const client2 = createClient("client2", 4120);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port);
+			const client2 = createClient("client2", port);
 
 			const scenario = new TestScenario({
 				name: "ConnectionId Access Test",
@@ -999,10 +1030,12 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.13 Backend Sends to Proxy, Proxy Forwards to Client", () => {
 		it("should forward backend events to linked client via proxy", async () => {
-			const backend = createMockServer("backend", 4132);
-			const proxy = createProxyServer("proxy", 4131, 4132);
-			const client1 = createClient("client1", 4131);
-			const client2 = createClient("client2", 4131);
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const proxy = createProxyServer("proxy", proxyPort, backendPort);
+			const client1 = createClient("client1", proxyPort);
+			const client2 = createClient("client2", proxyPort);
 
 			const scenario = new TestScenario({
 				name: "Backend to Proxy Forward Test",
@@ -1040,9 +1073,11 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.9 Backend Disconnect Terminates Client", () => {
 		it("should close client connection when backend disconnects", async () => {
-			const backend = createMockServer("backend", 4092);
-			const proxy = createProxyServer("proxy", 4091, 4092);
-			const api = createClient("api", 4091);
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
+			const backend = createMockServer("backend", backendPort);
+			const proxy = createProxyServer("proxy", proxyPort, backendPort);
+			const api = createClient("api", proxyPort, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Backend Disconnect Test",
@@ -1056,6 +1091,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 				// Link the connection at backend
 				back.onConnection("client");
 
+				client.connect();
 				// Client connects and sends message
 				client.sendMessage("Ping", { timestamp: 1 });
 
@@ -1086,8 +1122,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("4.15 Disconnect Specific Connection", () => {
 		it("should disconnect specific linked connection", async () => {
-			const srv = createMockServer("server", 4150);
-			const client1 = createClient("client1", 4150);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Disconnect Specific Test",
@@ -1108,6 +1145,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 					disconnectCalled = true;
 				});
 
+				c1.connect();
 				// Client sends ping to establish connection
 				c1.sendMessage("Ping", { timestamp: 1 });
 
@@ -1126,8 +1164,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 	describe("Timeout Handling", () => {
 		it("should timeout when message never arrives", async () => {
-			const srv = createMockServer("server", 4200);
-			const api = createClient("api", 4200);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Timeout Test",
@@ -1159,8 +1198,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 		});
 
 		it("should succeed when message arrives before timeout", async () => {
-			const srv = createMockServer("server", 4201);
-			const api = createClient("api", 4201);
+			const port = await getFreePort();
+			const srv = createMockServer("server", port);
+			const api = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Timeout Success Test",
@@ -1191,8 +1231,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 	describe("Wait Connection and Disconnect Methods", () => {
 		describe("waitConnection (Server)", () => {
 			it("should wait for a client connection and link it", async () => {
-				const srv = createMockServer("server", 4210);
-				const client1 = createClient("client1", 4210);
+				const port = await getFreePort();
+				const srv = createMockServer("server", port);
+				const client1 = createClient("client1", port, { manualConnect: true });
 
 				const scenario = new TestScenario({
 					name: "WaitConnection Test",
@@ -1201,15 +1242,19 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 				let connectionLinked = false;
 
+				// waitConnection() is strict: it must wait before the client connects, so the client is a parallel test case
+				const clientTc = testCase("Client connects", (test) => {
+					const c1 = test.use(client1);
+					pause(test, 100);
+					c1.connect();
+					c1.sendMessage("Ping", { timestamp: 1 });
+				});
+
 				const tc = testCase("Server waits for connection", (test) => {
 					const server = test.use(srv);
-					const c1 = test.use(client1);
 
 					// Server waits for first connection and links it
 					server.waitConnection("client").timeout(2000);
-
-					// Client connects by sending a message (connection happens on first send)
-					c1.sendMessage("Ping", { timestamp: 1 });
 
 					// Server receives the message from the linked connection
 					server
@@ -1221,42 +1266,48 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 						});
 				});
 
-				const result = await scenario.run(tc);
+				const result = await scenario.run(tc, clientTc);
 				expect(result.passed, result.error).toBe(true);
 				expect(connectionLinked).toBe(true);
 			});
 
 			it("should use matcher to filter connections", async () => {
-				const srv = createMockServer("server", 4211);
-				const client1 = createClient("client1", 4211);
+				const port = await getFreePort();
+				const srv = createMockServer("server", port);
+				const client1 = createClient("client1", port, { manualConnect: true });
 
 				const scenario = new TestScenario({
 					name: "WaitConnection with Matcher Test",
 					components: [srv, client1],
 				});
 
+				const clientTc = testCase("Client connects", (test) => {
+					const c1 = test.use(client1);
+					pause(test, 100);
+					c1.connect();
+					c1.sendMessage("Ping", { timestamp: 1 });
+				});
+
 				const tc = testCase("Server waits for specific connection", (test) => {
 					const server = test.use(srv);
-					const c1 = test.use(client1);
 
 					// Wait for connection (with a matcher that always returns true for simplicity)
 					server.waitConnection("client", { matcher: () => true }).timeout(2000);
-
-					c1.sendMessage("Ping", { timestamp: 1 });
 
 					// Verify connection was linked
 					server.waitMessage("Ping", { linkId: "client" }).timeout(1000);
 				});
 
-				const result = await scenario.run(tc);
+				const result = await scenario.run(tc, clientTc);
 				expect(result.passed, result.error).toBe(true);
 			});
 		});
 
 		describe("waitDisconnect (Server)", () => {
 			it("should wait for a linked connection to disconnect", async () => {
-				const srv = createMockServer("server", 4220);
-				const client1 = createClient("client1", 4220);
+				const port = await getFreePort();
+				const srv = createMockServer("server", port);
+				const client1 = createClient("client1", port, { manualConnect: true });
 
 				const scenario = new TestScenario({
 					name: "WaitDisconnect Server Test",
@@ -1272,6 +1323,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 					// Link the first connection
 					server.onConnection("client");
 
+					c1.connect();
 					// Client sends message to establish connection
 					c1.sendMessage("Ping", { timestamp: 1 });
 					server.waitMessage("Ping").timeout(1000);
@@ -1295,8 +1347,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 			});
 
 			it("should timeout if disconnect doesn't happen", async () => {
-				const srv = createMockServer("server", 4221);
-				const client1 = createClient("client1", 4221);
+				const port = await getFreePort();
+				const srv = createMockServer("server", port);
+				const client1 = createClient("client1", port, { manualConnect: true });
 
 				const scenario = new TestScenario({
 					name: "WaitDisconnect Timeout Test",
@@ -1309,6 +1362,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 					server.onConnection("client");
 
+					c1.connect();
 					c1.sendMessage("Ping", { timestamp: 1 });
 					server.waitMessage("Ping").timeout(1000);
 
@@ -1324,8 +1378,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 		describe("waitDisconnect (Client)", () => {
 			it("should wait for server to close the connection", async () => {
-				const srv = createMockServer("server", 4230);
-				const client1 = createClient("client1", 4230);
+				const port = await getFreePort();
+				const srv = createMockServer("server", port);
+				const client1 = createClient("client1", port, { manualConnect: true });
 
 				const scenario = new TestScenario({
 					name: "WaitDisconnect Client Test",
@@ -1341,6 +1396,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 					// Link connection on server
 					server.onConnection("client");
 
+					c1.connect();
 					// Client sends message
 					c1.sendMessage("Ping", { timestamp: 1 });
 					server.waitMessage("Ping").timeout(1000);
@@ -1363,8 +1419,9 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 			});
 
 			it("should timeout if server doesn't disconnect", async () => {
-				const srv = createMockServer("server", 4231);
-				const client1 = createClient("client1", 4231);
+				const port = await getFreePort();
+				const srv = createMockServer("server", port);
+				const client1 = createClient("client1", port, { manualConnect: true });
 
 				const scenario = new TestScenario({
 					name: "WaitDisconnect Client Timeout Test",
@@ -1377,6 +1434,7 @@ describe("Async Protocol Chain: Client → Proxy → Mock", () => {
 
 					server.onConnection("client");
 
+					c1.connect();
 					c1.sendMessage("Ping", { timestamp: 1 });
 					server.waitMessage("Ping").timeout(1000);
 

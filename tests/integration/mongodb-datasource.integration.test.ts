@@ -324,8 +324,8 @@ describe.skipIf(!isMongoDBAvailable())("MongoDB DataSource Integration", () => {
 						return results;
 					})
 					.assert("aggregation results correct", (results) => {
-						const clothing = results.find((r: { _id: string }) => r._id === "clothing");
-						const electronics = results.find((r: { _id: string }) => r._id === "electronics");
+						const clothing = results.find((r) => r._id === "clothing");
+						const electronics = results.find((r) => r._id === "electronics");
 						return (
 							clothing?.totalPrice === 125 &&
 							clothing?.count === 2 &&

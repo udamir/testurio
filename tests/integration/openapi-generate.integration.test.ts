@@ -157,7 +157,7 @@ export const createPetBody = z.object({
 				"getPetByIdResponse",
 			]);
 
-			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames, logger);
+			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames);
 
 			// Operations map should reference Orval's generated names
 			expect(result.operationsMap).toContain("listPetsQueryParams");
@@ -174,7 +174,7 @@ export const createPetBody = z.object({
 
 			const exportedNames = new Set(["listPetsResponse", "createPetBody", "createPetResponse", "getPetByIdResponse"]);
 
-			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames, logger);
+			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames);
 
 			// Unified shape: inline mapped type derived via z.infer — no testurio dependency.
 			expect(result.serviceInterface).toContain("export type PetStore = {");
@@ -197,7 +197,7 @@ export const createPetBody = z.object({
 			const ops = extractOperations(spec as Record<string, unknown>, logger);
 
 			const exportedNames = new Set(["listPetsHeader", "listPetsResponse"]);
-			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames, logger);
+			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames);
 
 			// Orval-named header schema is referenced inline (no separate generated header schema).
 			expect(result.operationsMap).toContain("headers: listPetsHeader.optional()");
@@ -211,7 +211,7 @@ export const createPetBody = z.object({
 
 			// No listPetsHeader in exports — generator should emit its own header schema.
 			const exportedNames = new Set(["listPetsResponse"]);
-			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames, logger);
+			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames);
 
 			expect(result.headerSchema).toContain("export const listPetsHeaderSchema");
 			expect(result.headerSchema).toContain("Authorization: z.string()");
@@ -252,7 +252,7 @@ export const createPetBody = z.object({
 
 			// Must have Orval-generated schemas (normalized to z.)
 			expect(content).toContain("z.object(");
-			expect(content).toContain("z.number()");
+			expect(content).toContain("z.int()");
 			expect(content).toContain("z.string()");
 
 			// Service type derived via inline mapped type + z.infer
@@ -305,7 +305,7 @@ export const createPetBody = z.object({
 
 			// External $ref schemas should be resolved and present
 			expect(content).toContain("z.object(");
-			expect(content).toContain("z.number()");
+			expect(content).toContain("z.int()");
 			expect(content).toContain("z.string()");
 
 			// Service type derived inline (no testurio dependency)
@@ -716,6 +716,47 @@ paths:
 			);
 			// Naked z.never() with no .optional() suffix would re-introduce the runtime failure for body-less payloads.
 			expect(content).not.toMatch(/body:\s*z\.never\(\),/);
+		}, 60000);
+
+		it("takes the body of a 201 response from its schema and keeps a 204 response without a body", async () => {
+			const inputPath = path.join(TEMP_DIR, "response-bodies.yaml");
+			await writeFile(
+				inputPath,
+				[
+					"openapi: 3.0.3",
+					"info: { title: Response Bodies, version: 1.0.0 }",
+					"paths:",
+					"  /items:",
+					"    post:",
+					"      operationId: createItem",
+					"      responses:",
+					"        '201':",
+					"          description: Created",
+					"          content:",
+					"            application/json:",
+					"              schema: { type: object, required: [id], properties: { id: { type: string } } }",
+					"    delete:",
+					"      operationId: deleteItems",
+					"      responses:",
+					"        '204':",
+					"          description: No content",
+					"          content:",
+					"            application/json:",
+					"              schema: { type: object }",
+				].join("\n")
+			);
+
+			const files = await new OpenApiGenerator().generate({
+				source: { type: "openapi", input: inputPath, output: path.join(TEMP_DIR, "response-bodies.ts") },
+				rootDir: process.cwd(),
+				logger: createLogger({ quiet: true }),
+			});
+
+			const operations = files[0].content;
+			expect(operations).toMatch(/createItem:\s*\{[\s\S]*?code:\s*z\.literal\(201\),\s*body:\s*createItemResponse/);
+			expect(operations).toMatch(
+				/deleteItems:\s*\{[\s\S]*?code:\s*z\.literal\(204\),\s*body:\s*z\.never\(\)\.optional\(\)/
+			);
 		}, 60000);
 
 		it("emits a one-line service type alias derived from operations", async () => {

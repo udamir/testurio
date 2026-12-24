@@ -1,7 +1,5 @@
 /**
  * gRPC stream server: connections told apart by metadata, a chosen final status, proxy.
- *
- * Port allocation: 28300-28399
  */
 
 import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
@@ -10,6 +8,7 @@ import type { Address, AsyncServerOptions, DisconnectReason } from "testurio";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { status } from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
+import { getFreePort } from "../helpers/free-port";
 
 interface StreamService {
 	clientMessages: {
@@ -22,8 +21,7 @@ interface StreamService {
 
 type StreamProtocol = GrpcStreamProtocol<StreamService>;
 
-let nextPort = 28300;
-const newAddress = (): Address => ({ host: "127.0.0.1", port: nextPort++ });
+const newAddress = async (): Promise<Address> => ({ host: "127.0.0.1", port: await getFreePort() });
 
 const createProtocol = (): StreamProtocol =>
 	new GrpcStreamProtocol<StreamService>({
@@ -50,7 +48,7 @@ const hasClientId = (id: string) => ({
 
 describe("gRPC stream server", () => {
 	it("links connections by the metadata of the call, not by their order", async () => {
-		const address = newAddress();
+		const address = await newAddress();
 		const server = createServer("server", address);
 		const [one, two] = [createClient("one", address), createClient("two", address)];
 		const scenario = new TestScenario({ name: "Metadata", components: [server, one, two] });
@@ -80,7 +78,7 @@ describe("gRPC stream server", () => {
 	});
 
 	it("ends a stream with a chosen status after the messages sent before", async () => {
-		const address = newAddress();
+		const address = await newAddress();
 		const [server, client] = [createServer("server", address), createClient("client", address)];
 		const scenario = new TestScenario({ name: "Status", components: [server, client] });
 
@@ -105,7 +103,7 @@ describe("gRPC stream server", () => {
 	});
 
 	it("waits for events after a reconnect in the same test case", async () => {
-		const address = newAddress();
+		const address = await newAddress();
 		const [server, client] = [createServer("server", address), createClient("client", address)];
 		const scenario = new TestScenario({ name: "Reconnect", components: [server, client] });
 
@@ -128,7 +126,7 @@ describe("gRPC stream server", () => {
 	});
 
 	it("does not wait for an event of a connection that has ended", async () => {
-		const address = newAddress();
+		const address = await newAddress();
 		const [server, client] = [createServer("server", address), createClient("client", address)];
 		const scenario = new TestScenario({ name: "Ended", components: [server, client] });
 		const started = Date.now();
@@ -151,7 +149,7 @@ describe("gRPC stream server", () => {
 	});
 
 	it("as a proxy passes the metadata of the client on", async () => {
-		const [backendAddress, proxyAddress] = [newAddress(), newAddress()];
+		const [backendAddress, proxyAddress] = [await newAddress(), await newAddress()];
 		const backend = createServer("backend", backendAddress);
 		const proxy = createServer("proxy", proxyAddress, { targetAddress: backendAddress });
 		const client = createClient("client", proxyAddress);
@@ -175,7 +173,7 @@ describe("gRPC stream server", () => {
 
 	describe("proxy with a route per connection", () => {
 		it("connects each client to its own backend and refuses the others", async () => {
-			const [address1, address2, proxyAddress] = [newAddress(), newAddress(), newAddress()];
+			const [address1, address2, proxyAddress] = [await newAddress(), await newAddress(), await newAddress()];
 			const backends = [createServer("backend-1", address1), createServer("backend-2", address2)];
 			const routes = new Map([
 				["c-1", address1],
@@ -216,7 +214,7 @@ describe("gRPC stream server", () => {
 		});
 
 		it("ends the stream with INTERNAL and fails the test case when the function throws", async () => {
-			const address = newAddress();
+			const address = await newAddress();
 			const proxy = createServer("proxy", address, {
 				targetAddress: () => {
 					throw new Error("route table is empty");

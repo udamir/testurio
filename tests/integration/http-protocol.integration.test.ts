@@ -6,6 +6,7 @@
 
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Type Definitions
@@ -38,12 +39,6 @@ interface TestApiService {
 	};
 }
 
-// Port counter for this test file (21xxx range)
-let portCounter = 21000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // ============================================================================
 // HTTP Protocol Tests
 // ============================================================================
@@ -51,7 +46,7 @@ function getNextPort(): number {
 describe("HTTP Protocol Integration Tests", () => {
 	describe("Basic HTTP Methods", () => {
 		it("should handle GET request", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -92,7 +87,7 @@ describe("HTTP Protocol Integration Tests", () => {
 		});
 
 		it("should handle POST request with body", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -143,7 +138,7 @@ describe("HTTP Protocol Integration Tests", () => {
 		});
 
 		it("should handle PUT request", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -188,7 +183,7 @@ describe("HTTP Protocol Integration Tests", () => {
 		});
 
 		it("should handle DELETE request", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			let deleteReceived = false;
 			let capturedReq: unknown = null;
 
@@ -239,7 +234,7 @@ describe("HTTP Protocol Integration Tests", () => {
 
 	describe("Error Status Codes", () => {
 		it("should handle 404 Not Found", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -280,7 +275,7 @@ describe("HTTP Protocol Integration Tests", () => {
 		});
 
 		it("should handle 500 Server Error", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -323,7 +318,7 @@ describe("HTTP Protocol Integration Tests", () => {
 
 	describe("Headers", () => {
 		it("should pass custom headers in request", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			let receivedHeaders: Record<string, string | undefined> | undefined;
 
 			const server = new Server("backend", {
@@ -377,7 +372,7 @@ describe("HTTP Protocol Integration Tests", () => {
 		});
 
 		it("should return custom headers in response", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -424,7 +419,7 @@ describe("HTTP Protocol Integration Tests", () => {
 
 	describe("Request Timeout", () => {
 		it("should timeout on slow response", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
@@ -472,7 +467,7 @@ describe("HTTP Protocol Integration Tests", () => {
 
 	describe("Multiple Requests", () => {
 		it("should handle request-response cycle", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			let requestCount = 0;
 
 			const server = new Server("backend", {

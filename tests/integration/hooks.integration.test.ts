@@ -13,6 +13,7 @@
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -101,8 +102,9 @@ describe("Suite 3: Hook System Integration", () => {
 	// ============================================================================
 	describe("3.1 Basic Mock Response", () => {
 		it("should respond to messages using declarative mock handler", async () => {
-			const backendServer = createMockServer("backend", 5110);
-			const apiClient = createClient("api", 5110);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Basic Mock Response Test",
@@ -135,9 +137,11 @@ describe("Suite 3: Hook System Integration", () => {
 	// ============================================================================
 	describe("3.2 Message Through Proxy", () => {
 		it("should route messages through proxy to mock", async () => {
-			const backendServer = createMockServer("backend", 5120);
-			const gatewayProxy = createProxyServer("gateway", 5121, 5120);
-			const apiClient = createClient("api", 5121);
+			const backendPort = await getFreePort();
+			const gatewayPort = await getFreePort();
+			const backendServer = createMockServer("backend", backendPort);
+			const gatewayProxy = createProxyServer("gateway", gatewayPort, backendPort);
+			const apiClient = createClient("api", gatewayPort);
 
 			const scenario = new TestScenario({
 				name: "Proxy Routing Test",
@@ -169,8 +173,9 @@ describe("Suite 3: Hook System Integration", () => {
 	// ============================================================================
 	describe("3.3 Fire-and-Forget Messages", () => {
 		it("should handle fire-and-forget messages", async () => {
-			const backendServer = createMockServer("backend", 5130);
-			const apiClient = createClient("api", 5130);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Fire-and-Forget Test",
@@ -207,8 +212,9 @@ describe("Suite 3: Hook System Integration", () => {
 	// ============================================================================
 	describe("3.4 Single Message Type", () => {
 		it("should handle single message type correctly", async () => {
-			const backendServer = createMockServer("backend", 5140);
-			const apiClient = createClient("api", 5140);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Single Message Type Test",
@@ -241,8 +247,9 @@ describe("Suite 3: Hook System Integration", () => {
 	// ============================================================================
 	describe("3.5 Request with Response Handler", () => {
 		it("should execute response handler correctly", async () => {
-			const backendServer = createMockServer("backend", 5150);
-			const apiClient = createClient("api", 5150);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Response Handler Test",

@@ -9,8 +9,6 @@
  *     match the actual stamped payload.
  *  3. Steps with `.assert()` handlers carry one nested sub-step per assertion,
  *     each with the right `name` and `status` (PASSED / FAILED).
- *
- * Port range: 31xxx (first new test to use this range).
  */
 
 import * as fs from "node:fs";
@@ -19,6 +17,7 @@ import * as path from "node:path";
 import { AllureReporter } from "@testurio/reporter-allure";
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 interface UsersService {
 	getUsers: {
@@ -26,9 +25,6 @@ interface UsersService {
 		response: { code: 200; body: Array<{ id: number; name: string }> };
 	};
 }
-
-let portCounter = 31000;
-const getNextPort = (): number => portCounter++;
 
 interface AllureStepJson {
 	name: string;
@@ -67,7 +63,7 @@ describe("AllureReporter — step details (start/stop, JSON attachments, nested 
 	});
 
 	it("renders per-step duration, JSON payload attachments, and nested assertion sub-steps", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<UsersService>(),

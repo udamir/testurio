@@ -281,16 +281,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "statusDetails": {
     "message": "Cannot read properties of null (reading 'prop')",
     "trace": "TypeError: Cannot read properties of null (reading 'prop')
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    at <STACK_FRAMES>",
   },
   "steps": [
     {
@@ -340,16 +331,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "statusDetails": {
         "message": "Cannot read properties of null (reading 'prop')",
         "trace": "TypeError: Cannot read properties of null (reading 'prop')
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    at <STACK_FRAMES>",
       },
       "steps": [
         {
@@ -397,16 +379,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "statusDetails": {
     "message": "expected +0 to be 5 // Object.is equality",
     "trace": "AssertionError: expected +0 to be 5 // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    at <STACK_FRAMES>",
   },
   "steps": [
     {
@@ -456,16 +429,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "statusDetails": {
         "message": "expected +0 to be 5 // Object.is equality",
         "trace": "AssertionError: expected +0 to be 5 // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    at <STACK_FRAMES>",
       },
       "steps": [
         {
@@ -514,16 +478,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
     "statusDetails": {
       "message": "expected 'degraded' to be 'healthy' // Object.is equality",
       "trace": "AssertionError: expected 'degraded' to be 'healthy' // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    at <STACK_FRAMES>",
     },
     "steps": [
       {
@@ -573,16 +528,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
         "statusDetails": {
           "message": "expected 'degraded' to be 'healthy' // Object.is equality",
           "trace": "AssertionError: expected 'degraded' to be 'healthy' // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    at <STACK_FRAMES>",
         },
         "steps": [
           {

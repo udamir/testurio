@@ -75,7 +75,7 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ Protobuf Codec Integration", (
 			pub.publish("orders.created", payload);
 
 			sub.waitMessage("orders.created").assert((msg) => {
-				expect(msg.payload).toEqual(payload);
+				expect(msg).toHaveProperty("payload", payload);
 				return true;
 			});
 		});
