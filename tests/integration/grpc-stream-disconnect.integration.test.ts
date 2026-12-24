@@ -721,40 +721,262 @@ describe("gRPC Stream Disconnect Reason", () => {
 	});
 
 	describe("AsyncServer proxy", () => {
-		/** client -> proxy -> backend; the backend ends the stream after the first message. */
-		async function runThroughProxy(proxyPort: number, code: grpc.status, details: string) {
-			const backendPort = await startServer(endAfterMessage(code, details));
-			const proxy = new AsyncServer("proxy", {
+		function createProxy(port: number, backendPort: number): AsyncServer<GrpcStreamProtocol<StreamService>> {
+			return new AsyncServer("proxy", {
 				protocol: new GrpcStreamProtocol<StreamService>({
 					protoPath: TEST_PROTO,
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				listenAddress: { host: "127.0.0.1", port: proxyPort },
+				listenAddress: { host: "127.0.0.1", port },
 				targetAddress: { host: "127.0.0.1", port: backendPort },
 			});
+		}
+
+		/** client -> proxy -> backend; the backend ends the stream after the first message. */
+		async function runThroughProxy(proxyPort: number, code: grpc.status, details: string) {
+			let reason: DisconnectReason | undefined;
+			const proxy = createProxy(proxyPort, await startServer(endAfterMessage(code, details)));
 			const client = createClient(proxyPort);
 			const scenario = new TestScenario({ name: "Proxy", components: [proxy, client] });
 
-			return scenario.run(
+			const result = await scenario.run(
 				testCase("backend ends the stream", (test) => {
 					const stream = test.use(client);
 					stream.connect();
 					stream.sendMessage("ping", PING);
-					stream.waitDisconnect().timeout(2000);
+					stream
+						.waitDisconnect()
+						.timeout(2000)
+						.assert((received) => {
+							reason = received;
+							return true;
+						});
 				})
 			);
+			return { result, reason };
 		}
 
-		it("should fail with the status when the backend ends with an error status", async () => {
-			const result = await runThroughProxy(28100, grpc.status.ABORTED, "second session");
+		/** A client that is no testurio component; resolves with the status that it sees. */
+		async function runPlainClient(port: number): Promise<grpc.StatusObject> {
+			const { services } = await loadGrpcSchema(TEST_PROTO);
+			const definition = services.get(STREAM_SERVICE);
+			if (!definition) throw new Error(`${STREAM_SERVICE} is not in ${TEST_PROTO}`);
 
-			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("10 ABORTED: second session");
+			const { path, requestSerialize, responseDeserialize } = definition[STREAM_METHOD];
+			const client = new grpc.Client(`127.0.0.1:${port}`, grpc.credentials.createInsecure());
+			const call = client.makeBidiStreamRequest(path, requestSerialize, responseDeserialize);
+			return new Promise((resolve) => {
+				call.on("data", () => {});
+				call.on("error", () => {});
+				call.on("status", resolve);
+				call.write(PING);
+			});
+		}
+
+		it("should pass an error status on to a client whose disconnect hook expects it", async () => {
+			const { result, reason } = await runThroughProxy(28100, grpc.status.ABORTED, "second session");
+
+			expect(result.passed, result.testCases[0].error).toBe(true);
+			expect(reason).toMatchObject({ code: grpc.status.ABORTED, message: "second session" });
 		});
 
 		it("should not fail when the backend ends with OK", async () => {
-			const result = await runThroughProxy(28101, grpc.status.OK, "");
+			const { result, reason } = await runThroughProxy(28101, grpc.status.OK, "");
+
+			expect(result.passed, result.testCases[0].error).toBe(true);
+			expect(reason?.code).toBe(grpc.status.OK);
+		});
+
+		it("should fail with the status when the client has no disconnect hook", async () => {
+			const proxy = createProxy(28102, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(28102);
+			const scenario = new TestScenario({ name: "No hook", components: [proxy, client] });
+
+			const result = await scenario.run(
+				testCase("nobody expects the ending", (test) => {
+					const stream = test.use(client);
+					stream.connect();
+					stream.sendMessage("ping", PING);
+					pause(test, AFTER_ENDING_MS);
+				})
+			);
+
+			expect(result.testCases[0].error).toBe("10 ABORTED: second session");
+		});
+
+		it("should fail with the status when the client is another program, which sees the status too", async () => {
+			const proxy = createProxy(28103, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const scenario = new TestScenario({ name: "Other program", components: [proxy] });
+			let status: grpc.StatusObject | undefined;
+
+			const result = await scenario.run(
+				testCase("nobody expects the ending", (test) => {
+					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
+					program.exec("run the program", async () => {
+						status = await runPlainClient(28103);
+					});
+				})
+			);
+
+			expect(status).toMatchObject({ code: grpc.status.ABORTED, details: "second session" });
+			expect(result.testCases[0].error).toBe("10 ABORTED: second session");
+		});
+
+		it("should fail when one client expects the ending and another program sees the same one", async () => {
+			const proxy = createProxy(28104, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(28104);
+			const scenario = new TestScenario({ name: "Both", components: [proxy, client] });
+
+			const result = await scenario.run(
+				testCase("two endings, one expected", (test) => {
+					const stream = test.use(client);
+					stream.connect();
+					stream.sendMessage("ping", PING);
+					stream.waitDisconnect().timeout(2000);
+					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
+					program.exec("run the program", () => runPlainClient(28104));
+				})
+			);
+
+			expect(result.testCases[0].error).toBe("10 ABORTED: second session");
+		});
+
+		it("should fail when a client expects an ending of the proxy and another program sees the same one from the backend", async () => {
+			const proxy = createProxy(28112, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(28112);
+			const scenario = new TestScenario({ name: "Own ending", components: [proxy, client] });
+
+			const result = await scenario.run(
+				testCase("the proxy ends one stream, the backend the other", (test) => {
+					test.use(proxy).onConnection("client");
+					const stream = test.use(client);
+					stream.connect();
+					pause(test, 100);
+					test.use(proxy).disconnect("client", { code: grpc.status.ABORTED, message: "second session" });
+					stream.waitDisconnect({ matcher: ({ code }) => code === grpc.status.ABORTED }).timeout(2000);
+					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
+					program.exec("run the program", () => runPlainClient(28112));
+				})
+			);
+
+			expect(result.testCases[0].error).toBe("10 ABORTED: second session");
+		});
+
+		/** Another program goes through the proxy; the proxy expects endings with the code `expected`. */
+		async function runWithExpectation(port: number, expected: grpc.status) {
+			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			let status: grpc.StatusObject | undefined;
+			const result = await new TestScenario({ name: "Proxy expects", components: [proxy] }).run(
+				testCase("the backend ends two streams", (test) => {
+					test.use(proxy).onBackendDisconnect({ matcher: ({ code }) => code === expected });
+					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
+					program.exec("run the program", async () => {
+						status = await runPlainClient(port);
+						await runPlainClient(port);
+					});
+				})
+			);
+			return { error: result.testCases[0].error, status };
+		}
+
+		it("should not fail when the proxy expects the endings that another program gets", async () => {
+			const { error, status } = await runWithExpectation(28114, grpc.status.ABORTED);
+
+			expect(error).toBeUndefined();
+			expect(status).toMatchObject({ code: grpc.status.ABORTED, details: "second session" });
+		});
+
+		it("should fail when the proxy expects another ending", async () => {
+			const { error } = await runWithExpectation(28115, grpc.status.UNAVAILABLE);
+
+			expect(error).toContain("10 ABORTED: second session");
+		});
+
+		it("should count an ending once that the proxy and the client expect", async () => {
+			const proxy = createProxy(28116, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(28116);
+			let expected = true;
+			const result = await new TestScenario({ name: "Both expect", components: [proxy, client] }).run(
+				testCase("the second ending is not expected", (test) => {
+					test.use(proxy).onBackendDisconnect({ matcher: () => expected });
+					const stream = test.use(client);
+					stream.connect();
+					stream.sendMessage("ping", PING);
+					stream.waitDisconnect({ matcher: () => true }).timeout(2000);
+					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
+					program.exec("run the program", async () => {
+						expected = false;
+						await runPlainClient(28116);
+					});
+				})
+			);
+
+			expect(result.testCases[0].error).toBe("10 ABORTED: second session");
+		});
+
+		it("should refuse onBackendDisconnect() of a server that is no proxy", async () => {
+			const server = new AsyncServer("server", {
+				protocol: new GrpcStreamProtocol<StreamService>({
+					protoPath: TEST_PROTO,
+					serviceName: STREAM_SERVICE,
+					methodName: STREAM_METHOD,
+				}),
+				listenAddress: { host: "127.0.0.1", port: 28117 },
+			});
+			const result = await new TestScenario({ name: "No proxy", components: [server] }).run(
+				testCase("a mock has no backend", (test) => test.use(server).onBackendDisconnect())
+			);
+
+			expect(result.testCases[0].error).toContain("needs a proxy");
+		});
+
+		it("should open the backend stream with the metadata of the client, also binary and repeated values", async () => {
+			let received: grpc.Metadata | undefined;
+			const backendPort = await startServer((call) => {
+				received = call.metadata;
+				call.on("data", () => call.write(PONG));
+			});
+			const [proxy, client] = [createProxy(28106, backendPort), createClient(28106)];
+			const scenario = new TestScenario({ name: "Metadata", components: [proxy, client] });
+			const token = Buffer.from([0, 128, 255]);
+
+			const result = await scenario.run(
+				testCase("the backend sees the metadata", (test) => {
+					const stream = test.use(client);
+					stream.connect({ metadata: { "client-id": "c-1", tag: ["a", "b"], "token-bin": token } });
+					stream.sendMessage("ping", PING);
+					stream.waitEvent("pong").timeout(2000);
+				})
+			);
+
+			expect(result.passed, result.testCases[0].error).toBe(true);
+			expect(received?.get("client-id")).toEqual(["c-1"]);
+			// HTTP/2 joins repeated names on the way
+			expect(received?.get("tag").join(", ")).toBe("a, b");
+			expect(received?.get("token-bin")).toEqual([token]);
+		});
+
+		it("should pass the events on before the ending, also those whose hook takes time", async () => {
+			const backendPort = await startServer((call) => {
+				call.on("data", () => {
+					call.write(PONG);
+					endWith(call, grpc.status.ABORTED, "second session");
+				});
+			});
+			const [proxy, client] = [createProxy(28105, backendPort), createClient(28105)];
+			const scenario = new TestScenario({ name: "Slow hook", components: [proxy, client] });
+
+			const result = await scenario.run(
+				testCase("the last event is not lost", (test) => {
+					const [middle, stream] = [test.use(proxy), test.use(client)];
+					middle.onEvent("pong").delay(WHILE_WAITING_MS);
+					stream.connect();
+					stream.sendMessage("ping", PING);
+					stream.waitEvent("pong").timeout(2000);
+					stream.waitDisconnect({ matcher: ({ code }) => code === grpc.status.ABORTED }).timeout(2000);
+				})
+			);
 
 			expect(result.passed, result.testCases[0].error).toBe(true);
 		});

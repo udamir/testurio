@@ -19,6 +19,7 @@
 import type {
 	Address,
 	AsyncValidationOptions,
+	DisconnectReason,
 	IAsyncClientAdapter,
 	IAsyncProtocol,
 	IAsyncServerAdapter,
@@ -31,6 +32,7 @@ import { ValidationError } from "../../validation";
 import { recordAssertion } from "../base/assertion-recording";
 import type { ITestCaseContext } from "../base/base.types";
 import { DropMessageError, sleep, stampMetadata } from "../base/base.utils";
+import { endingKey } from "../base/ending";
 import type { Hook } from "../base/hook.types";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
@@ -51,6 +53,8 @@ interface ConnectionPair {
 	client: IAsyncClientAdapter;
 	backend: IAsyncClientAdapter | undefined;
 	ready: Deferred<void>;
+	/** Events of the backend that are still handled; the end of the connection waits for them */
+	events: Set<Promise<void>>;
 }
 
 export interface AsyncServerOptions<P extends IAsyncProtocol = IAsyncProtocol> {
@@ -68,6 +72,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 > {
 	private readonly _listenAddress: Address;
 	private readonly _targetAddress?: Address;
+	private _settledEndings: string[] = [];
 	private readonly _tls?: TlsConfig;
 	private readonly _schema?: AsyncSchemaInput;
 	private readonly _validation?: AsyncValidationOptions;
@@ -174,6 +179,9 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			case "onConnection":
 			case "onDisconnect":
 				// Hook steps are no-op - triggered by incoming messages/events/connections
+				break;
+			case "onBackendDisconnect":
+				if (!this.isProxy) throw new Error(`onBackendDisconnect() needs a proxy: ${this.name} has no targetAddress`);
 				break;
 			case "waitMessage":
 				return this.executeWaitMessage(step);
@@ -387,7 +395,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	private async executeDisconnect(step: Step): Promise<void> {
-		const params = step.params as { linkId: string };
+		const params = step.params as { linkId: string; reason?: DisconnectReason };
 
 		const connectionId = this.getConnectionId(params.linkId);
 		if (!connectionId) {
@@ -397,7 +405,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		const connection = this._connections.get(connectionId);
 		if (connection) {
 			// Close triggers onClose handler which handles cleanup and disconnect callbacks
-			await connection.close();
+			this.noteSettledEnding(params.reason);
+			await connection.close(params.reason);
 		}
 	}
 
@@ -1073,6 +1082,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			client: clientConnection,
 			backend: undefined,
 			ready,
+			events: new Set(),
 		};
 		this._connectionPairs.set(connectionId, pair);
 
@@ -1082,26 +1092,35 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				targetAddress,
 				tls: this._tls,
 				connectionId: connectionId, // Use same ID for consistent chain
+				connectParams: clientConnection.forwardParams,
 			})
 			.then((backendConnection) => {
 				pair.backend = backendConnection;
 
 				// Set up backend message handler
 				backendConnection.onMessage((message) => {
-					this.handleBackendEvent(message, connectionId).catch((error) => {
-						this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)));
-					});
+					const handled = this.handleBackendEvent(message, connectionId)
+						.catch((error) => {
+							this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)));
+						})
+						.finally(() => pair.events.delete(handled));
+					pair.events.add(handled);
 				});
 
 				// Set up backend close handler
 				backendConnection.onClose((reason) => {
-					// The protocol regards the ending as a failure
-					if (reason?.error) {
-						this.trackUnhandledError(reason.error);
+					// A failure, unless onBackendDisconnect() or a disconnect hook of the client expects it
+					if (reason?.error && this.expectsBackendEnding(reason)) {
+						this.noteSettledEnding(reason);
+					} else if (reason?.error) {
+						const ending = endingKey(this._listenAddress, reason);
+						this.unhandledErrors.push({ error: reason.error, ending });
 					}
 
-					// Backend closed - close client connection
-					clientConnection.close().catch(() => {});
+					// Backend closed - close client connection in the same way
+					Promise.all(pair.events)
+						.then(() => clientConnection.close(reason))
+						.catch(() => {});
 					this._connections.delete(connectionId);
 					this._connectionPairs.delete(connectionId);
 				});
@@ -1117,11 +1136,37 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			.catch((error) => {
 				// Backend connection failed
 				ready.reject(error);
-				clientConnection.close().catch(() => {});
+				clientConnection.close({ error }).catch(() => {});
 				this._connections.delete(connectionId);
 				this._connectionPairs.delete(connectionId);
 				this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)));
 			});
+	}
+
+	private expectsBackendEnding(reason: DisconnectReason): boolean {
+		return this.findHooksByType("onBackendDisconnect").some((hook) => {
+			const { matcher } = hook?.step.params as { matcher?: (reason: DisconnectReason) => boolean };
+			try {
+				return !matcher || matcher(reason);
+			} catch {
+				return false; // Matcher error = no match
+			}
+		});
+	}
+
+	/** The client may expect it too, but there is no failure for it: it must not excuse another error of the backend. */
+	private noteSettledEnding(reason?: DisconnectReason): void {
+		if (this.isProxy && reason?.code) this._settledEndings.push(endingKey(this._listenAddress, reason));
+	}
+
+	/** @internal */
+	getSettledEndings(): ReadonlyArray<string> {
+		return this._settledEndings;
+	}
+
+	clearUnhandledErrors(testCaseId?: string): void {
+		super.clearUnhandledErrors(testCaseId);
+		this._settledEndings = [];
 	}
 
 	protected async doStop(): Promise<void> {

@@ -317,7 +317,7 @@ const wsMock = new AsyncServer('ws-server', {
 | `waitEvent(eventType, options?)`        | wait   | Block until backend event arrives (proxy mode) |
 | `sendEvent(linkId, eventType, payload)` | action | Send event to linked connection                |
 | `broadcast(eventType, payload)`         | action | Send event to all connections                  |
-| `disconnect(linkId)`                    | action | Disconnect a linked connection                 |
+| `disconnect(linkId, reason?)`           | action | Disconnect a linked connection, with a reason (`code`, `message`) where the protocol sends one |
 | `onDisconnect(linkId, handler)`         | hook   | Handle linked connection disconnect            |
 | `waitDisconnect(linkId)`                | wait   | Block until client disconnects                 |
 

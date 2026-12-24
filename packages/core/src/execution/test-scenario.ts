@@ -434,9 +434,19 @@ export class TestScenario {
 		// failures). Collect only this test case's (and scenario-level) errors so
 		// parallel test cases aren't cross-attributed each other's failures.
 		const unhandledErrors: Error[] = [];
+		// What a proxy reports of an ending that a client behind it expected is no failure
+		const expectedEndings = [...this.components.values()].flatMap((c) => c.getExpectedEndings?.() ?? []);
+		// Of these, a proxy has no failure for the endings that it made itself or expected
+		for (const settled of [...this.components.values()].flatMap((c) => c.getSettledEndings?.() ?? [])) {
+			const expected = expectedEndings.indexOf(settled);
+			if (expected >= 0) expectedEndings.splice(expected, 1);
+		}
 		for (const component of this.components.values()) {
 			for (const entry of component.getUnhandledErrorEntries()) {
-				if (entry.testCaseId === undefined || entry.testCaseId === testCase.testCaseId) {
+				const expected = entry.ending === undefined ? -1 : expectedEndings.indexOf(entry.ending);
+				if (expected >= 0) {
+					expectedEndings.splice(expected, 1);
+				} else if (entry.testCaseId === undefined || entry.testCaseId === testCase.testCaseId) {
 					unhandledErrors.push(entry.error);
 				}
 			}

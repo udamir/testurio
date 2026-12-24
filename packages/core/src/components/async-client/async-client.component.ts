@@ -27,6 +27,7 @@ import { ValidationError } from "../../validation";
 import { recordAssertion } from "../base/assertion-recording";
 import type { ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
+import { endingKey } from "../base/ending";
 import type { Hook } from "../base/hook.types";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
@@ -95,6 +96,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private _closedByTest?: { connection: IAsyncClientAdapter; testCaseIds: Set<string> };
 	/** Running test cases that use this client, also those without a hook */
 	private readonly _testCaseIds = new Set<string>();
+	/** Failed endings that a disconnect hook expected: a proxy does not report them again */
+	private _expectedEndings: string[] = [];
 
 	/**
 	 * Pre-generated connection ID.
@@ -504,6 +507,9 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		}
 		if (reason.error && !closedByTest) {
 			this.trackUnexpectedEnding(reason.error, disconnectHooks);
+			if (disconnectHooks.length > 0) {
+				this._expectedEndings.push(endingKey(this._targetAddress, reason));
+			}
 		}
 		this.runDisconnectHooks(disconnectHooks, reason);
 
@@ -515,6 +521,16 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				this.rejectHook(hook, new Error(`Connection closed while waiting for event (step: ${hook.stepId})${suffix}`));
 			}
 		}
+	}
+
+	/** @internal */
+	getExpectedEndings(): ReadonlyArray<string> {
+		return this._expectedEndings;
+	}
+
+	clearUnhandledErrors(testCaseId?: string): void {
+		super.clearUnhandledErrors(testCaseId);
+		this._expectedEndings = [];
 	}
 
 	/**

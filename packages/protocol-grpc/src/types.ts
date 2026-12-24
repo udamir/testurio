@@ -504,8 +504,8 @@ export interface GrpcConnectionContext {
  * Metadata applied during stream establishment.
  */
 export interface GrpcStreamConnectParams {
-	/** gRPC metadata for auth and routing */
-	metadata?: Record<string, string | string[]>;
+	/** gRPC metadata for auth and routing; a `Buffer` for names that end with `-bin` */
+	metadata?: Record<string, grpc.MetadataValue | grpc.MetadataValue[]>;
 }
 
 // =============================================================================

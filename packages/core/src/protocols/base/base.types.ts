@@ -363,8 +363,17 @@ export interface IAsyncClientAdapter<TContext = unknown> {
 	/** Send message to the other end */
 	send(message: Message): Promise<void>;
 
-	/** Close connection */
-	close(): Promise<void>;
+	/**
+	 * Parameters with which a proxy opens its own connection to the target for this one
+	 * (gRPC: the metadata of the client). Omit it when there is nothing to pass on.
+	 */
+	readonly forwardParams?: unknown;
+
+	/**
+	 * Close connection. `reason` is what the other end shall see (gRPC: the status, INTERNAL
+	 * for an `error` without a `code`); a protocol that cannot send one ignores it.
+	 */
+	close(reason?: DisconnectReason): Promise<void>;
 
 	/** Check if connected */
 	readonly isConnected: boolean;

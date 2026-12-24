@@ -8,7 +8,7 @@
  */
 
 import { createDeferred, generateId } from "../../utils";
-import type { Component, ComponentState, ITestCaseContext } from "./base.types";
+import type { Component, ComponentState, ITestCaseContext, UnhandledError } from "./base.types";
 import type { Hook } from "./hook.types";
 import type { Handler, Step } from "./step.types";
 
@@ -21,7 +21,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * attribute errors to the originating TC. Single-arg `trackUnhandledError`
 	 * calls store `testCaseId: undefined` (scenario-level error).
 	 */
-	protected unhandledErrors: { error: Error; testCaseId?: string }[] = [];
+	protected unhandledErrors: UnhandledError[] = [];
 	/** Messages without a matching hook for each test case: type -> number, for the text of a timeout */
 	private readonly unmatched = new Map<string | undefined, Map<string, number>>();
 
@@ -134,7 +134,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * Get unhandled errors with their originating test case id (if any).
 	 * v5.5 — used by `TestScenario` to attribute per-TC errors to the right TC.
 	 */
-	getUnhandledErrorEntries(): ReadonlyArray<{ error: Error; testCaseId?: string }> {
+	getUnhandledErrorEntries(): ReadonlyArray<UnhandledError> {
 		return [...this.unhandledErrors];
 	}
 

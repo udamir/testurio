@@ -8,6 +8,18 @@
 import type { Hook } from "./hook.types";
 import type { Step } from "./step.types";
 
+/**
+ * An error outside of the steps, as the components track it
+ * @internal
+ */
+export interface UnhandledError {
+	error: Error;
+	/** Test case that it belongs to; undefined = every one */
+	testCaseId?: string;
+	/** Set by a proxy that passed a failed ending on to its client: `endingKey()` */
+	ending?: string;
+}
+
 // =============================================================================
 // Component Interface
 // =============================================================================
@@ -118,7 +130,20 @@ export interface Component<TStepBuilder = unknown> {
 	 * Used by `TestScenario` to attribute per-test-case errors under parallel
 	 * execution.
 	 */
-	getUnhandledErrorEntries(): ReadonlyArray<{ error: Error; testCaseId?: string }>;
+	getUnhandledErrorEntries(): ReadonlyArray<UnhandledError>;
+
+	/**
+	 * Failed endings of connections that a disconnect hook expected, each as `endingKey()`
+	 * @internal
+	 */
+	getExpectedEndings?(): ReadonlyArray<string>;
+
+	/**
+	 * Endings for which a proxy has no failure: it made them itself, or onBackendDisconnect() expected them.
+	 * Each as `endingKey()`
+	 * @internal
+	 */
+	getSettledEndings?(): ReadonlyArray<string>;
 
 	/**
 	 * Clear unhandled errors. When `testCaseId` is provided, only that test
