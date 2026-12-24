@@ -146,6 +146,8 @@ export interface AssertionResult {
 	expected?: unknown;
 	actual?: unknown;
 	error?: string;
+	/** Place of the check in the test: file:line:column */
+	sourceLocation?: string;
 	metadata?: Record<string, unknown>;
 }
 

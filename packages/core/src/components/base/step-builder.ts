@@ -52,6 +52,8 @@ export abstract class BaseStepBuilder {
 	/** Test case ID for hook isolation */
 	protected readonly testCaseId?: string;
 
+	private readonly testCaseName?: string;
+
 	/** Component that owns this builder */
 	protected readonly component: Component;
 
@@ -61,6 +63,7 @@ export abstract class BaseStepBuilder {
 	constructor(context: ITestCaseContext, component: Component) {
 		this.phase = context.phase;
 		this.testCaseId = context.testCaseId;
+		this.testCaseName = context.testCaseName;
 		this.component = component;
 		this._registerStep = context.registerStep.bind(context);
 	}
@@ -103,6 +106,7 @@ export abstract class BaseStepBuilder {
 		const step: Step = {
 			id: generateId("step_"),
 			testCaseId: this.testCaseId,
+			...(this.testCaseName !== undefined && { testCaseName: this.testCaseName }),
 			component: this.component,
 			...stepData,
 		};
