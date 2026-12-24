@@ -1,0 +1,6 @@
+B: { type: object, required: [name], properties: { name: { type: string }, a: { $ref: "./api.yaml#/components/schemas/A" } } }
+pathItem:
+  get:
+    operationId: getA
+    responses:
+      "200": { description: ok, content: { application/json: { schema: { $ref: "./api.yaml#/components/schemas/A" } } } }

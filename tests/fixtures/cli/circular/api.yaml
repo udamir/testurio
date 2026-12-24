@@ -1,0 +1,8 @@
+openapi: 3.0.3
+info: { title: Circular files, version: "1" }
+paths:
+  /a:
+    $ref: "./models.yaml#/pathItem"
+components:
+  schemas:
+    A: { type: object, properties: { b: { $ref: "./models.yaml#/B" } } }

@@ -1,25 +1,33 @@
+import { nameConflictError } from "../../errors.js";
+import { identifier, propertyKey, quote, upperFirst } from "../../utils/code.js";
 import type { Logger } from "../types.js";
+import { resolveReference } from "./references.js";
 
 export interface OpenApiSpec {
 	info?: { title?: string };
-	paths?: Record<string, Record<string, OpenApiOperation>>;
-	components?: { schemas?: Record<string, unknown> };
+	paths?: Record<string, OpenApiPathItem>;
+	components?: Record<string, unknown>;
 }
+
+type OpenApiPathItem = Partial<Record<HttpMethod, OpenApiOperation>> & {
+	parameters?: OpenApiParameter[];
+};
 
 interface OpenApiOperation {
 	operationId?: string;
 	parameters?: OpenApiParameter[];
-	requestBody?: {
-		content?: Record<string, { schema?: SchemaRef }>;
-		required?: boolean;
-	};
-	responses?: Record<
-		string,
-		{
-			description?: string;
-			content?: Record<string, { schema?: SchemaRef }>;
-		}
-	>;
+	requestBody?: OpenApiRequestBody;
+	responses?: Record<string, OpenApiResponse>;
+}
+
+interface OpenApiRequestBody {
+	content?: Record<string, { schema?: SchemaRef }>;
+	required?: boolean;
+}
+
+interface OpenApiResponse {
+	description?: string;
+	content?: Record<string, { schema?: SchemaRef }>;
 }
 
 interface OpenApiParameter {
@@ -55,6 +63,33 @@ export interface ParsedOperation {
 }
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"] as const;
+type HttpMethod = (typeof HTTP_METHODS)[number];
+
+interface OperationEntry {
+	method: HttpMethod;
+	path: string;
+	pathItem: OpenApiPathItem;
+	operation: OpenApiOperation;
+}
+
+/** All operations in the order of the document. */
+export function listOperations(spec: OpenApiSpec): OperationEntry[] {
+	return Object.entries(spec.paths ?? {}).flatMap(([path, declared]) => {
+		const pathItem = resolveReference(spec, declared);
+		return HTTP_METHODS.flatMap((method) => {
+			const operation = pathItem[method];
+			return operation ? [{ method, path, pathItem, operation }] : [];
+		});
+	});
+}
+
+/** The parameters of an operation. Those of the path item count unless the operation has its own. */
+export function operationParameters(spec: OpenApiSpec, { pathItem, operation }: OperationEntry): OpenApiParameter[] {
+	const parameters = [...(pathItem.parameters ?? []), ...(operation.parameters ?? [])].map((parameter) =>
+		resolveReference(spec, parameter)
+	);
+	return [...new Map(parameters.map((parameter) => [`${parameter.in} ${parameter.name}`, parameter])).values()];
+}
 
 /**
  * Derive a deterministic operationId from `{method, path}`.
@@ -104,18 +139,12 @@ export function synthesizeOperationIds(
 ): Array<{ method: string; path: string; operationId: string }> {
 	const synthesized: Array<{ method: string; path: string; operationId: string }> = [];
 
-	if (!spec.paths) return synthesized;
+	for (const { method, path, operation } of listOperations(spec)) {
+		if (operation.operationId) continue;
 
-	for (const [pathStr, pathItem] of Object.entries(spec.paths)) {
-		for (const method of HTTP_METHODS) {
-			const operation = pathItem[method];
-			if (!operation) continue;
-			if (operation.operationId) continue;
-
-			const operationId = deriveOperationId(method, pathStr);
-			operation.operationId = operationId;
-			synthesized.push({ method: method.toUpperCase(), path: pathStr, operationId });
-		}
+		const operationId = deriveOperationId(method, path);
+		operation.operationId = operationId;
+		synthesized.push({ method: method.toUpperCase(), path, operationId });
 	}
 
 	return synthesized;
@@ -124,30 +153,22 @@ export function synthesizeOperationIds(
 /**
  * Walk the spec and throw if any operationId is used by more than one operation.
  * Error message names both colliding endpoints.
+ *
+ * @param file the specification, for the error message
  */
-export function assertNoOperationIdCollisions(spec: OpenApiSpec): void {
-	if (!spec.paths) return;
+export function assertNoOperationIdCollisions(spec: OpenApiSpec, file = "the specification"): void {
+	const endpoints = new Map<string, string>();
 
-	const byId = new Map<string, Array<{ method: string; path: string }>>();
+	for (const { method, path, operation } of listOperations(spec)) {
+		if (!operation.operationId) continue;
 
-	for (const [pathStr, pathItem] of Object.entries(spec.paths)) {
-		for (const method of HTTP_METHODS) {
-			const operation = pathItem[method];
-			if (!operation?.operationId) continue;
-
-			const entries = byId.get(operation.operationId) ?? [];
-			entries.push({ method: method.toUpperCase(), path: pathStr });
-			byId.set(operation.operationId, entries);
+		const endpoint = `${method.toUpperCase()} ${path}`;
+		const first = endpoints.get(operation.operationId);
+		if (first !== undefined) {
+			const reason = `Duplicate operationId '${operation.operationId}'`;
+			throw nameConflictError(operation.operationId, file, first, endpoint, reason);
 		}
-	}
-
-	for (const [operationId, entries] of byId) {
-		if (entries.length > 1) {
-			const lines = entries.map((e) => `  - ${e.method} ${e.path}`).join("\n");
-			throw new Error(
-				`Duplicate operationId '${operationId}' for both:\n${lines}\nAdd an explicit operationId to one of these operations.`
-			);
-		}
+		endpoints.set(operation.operationId, endpoint);
 	}
 }
 
@@ -157,39 +178,34 @@ export function assertNoOperationIdCollisions(spec: OpenApiSpec): void {
 export function extractOperations(spec: OpenApiSpec, logger: Logger): ParsedOperation[] {
 	const operations: ParsedOperation[] = [];
 
-	if (!spec.paths) return operations;
-
-	for (const [pathStr, pathItem] of Object.entries(spec.paths)) {
-		for (const method of HTTP_METHODS) {
-			const operation = pathItem[method];
-			if (!operation) continue;
-
-			if (!operation.operationId) {
-				// Defensive guard: synthesizeOperationIds should run before this in the normal flow.
-				logger.debug(`Skipping ${method.toUpperCase()} ${pathStr} — no operationId`);
-				continue;
-			}
-
-			const params = operation.parameters ?? [];
-
-			operations.push({
-				operationId: operation.operationId,
-				method: method.toUpperCase(),
-				path: pathStr,
-				queryParams: params.filter((p) => p.in === "query"),
-				headerParams: params.filter((p) => p.in === "header"),
-				pathParams: params.filter((p) => p.in === "path"),
-				requestBodyRef: extractBodySchemaRef(operation.requestBody),
-				requestBodyRequired: operation.requestBody?.required ?? false,
-				responses: extractResponses(operation.responses),
-			});
+	for (const entry of listOperations(spec)) {
+		const { method, path, operation } = entry;
+		if (!operation.operationId) {
+			// Defensive guard: synthesizeOperationIds should run before this in the normal flow.
+			logger.debug(`Skipping ${method.toUpperCase()} ${path} — no operationId`);
+			continue;
 		}
+
+		const params = operationParameters(spec, entry);
+		const requestBody = operation.requestBody && resolveReference(spec, operation.requestBody);
+
+		operations.push({
+			operationId: operation.operationId,
+			method: method.toUpperCase(),
+			path,
+			queryParams: params.filter((p) => p.in === "query"),
+			headerParams: params.filter((p) => p.in === "header"),
+			pathParams: params.filter((p) => p.in === "path"),
+			requestBodyRef: extractBodySchemaRef(requestBody),
+			requestBodyRequired: requestBody?.required ?? false,
+			responses: extractResponses(spec, operation.responses),
+		});
 	}
 
 	return operations;
 }
 
-function extractBodySchemaRef(requestBody?: OpenApiOperation["requestBody"]): string | undefined {
+function extractBodySchemaRef(requestBody?: OpenApiRequestBody): string | undefined {
 	if (!requestBody?.content) return undefined;
 	const jsonContent = requestBody.content["application/json"];
 	if (!jsonContent?.schema) return undefined;
@@ -199,10 +215,14 @@ function extractBodySchemaRef(requestBody?: OpenApiOperation["requestBody"]): st
 /** HTTP does not allow a body in these responses, even when the spec describes one. */
 const BODYLESS_STATUS_CODES = new Set(["204", "205"]);
 
-function extractResponses(responses?: OpenApiOperation["responses"]): ParsedOperation["responses"] {
-	if (!responses) return [];
+/** `404`, `4XX` or `default`. Other keys of the responses object are extensions. */
+const STATUS_KEY = /^(?:[1-5](?:\d\d|XX)|default)$/i;
 
-	return Object.entries(responses).map(([code, response]) => {
+function extractResponses(spec: OpenApiSpec, responses: OpenApiOperation["responses"] = {}) {
+	const statusCodes = Object.keys(responses).filter((code) => STATUS_KEY.test(code));
+
+	return statusCodes.map((code) => {
+		const response = resolveReference(spec, responses[code]);
 		const jsonContent = response.content?.["application/json"];
 		const schema = jsonContent?.schema;
 		const isArray = schema?.type === "array";
@@ -211,7 +231,7 @@ function extractResponses(responses?: OpenApiOperation["responses"]): ParsedOper
 				? resolveSchemaName(schema.items)
 				: resolveSchemaName(schema)
 			: undefined;
-		const hasBody = response.content !== undefined && !BODYLESS_STATUS_CODES.has(code);
+		const hasBody = Object.keys(response.content ?? {}).length > 0 && !BODYLESS_STATUS_CODES.has(code);
 		return { code, schemaRef, isArray, hasBody };
 	});
 }
@@ -224,56 +244,32 @@ function resolveSchemaName(schema: SchemaRef): string | undefined {
 	return undefined;
 }
 
-function safeKey(key: string): string {
-	return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key) ? key : `'${key}'`;
-}
-
 /**
  * Derive the service interface name from the spec title.
  */
 export function deriveServiceName(spec: OpenApiSpec): string {
-	const title = spec.info?.title ?? "Api";
-	return title
-		.replace(/[^a-zA-Z0-9\s]/g, "")
-		.split(/\s+/)
-		.map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-		.join("");
+	const title = spec.info?.title ?? "";
+	const words = title.replace(/[^a-zA-Z0-9\s]/g, "").split(/\s+/);
+	return identifier(words.map(upperFirst).join("")) || "Api";
 }
 
 /**
- * Orval naming convention: `{operationId}{Suffix}` where suffix is:
- * - Body → request body
- * - Response → response schema
- * - ResponseItem → array item schema
- * - QueryParams → query parameters
- * - Header → header parameters
- * - Params → path parameters
+ * The response whose schema is `{operationId}Response`; the others have the status in the name,
+ * such as `{operationId}404Response`.
  */
-function orvalName(operationId: string, suffix: string): string {
-	return `${operationId}${suffix}`;
+export function primaryStatusCode(codes: string[]): string | undefined {
+	const success = codes.filter((code) => code.startsWith("2"));
+	return (
+		success.find((code) => code === "200") ??
+		success.find((code) => code.toUpperCase() === "2XX") ??
+		success.find((code) => !BODYLESS_STATUS_CODES.has(code)) ??
+		success[0]
+	);
 }
 
-/**
- * Find the Orval-generated name for a schema. Tries exact match first,
- * then falls back to the Orval naming pattern.
- */
-function findOrvalResponseName(operationId: string, exportedNames: Set<string>): string | undefined {
-	// Orval generates `{opId}Response` for single schemas
-	const responseName = orvalName(operationId, "Response");
-	if (exportedNames.has(responseName)) return responseName;
-	return undefined;
-}
-
-function findOrvalResponseItemName(operationId: string, exportedNames: Set<string>): string | undefined {
-	const itemName = orvalName(operationId, "ResponseItem");
-	if (exportedNames.has(itemName)) return itemName;
-	return undefined;
-}
-
-function findOrvalBodyName(operationId: string, exportedNames: Set<string>): string | undefined {
-	const bodyName = orvalName(operationId, "Body");
-	if (exportedNames.has(bodyName)) return bodyName;
-	return undefined;
+/** The part of a schema name that stands for the status. Orval writes it the same way. */
+export function statusSuffix(code: string): string {
+	return code === "default" ? "Default" : code.toUpperCase();
 }
 
 export interface OperationsMapResult {
@@ -296,67 +292,69 @@ export interface OperationsMapResult {
 }
 
 /**
- * Build a single response variant `z.object({ code: z.literal(N), body: ... })`.
+ * Number schema for the status codes that a key of the responses object stands for. A range and
+ * `default` do not include codes that the operation describes on their own.
+ */
+function buildCodeSchema(code: string, codes: string[]): string {
+	if (/^\d+$/.test(code)) return `z.literal(${code})`;
+
+	const isRange = (key: string) => key.toUpperCase().endsWith("XX");
+	const first = isRange(code) ? code.charAt(0) : "";
+	const [min, max] = first ? [`${first}00`, `${first}99`] : ["100", "599"];
+	const excluded = codes
+		.filter((other) => other !== code && other !== "default" && other.startsWith(first))
+		.map((other) => {
+			const digit = other.charAt(0);
+			return isRange(other) ? `(code < ${digit}00 || code > ${digit}99)` : `code !== ${other}`;
+		});
+	const schema = `z.number().int().min(${min}).max(${max})`;
+	return excluded.length > 0 ? `${schema}.refine((code) => ${excluded.join(" && ")})` : schema;
+}
+
+/**
+ * Build a single response variant `z.object({ code: ..., body: ... })`. The body is the schema that
+ * Orval generated for this status.
  *
- * Body resolution:
- * - no body in the spec, or a status code without a body → `z.never().optional()`
- * - 2xx + isArray + Orval has `${opId}Response` → reference it
- * - 2xx + isArray + Orval has only `${opId}ResponseItem` → `z.array(${itemName})`
- * - 2xx + scalar + Orval has `${opId}Response` → reference it
- * - Otherwise (including non-2xx) → `z.never().optional()`
- *
- * Orval also exports a `${opId}Response` for responses without a body (`z.void()` or `z.unknown()`);
- * referencing it would make `body` a required key, so `hasBody` is checked first.
- *
- * Orval only emits a single `${opId}Response` schema per operation (for the
- * primary success body). Non-2xx responses have no dedicated Orval schema and fall
- * through to `z.never()`, which keeps the discriminator clean and matches BUG-003's
- * "no body → z.never()" convention.
+ * `z.never().optional()` for a response without content: rejects any value other than
+ * undefined/missing. At runtime `parse({ code })` succeeds for `{code: 204}`; at design-time the
+ * inferred `body?: undefined` lets consumers omit the field. A naked `z.never()` rejects undefined
+ * too, breaking both modes.
  */
 function buildResponseVariant(
-	operationId: string,
+	schemaPrefix: string,
 	resp: ParsedOperation["responses"][number],
+	codes: string[],
 	orvalExportedNames: Set<string>
 ): string {
-	// `z.never().optional()` for body-less slots: rejects any value other than
-	// undefined/missing. At runtime `parse({ code })` succeeds for `{code: 204}`
-	// (no body present); at design-time the inferred `body?: undefined` lets
-	// consumers omit the field. A naked `z.never()` rejects undefined too,
-	// breaking both modes for every 204/4xx/5xx-without-body slot.
+	const status = resp.code === primaryStatusCode(codes) ? "" : statusSuffix(resp.code);
+	const responseName = `${schemaPrefix}${status}Response`;
+	const itemName = `${responseName}Item`;
+
 	let body = "z.never().optional()";
-	if (resp.hasBody && resp.code.startsWith("2")) {
-		const responseName = findOrvalResponseName(operationId, orvalExportedNames);
-		if (resp.isArray) {
-			const itemName = findOrvalResponseItemName(operationId, orvalExportedNames);
-			if (responseName) body = responseName;
-			else if (itemName) body = `z.array(${itemName})`;
-		} else if (responseName) {
-			body = responseName;
-		}
+	if (resp.hasBody) {
+		if (orvalExportedNames.has(responseName)) body = responseName;
+		else if (resp.isArray && orvalExportedNames.has(itemName)) body = `z.array(${itemName})`;
 	}
-	return `z.object({ code: z.literal(${resp.code}), body: ${body} })`;
+	return `z.object({ code: ${buildCodeSchema(resp.code, codes)}, body: ${body} })`;
 }
 
 /**
  * Build the `response` expression for an operation:
  *   - 0 responses → fallback `z.object({ code: z.literal(200), body: z.never() })`
  *   - 1 response  → plain `z.object(...)`
- *   - 2+ responses → `z.discriminatedUnion('code', [z.object(...), z.object(...)])`
- *
- * The biome formatter run after generation reflows multi-variant unions
- * across multiple lines automatically.
+ *   - 2+ responses → `z.discriminatedUnion('code', [z.object(...), z.object(...)])`, or `z.union`
+ *     when a range or `default` is among them, because these are no literals
  */
-function buildResponseExpression(op: ParsedOperation, orvalExportedNames: Set<string>): string {
+function buildResponseExpression(schemaPrefix: string, op: ParsedOperation, orvalExportedNames: Set<string>): string {
 	if (op.responses.length === 0) {
 		return "z.object({ code: z.literal(200), body: z.never().optional() })";
 	}
-	if (op.responses.length === 1) {
-		return buildResponseVariant(op.operationId, op.responses[0], orvalExportedNames);
-	}
-	const variants = op.responses.map((r) => buildResponseVariant(op.operationId, r, orvalExportedNames));
-	// Pre-formatted with newlines so biome reflows the union members across lines
-	// instead of leaving the entire expression on a single 200+ character line.
-	return `z.discriminatedUnion('code', [\n      ${variants.join(",\n      ")},\n    ])`;
+	const codes = op.responses.map((response) => response.code);
+	const variants = op.responses.map((r) => buildResponseVariant(schemaPrefix, r, codes, orvalExportedNames));
+	if (variants.length === 1) return variants[0];
+
+	const union = codes.every((code) => /^\d+$/.test(code)) ? "z.discriminatedUnion('code', [" : "z.union([";
+	return `${union}\n      ${variants.join(",\n      ")},\n    ])`;
 }
 
 /**
@@ -386,20 +384,26 @@ function buildResponseExpression(op: ParsedOperation, orvalExportedNames: Set<st
  *
  * `typeof operations` satisfies `SyncSchemaInput` so it can be passed directly
  * as `new HttpProtocol({ schema: operations })`.
+ *
+ * @param schemaPrefixes what the names of the schemas of an operation start with, by operationId;
+ *   the operationId itself when it is missing
  */
 export function buildOperationsMap(
 	spec: OpenApiSpec,
 	operations: ParsedOperation[],
-	orvalExportedNames: Set<string>
+	orvalExportedNames: Set<string>,
+	schemaPrefixes: Map<string, string> = new Map()
 ): OperationsMapResult {
-	const serviceName = deriveServiceName(spec);
+	const serviceName = uniqueServiceName(deriveServiceName(spec), orvalExportedNames);
 
 	const headerSchemaEntries: string[] = [];
 	const opsEntries: string[] = [];
 
 	for (const op of operations) {
+		const schemaPrefix = schemaPrefixes.get(op.operationId) ?? op.operationId;
+
 		// --- Header schemas ---
-		const orvalHeaderName = orvalName(op.operationId, "Header");
+		const orvalHeaderName = `${schemaPrefix}Header`;
 		const hasOrvalHeaders = orvalExportedNames.has(orvalHeaderName);
 
 		// If Orval didn't generate headers but we have header params, generate our own
@@ -408,30 +412,30 @@ export function buildOperationsMap(
 			if (hasOrvalHeaders) {
 				headerSchemaName = orvalHeaderName;
 			} else {
-				headerSchemaName = `${op.operationId}HeaderSchema`;
+				headerSchemaName = `${schemaPrefix}HeaderSchema`;
 				const fields = op.headerParams.map((p) => {
 					const optional = !p.required ? ".optional()" : "";
-					return `  ${safeKey(p.name)}: z.string()${optional},`;
+					return `  ${propertyKey(p.name)}: z.string()${optional},`;
 				});
 				headerSchemaEntries.push(`export const ${headerSchemaName} = z.object({\n${fields.join("\n")}\n});`);
 			}
 		}
 
 		// --- Unified request z.object fields ---
-		const hasPathParams = op.pathParams.length > 0;
+		const hasPathParams = op.path.includes("{");
 		const reqFields: string[] = [
-			`      method: z.literal('${op.method}'),`,
-			hasPathParams ? `      path: z.string(),` : `      path: z.literal('${op.path}'),`,
+			`      method: z.literal(${quote(op.method)}),`,
+			hasPathParams ? `      path: z.string(),` : `      path: z.literal(${quote(op.path)}),`,
 		];
 
 		// `z.never().optional()` for body-less requests: at runtime, parse({method, path})
 		// succeeds without a body key; at design-time, the inferred `body?: undefined` lets
 		// consumers omit the field. Both modes fail with a naked `z.never()` because it
 		// rejects undefined and forces an uninhabited required property in the inferred type.
-		const bodyName = findOrvalBodyName(op.operationId, orvalExportedNames);
-		reqFields.push(`      body: ${bodyName ?? "z.never().optional()"},`);
+		const bodyName = `${schemaPrefix}Body`;
+		reqFields.push(`      body: ${orvalExportedNames.has(bodyName) ? bodyName : "z.never().optional()"},`);
 
-		const orvalQueryName = orvalName(op.operationId, "QueryParams");
+		const orvalQueryName = `${schemaPrefix}QueryParams`;
 		if (orvalExportedNames.has(orvalQueryName)) {
 			reqFields.push(`      query: ${orvalQueryName}.optional(),`);
 		}
@@ -440,13 +444,13 @@ export function buildOperationsMap(
 			reqFields.push(`      headers: ${headerSchemaName}.optional(),`);
 		}
 
-		// --- Unified response: discriminated union by status code (or single z.object) ---
+		// --- Unified response: union by status code (or single z.object) ---
 		// Emit ALL responses defined in the spec, not just the first 2xx, so the inferred
 		// type for `response` is `{code:200; body:...} | {code:400; body:...} | ...`.
-		const responseExpr = buildResponseExpression(op, orvalExportedNames);
+		const responseExpr = buildResponseExpression(schemaPrefix, op, orvalExportedNames);
 
 		opsEntries.push(
-			`  ${op.operationId}: {\n    request: z.object({\n${reqFields.join("\n")}\n    }),\n    response: ${responseExpr},\n  }`
+			`  ${propertyKey(op.operationId)}: {\n    request: z.object({\n${reqFields.join("\n")}\n    }),\n    response: ${responseExpr},\n  }`
 		);
 	}
 
@@ -462,6 +466,13 @@ export function buildOperationsMap(
 	const typeHelpers = `// ===== Type Helpers =====\n\nexport type ${serviceName}Operations = typeof operations;\nexport type ${serviceName}OperationId = keyof ${serviceName};`;
 
 	return { headerSchema, operationsMap, serviceInterface, typeHelpers };
+}
+
+/** The service type must not have the name of a type that Orval generated for a component. */
+function uniqueServiceName(serviceName: string, orvalExportedNames: Set<string>): string {
+	const names = [serviceName, `${serviceName}Operations`, `${serviceName}OperationId`];
+	const isTaken = names.some((name) => orvalExportedNames.has(name));
+	return isTaken ? uniqueServiceName(`${serviceName}Api`, orvalExportedNames) : serviceName;
 }
 
 /**
