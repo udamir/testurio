@@ -7,14 +7,15 @@
 
 import type { Codec } from "../../codecs";
 import { defaultJsonCodec } from "../../codecs";
+import { checkCodec, checkTopicSchemas } from "../../errors/checks";
 import type { MQValidationOptions } from "../../protocols/base";
 import type { MQSchemaInput, SchemaLike } from "../../validation";
 import { ValidationError } from "../../validation";
 import { BaseComponent } from "../base/base.component";
 import type { ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
+import { checkComponentOptions, queueAdapterCheck, switchesCheck } from "../base/component-options";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
-import { resolveValue } from "../base/step.types";
 import type { DefaultTopics, IMQAdapter, IMQPublisherAdapter, Topics } from "../mq.base";
 import { PublisherStepBuilder } from "./publisher.step-builder";
 
@@ -57,7 +58,15 @@ export class Publisher<
 	private readonly _validation?: MQValidationOptions;
 	private _publisherAdapter?: IMQPublisherAdapter<TOptions, TBatchMessage>;
 
+	readonly role = "resource";
+
 	constructor(name: string, options: PublisherOptions<TOptions, TBatchMessage>) {
+		checkComponentOptions(new.target.name, name, options, {
+			adapter: queueAdapterCheck("createPublisher"),
+			codec: checkCodec,
+			schema: checkTopicSchemas,
+			validation: switchesCheck("validateMessages"),
+		});
 		super(name);
 		this._adapter = options.adapter;
 		this._codec = options.codec ?? defaultJsonCodec;
@@ -67,6 +76,10 @@ export class Publisher<
 
 	createStepBuilder(context: ITestCaseContext): PublisherStepBuilder<T, TOptions, TBatchMessage> {
 		return new PublisherStepBuilder<T, TOptions, TBatchMessage>(context, this);
+	}
+
+	getResources(): readonly object[] {
+		return [this._adapter];
 	}
 
 	get validationOptions(): MQValidationOptions | undefined {
@@ -84,7 +97,7 @@ export class Publisher<
 			case "publishBatch":
 				return this.executePublishBatch(step);
 			default:
-				throw new Error(`Unknown step type: ${step.type} for Publisher ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
@@ -95,7 +108,7 @@ export class Publisher<
 			options?: TOptions;
 		};
 
-		const payload = resolveValue(params.payload);
+		const payload = await this.resolve(step, params.payload);
 		stampMetadata(step, { message: payload });
 
 		// Auto-validate outgoing message
@@ -116,7 +129,7 @@ export class Publisher<
 			messages: ValueOrFactory<TBatchMessage[]>;
 		};
 
-		const messages = resolveValue(params.messages);
+		const messages = await this.resolve(step, params.messages);
 		stampMetadata(step, { message: messages });
 
 		// Auto-validate each message in batch

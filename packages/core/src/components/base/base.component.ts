@@ -10,19 +10,22 @@
 import { createError } from "../../errors/create-error";
 import type { ErrorDetails } from "../../errors/render";
 import { describeValue } from "../../errors/shorten";
-import type { UsageError } from "../../errors/testurio-error";
+import { UsageError } from "../../errors/testurio-error";
 import { createDeferred, generateId } from "../../utils";
+import type { SchemaLike } from "../../validation";
+import { ArgumentCheck, describeComponent } from "./arguments";
+import { runAssertion } from "./assertion-runner";
 import type { Component, ComponentRole, ComponentState, ITestCaseContext, UnhandledError } from "./base.types";
+import { sleep } from "./base.utils";
+import { checkComponentName } from "./component-options";
 import type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./dispatch.types";
+import { ANSWERS, CHANGES } from "./handler-types";
 import type { Hook } from "./hook.types";
 import { HookIndex, type HookMatcher } from "./hook-index";
-import type { Handler, Step } from "./step.types";
+import { validatePayload } from "./payload-validation";
+import { type Handler, resolveValue, type Step, type ValueOrFactory } from "./step.types";
+import { callUser, functionError, functionOf, readThrown } from "./user-function";
 import { ArrivalLog, describeWait, stepLabel, stepOperation } from "./wait-message";
-
-/** Handlers that end a chain with an answer */
-const ANSWERS = new Set(["mockResponse", "mockEvent"]);
-/** Handlers whose result a proxy sends on */
-const CHANGES = new Set(["transform", "proxy"]);
 
 /** Type of a protocol message; undefined when the component matches something else */
 export function messageTypeOf(message: unknown): string | undefined {
@@ -51,7 +54,13 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	/** For the order in which the scenario starts and stops its components */
 	readonly role?: ComponentRole;
 
+	/** Test cases that have started and whose hooks are not cleared yet */
+	private readonly runningTestCases = new Set<string>();
+	/** Handlers that have not ended yet, by test case. These promises never reject. */
+	private readonly running = new Map<string | undefined, Set<Promise<unknown>>>();
+
 	constructor(name: string) {
+		checkComponentName(new.target.name, name);
 		this.name = name;
 	}
 
@@ -172,18 +181,20 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	/**
 	 * Clear tracked unhandled errors.
 	 *
-	 * @param testCaseId - When provided, only this test case's errors (and
-	 *   scenario-level errors with no `testCaseId`) are cleared; errors owned by
-	 *   other test cases are retained so parallel test cases don't wipe each
-	 *   other's in-flight errors. Omit to clear all (scenario-level semantics).
+	 * @param testCaseId - The test case that starts: its own errors are cleared. An error without a
+	 *   test case may belong to every one that is running, so it stays while there is another one.
+	 *   Omit to clear all.
 	 */
 	clearUnhandledErrors(testCaseId?: string): void {
 		if (testCaseId === undefined) {
 			this.unhandledErrors = [];
 			return;
 		}
-		this.unhandledErrors = this.unhandledErrors.filter(
-			(entry) => entry.testCaseId !== undefined && entry.testCaseId !== testCaseId
+		this.runningTestCases.delete(testCaseId);
+		const keepsCommon = this.runningTestCases.size > 0;
+		this.runningTestCases.add(testCaseId);
+		this.unhandledErrors = this.unhandledErrors.filter((entry) =>
+			entry.testCaseId === undefined ? keepsCommon : entry.testCaseId !== testCaseId
 		);
 	}
 
@@ -261,9 +272,11 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		if (testCaseId) {
 			this.hooks.removeTestCase(testCaseId);
 			this.arrived.delete(testCaseId);
+			this.runningTestCases.delete(testCaseId);
 		} else {
 			this.hooks.clear();
 			this.arrived.clear();
+			this.runningTestCases.clear();
 		}
 	}
 
@@ -287,11 +300,20 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 *
 	 * @param options.observe - Another hook decides about the message: end before an answer or a drop
 	 */
-	protected async executeHandlers<TMessage, TContext = unknown>(
+	protected executeHandlers<TMessage, TContext = unknown>(
 		step: Step,
 		message: TMessage,
 		context?: TContext,
 		options: { observe?: boolean } = {}
+	): Promise<HookDecision<TMessage>> {
+		return this.trackRunning(step.testCaseId, this.runChain(step, message, context, options));
+	}
+
+	private async runChain<TMessage, TContext>(
+		step: Step,
+		message: TMessage,
+		context: TContext | undefined,
+		options: { observe?: boolean }
 	): Promise<HookDecision<TMessage>> {
 		let current: unknown = message;
 		let changed = false;
@@ -310,6 +332,82 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		}
 
 		return changed ? { decision: "forward", message: current as TMessage } : { decision: "none", message };
+	}
+
+	/** Let the test case wait for this work at its end */
+	private trackRunning<T>(testCaseId: string | undefined, work: Promise<T>): Promise<T> {
+		const all = this.running.get(testCaseId) ?? new Set();
+		this.running.set(testCaseId, all);
+		const settled: Promise<unknown> = work
+			.catch(() => {})
+			.finally(() => {
+				all.delete(settled);
+				if (all.size === 0 && this.running.get(testCaseId) === all) this.running.delete(testCaseId);
+			});
+		all.add(settled);
+		return work;
+	}
+
+	runningHandlers(testCaseId: string): ReadonlyArray<Promise<unknown>> {
+		return [...(this.running.get(testCaseId) ?? [])];
+	}
+
+	/** Handlers that work the same in every component. Those of one component come first in its `executeHandler()`. */
+	protected async executeCommonHandler(handler: Handler, step: Step, payload: unknown): Promise<unknown> {
+		const params = handler.params as Record<string, unknown>;
+
+		switch (handler.type) {
+			case "assert":
+				return runAssertion(step, handler, payload);
+
+			case "transform":
+			case "proxy": {
+				const transform = params.handler as ((payload: unknown) => unknown) | undefined;
+				return transform && this.callUser(step, handler.type, () => transform(payload));
+			}
+
+			case "delay": {
+				const ms = params.ms as number | (() => number);
+				await sleep(typeof ms === "function" ? await this.callUser(step, "delay", ms) : ms);
+				return undefined;
+			}
+
+			case "validate": {
+				const { schema, lookupKey, lookupDirection } = params as {
+					schema?: SchemaLike;
+					lookupKey: string;
+					lookupDirection: string;
+				};
+				return validatePayload(payload, {
+					place: { ...this.place(), operation: lookupKey, direction: lookupDirection },
+					schema: schema ?? this.lookupSchema(lookupKey, lookupDirection),
+					known: this.schemaNames(lookupDirection),
+				});
+			}
+
+			default:
+				return undefined;
+		}
+	}
+
+	/** Call a function of the user that belongs to a step, for example its payload factory */
+	protected callUser<T>(step: Step, name: string, run: () => T | Promise<T>): Promise<T> {
+		return callUser(run, functionOf(step, name));
+	}
+
+	/** The value of a step, or what its factory returns */
+	protected async resolve<T>(step: Step, value: ValueOrFactory<T>): Promise<T> {
+		return typeof value === "function" ? this.callUser(step, "factory", () => resolveValue(value)) : value;
+	}
+
+	/** Registered schema of an operation; a component with schemas overrides it */
+	lookupSchema(_operation: string, _direction: string): SchemaLike | undefined {
+		return undefined;
+	}
+
+	/** Operations with a schema for this direction, for messages */
+	protected schemaNames(_direction: string): string[] {
+		return [];
 	}
 
 	/**
@@ -349,9 +447,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 
 	/** Something that is no Error was thrown */
 	private thrownValue(hook: Hook, value: unknown): Error {
-		const reason = typeof value === "string" ? value : describeValue(value);
-		const details = { ...this.place(), reason, function: stepLabel(hook.step), errorName: typeof value };
-		return createError("ERR_HANDLER_THREW", details, { cause: value });
+		return functionError(value, { component: this.name, componentType: this.kind, function: stepLabel(hook.step) });
 	}
 
 	// =========================================================================
@@ -401,14 +497,36 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		return error;
 	}
 
-	/** Ask the matcher of a hook. An error in it means no match, and is kept for the message of a timeout. */
+	/** Ask the matcher of a hook. See `acceptedBy()`. */
 	protected matches(hook: Hook, message: unknown): boolean {
+		return this.acceptedBy(hook, hook.isMatch, message);
+	}
+
+	/**
+	 * Ask a matcher of the user. An error in it means no match. It is reported as an error of the test
+	 * case, and kept for the message of a timeout.
+	 */
+	protected acceptedBy<T>(hook: Hook, matcher: (value: T) => unknown, value: T): boolean {
+		let result: unknown;
 		try {
-			return hook.isMatch(message);
+			result = matcher(value);
 		} catch (error) {
-			hook.matcherError ??= { error, reason: String(error), message };
+			this.noteMatcherError(hook, error, value);
 			return false;
 		}
+		if (!(result instanceof Promise)) return Boolean(result);
+
+		result.catch(() => {});
+		const check = new ArgumentCheck(this, hook.step.type);
+		this.noteMatcherError(hook, check.invalid("matcher", "synchronous", result, "matchers are synchronous."), value);
+		return false;
+	}
+
+	private noteMatcherError(hook: Hook, error: unknown, message: unknown): void {
+		if (hook.matcherError) return;
+		const { name, text } = readThrown(error);
+		hook.matcherError = { error, reason: error instanceof Error ? `${name}: ${text}` : text, message };
+		this.trackUnhandledError(this.describeMatcherError(hook.step, hook.matcherError), hook.testCaseId);
 	}
 
 	/**
@@ -478,7 +596,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	protected async awaitHook(hook: Hook, timeout: number, { signal, steps }: StepContext = {}): Promise<unknown> {
 		const { pending } = hook;
 		if (!pending) {
-			throw createError("ERR_INTERNAL", { owner: this.name, reason: `${stepLabel(hook.step)} cannot wait` });
+			throw this.internalError(`${stepLabel(hook.step)} cannot wait`);
 		}
 		signal?.throwIfAborted();
 
@@ -500,18 +618,19 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 
 	private waitTimeout(hook: Hook, timeout: number, steps?: readonly Step[]): Error {
 		const details = { ...this.place(), timeout, ...describeWait(hook, this.arrived.get(hook.testCaseId), steps) };
-		return createError("ERR_WAIT_TIMEOUT", details, { cause: this.matcherError(hook) });
+		const cause = hook.matcherError && this.describeMatcherError(hook.step, hook.matcherError);
+		return createError("ERR_WAIT_TIMEOUT", details, { cause });
 	}
 
-	private matcherError({ step, matcherError }: Hook): Error | undefined {
-		if (!matcherError) return undefined;
-		const { error, message } = matcherError;
+	private describeMatcherError(step: Step, { error, message }: NonNullable<Hook["matcherError"]>): Error {
+		if (error instanceof UsageError) return error;
+		const { name, text } = readThrown(error);
 		const details = {
 			...this.place(),
 			hook: step.type,
 			operation: stepOperation(step),
-			errorName: error instanceof Error ? error.name : typeof error,
-			reason: error instanceof Error ? error.message : String(error),
+			errorName: name,
+			reason: text,
 			actual: describeValue(payloadOf(message)),
 		};
 		return createError("ERR_MATCHER_THREW", details, { cause: error });
@@ -541,6 +660,21 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		hook.taken = true;
 		const type = stepOperation(hook.step);
 		if (type !== undefined) this.arrived.get(hook.testCaseId)?.noteTaken(type, hook.step);
+	}
+
+	/** The hook of a wait step. It was registered before the first step ran. */
+	protected hookOf(step: Step): Hook {
+		const hook = this.findHookByStepId(step.id);
+		if (!hook) throw this.internalError(`${stepLabel(step)} was not registered or has already ended`);
+		return hook;
+	}
+
+	protected unknownStep(step: Step): Error {
+		return this.internalError(`Unknown step type: ${step.type}`);
+	}
+
+	private internalError(reason: string): Error {
+		return createError("ERR_INTERNAL", { owner: describeComponent(this), reason });
 	}
 
 	/**

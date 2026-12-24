@@ -10,27 +10,20 @@
 
 import type { Codec } from "../../codecs";
 import { defaultJsonCodec } from "../../codecs";
+import { checkBoolean, checkCodec, checkTopicSchemas } from "../../errors/checks";
 import type { MQValidationOptions } from "../../protocols/base";
+import { toError } from "../../utils";
 import type { MQSchemaInput, SchemaLike } from "../../validation";
 import { ValidationError } from "../../validation";
-import { recordAssertion } from "../base/assertion-recording";
 import { BaseComponent } from "../base/base.component";
 import type { ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
+import { checkComponentOptions, queueAdapterCheck, switchesCheck } from "../base/component-options";
+import type { StepContext } from "../base/dispatch.types";
 import type { Hook } from "../base/hook.types";
 import type { Handler, Step } from "../base/step.types";
 import type { DefaultTopics, IMQAdapter, IMQSubscriberAdapter, Topics } from "../mq.base";
 import { SubscriberStepBuilder } from "./subscriber.step-builder";
-
-/**
- * Drop message error - thrown by drop handler.
- */
-class DropMessageError extends Error {
-	constructor() {
-		super("Message dropped");
-		this.name = "DropMessageError";
-	}
-}
 
 export interface SubscriberOptions<_T extends Topics<_T> = DefaultTopics, TMessage = unknown, P = unknown> {
 	/**
@@ -121,7 +114,16 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 	 */
 	private readonly _materializing = new Set<Promise<unknown>>();
 
+	readonly role = "resource";
+
 	constructor(name: string, options: SubscriberOptions<T, TMessage, P>) {
+		checkComponentOptions(new.target.name, name, options, {
+			adapter: queueAdapterCheck("createSubscriber"),
+			codec: checkCodec,
+			schema: checkTopicSchemas,
+			validation: switchesCheck("validateMessages"),
+			autoSubscribe: checkBoolean,
+		});
 		super(name);
 		this._adapter = options.adapter;
 		this._codec = options.codec ?? defaultJsonCodec;
@@ -132,6 +134,10 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 
 	createStepBuilder(context: ITestCaseContext): SubscriberStepBuilder<T, TMessage, P> {
 		return new SubscriberStepBuilder<T, TMessage, P>(context, this);
+	}
+
+	getResources(): readonly object[] {
+		return [this._adapter];
 	}
 
 	get validationOptions(): MQValidationOptions | undefined {
@@ -218,7 +224,7 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 			try {
 				this.autoValidate(topic, message);
 			} catch (error) {
-				this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)), testCaseId);
+				this.trackUnhandledError(toError(error), testCaseId);
 				return;
 			}
 		}
@@ -236,11 +242,7 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 		if (hook.step.type === "waitMessage") {
 			this.resolveHook(hook, message);
 		} else if (hook.step.type === "onMessage") {
-			this.executeHandlers(hook.step, message).catch((error) => {
-				if (!(error instanceof DropMessageError)) {
-					this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)), testCaseId);
-				}
-			});
+			this.executeHandlers(hook.step, message).catch((error) => this.trackUnhandledError(toError(error), testCaseId));
 		}
 	}
 
@@ -268,13 +270,9 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 		for (const hook of this.hooks) {
 			if (hook.resolved) continue;
 			if (hook.testCaseId !== testCaseId) continue;
-			try {
-				const matchData = { topic, message };
-				if (hook.isMatch(matchData)) {
-					return hook;
-				}
-			} catch {
-				// Matcher error = no match
+			if (this.matches(hook, { topic, message })) {
+				hook.callCount = (hook.callCount ?? 0) + 1;
+				return hook;
 			}
 		}
 		return null;
@@ -339,23 +337,23 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 	// Step Execution (Phase 2)
 	// =========================================================================
 
-	async executeStep(step: Step): Promise<void> {
+	async executeStep(step: Step, context?: StepContext): Promise<void> {
 		switch (step.type) {
 			case "onMessage":
 				// Hook mode - no-op, triggered by incoming messages
 				return;
 			case "waitMessage":
-				return this.executeWaitMessage(step);
+				return this.executeWaitMessage(step, context);
 			case "subscribe":
 				return this.executeSubscribe(step);
 			case "unsubscribe":
 				return this.executeUnsubscribe(step);
 			default:
-				throw new Error(`Unknown step type: ${step.type} for Subscriber ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
-	private async executeWaitMessage(step: Step): Promise<void> {
+	private async executeWaitMessage(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as {
 			topics: string[];
 			matcher?: (message: TMessage) => boolean;
@@ -364,14 +362,11 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 		const timeout = params.timeout ?? 5000;
 
 		// Find the hook registered in Phase 1
-		const hook = this.findHookByStepId(step.id);
-		if (!hook) {
-			throw new Error(`No hook found for step ${step.id}`);
-		}
+		const hook = this.hookOf(step);
 
 		try {
 			// Await the hook (may already be resolved if message arrived)
-			const message = await this.awaitHook(hook, timeout);
+			const message = await this.awaitHook(hook, timeout, context);
 			stampMetadata(step, { message });
 
 			// Execute handlers with the message
@@ -429,6 +424,10 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 		return this._schema?.[topic];
 	}
 
+	protected schemaNames(): string[] {
+		return Object.keys(this._schema ?? {});
+	}
+
 	/**
 	 * Auto-validate data against registered schema.
 	 * No-op if no schema is registered for the given topic.
@@ -472,15 +471,7 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 			}
 
 			// Then check matcher if provided
-			if (params.matcher) {
-				try {
-					return params.matcher(message);
-				} catch {
-					return false;
-				}
-			}
-
-			return true;
+			return !params.matcher || params.matcher(message);
 		};
 	}
 
@@ -488,74 +479,8 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 	// Handler Execution
 	// =========================================================================
 
-	protected async executeHandler<TContext = unknown>(
-		handler: Handler,
-		step: Step,
-		payload: unknown,
-		_context?: TContext
-	): Promise<unknown> {
-		const params = handler.params as Record<string, unknown>;
-
-		switch (handler.type) {
-			case "assert": {
-				const predicate = params.predicate as (m: unknown) => boolean | undefined | Promise<boolean | undefined>;
-				const description = handler.description;
-				try {
-					const result = await predicate(payload);
-					if (result === false) {
-						const errorMsg = description ? `Assertion failed: ${description}` : "Assertion failed";
-						recordAssertion(step, { passed: false, description, error: errorMsg });
-						throw new Error(errorMsg);
-					}
-					recordAssertion(step, { passed: true, description });
-					return undefined;
-				} catch (err) {
-					if (err instanceof Error && !err.message.startsWith("Assertion failed")) {
-						recordAssertion(step, { passed: false, description, error: err.message });
-					}
-					throw err;
-				}
-			}
-
-			case "transform": {
-				const transformFn = params.handler as (m: unknown) => unknown | Promise<unknown>;
-				return await transformFn(payload);
-			}
-
-			case "drop": {
-				throw new DropMessageError();
-			}
-
-			case "validate": {
-				const explicitSchema = params.schema as SchemaLike | undefined;
-				const lookupKey = params.lookupKey as string;
-				const lookupDirection = params.lookupDirection as string;
-
-				const schema = explicitSchema ?? this.lookupSchema(lookupKey);
-				if (!schema) {
-					throw new ValidationError(`No schema registered for '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-					});
-				}
-
-				try {
-					return schema.parse(payload);
-				} catch (cause) {
-					if (cause instanceof ValidationError) throw cause;
-					throw new ValidationError(`Validation failed for ${this.name} '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-						cause,
-					});
-				}
-			}
-
-			default:
-				return undefined;
-		}
+	protected async executeHandler(handler: Handler, step: Step, payload: unknown): Promise<unknown> {
+		return this.executeCommonHandler(handler, step, payload);
 	}
 
 	// =========================================================================
@@ -596,7 +521,7 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 		try {
 			await entry.adapter.close();
 		} catch (err) {
-			this.trackUnhandledError(err instanceof Error ? err : new Error(String(err)), testCaseId);
+			this.trackUnhandledError(toError(err), testCaseId);
 		}
 	}
 
@@ -633,7 +558,7 @@ export class Subscriber<T extends Topics<T> = DefaultTopics, TMessage = unknown,
 		for (const [testCaseId, entry] of this.subscribers) {
 			closes.push(
 				entry.adapter.close().catch((err) => {
-					this.trackUnhandledError(err instanceof Error ? err : new Error(String(err)), testCaseId);
+					this.trackUnhandledError(toError(err), testCaseId);
 				})
 			);
 		}

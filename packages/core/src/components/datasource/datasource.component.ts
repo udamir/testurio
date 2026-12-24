@@ -13,10 +13,11 @@
  * - No protocol layer (adapter provides direct client access)
  */
 
-import { recordAssertion } from "../base/assertion-recording";
 import { BaseComponent } from "../base/base.component";
 import type { ITestCaseContext } from "../base/base.types";
 import { stampMetadata, TimeoutError } from "../base/base.utils";
+import { checkComponentOptions, checkDataSourceAdapter } from "../base/component-options";
+import type { StepContext } from "../base/dispatch.types";
 import { runWithRetry } from "../base/retry";
 import type { RetryPolicy } from "../base/retry.types";
 import type { Handler, Step } from "../base/step.types";
@@ -50,6 +51,8 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	/** Adapter instance */
 	readonly adapter: A;
 
+	readonly role = "resource";
+
 	/**
 	 * Create a new DataSource component
 	 *
@@ -57,8 +60,13 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	 * @param options - Component options including adapter
 	 */
 	constructor(name: string, options: DataSourceOptions<A>) {
+		checkComponentOptions(new.target.name, name, options, { adapter: checkDataSourceAdapter });
 		super(name);
 		this.adapter = options.adapter;
+	}
+
+	getResources(): readonly object[] {
+		return [this.adapter];
 	}
 
 	// =========================================================================
@@ -83,13 +91,13 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	 *
 	 * DataSource only supports "exec" step type with mode: "action".
 	 */
-	async executeStep(step: Step): Promise<void> {
+	async executeStep(step: Step, context?: StepContext): Promise<void> {
 		switch (step.type) {
 			case "exec":
-				await this.executeExec(step);
+				await this.executeExec(step, context);
 				break;
 			default:
-				throw new Error(`Unknown step type: ${step.type} for DataSource ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
@@ -106,7 +114,7 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	 * The in-flight SDK call is abandoned; cooperative cancellation requires
 	 * `AbortSignal` plumbing (planned follow-up task).
 	 */
-	private async executeExec(step: Step): Promise<void> {
+	private async executeExec(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as {
 			callback: (client: ClientOf<A>) => Promise<unknown>;
 			description?: string;
@@ -120,11 +128,17 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 		stampMetadata(step, { request: params.description ?? params.callback.toString() });
 
 		const client = this.getClient();
-		const attempt = (): Promise<unknown> => params.callback(client);
+		const attempt = (): Promise<unknown> => this.callUser(step, "exec", () => params.callback(client));
 
 		// The retry loop (if any) runs underneath the step-level timeout.
-		const loop: Promise<unknown> = params.retry
-			? runWithRetry(params.retry, attempt, `DataSource.exec(${params.description ?? "exec"})`)
+		const { retry } = params;
+		const loop: Promise<unknown> = retry
+			? runWithRetry(
+					{ ...retry, predicate: (result) => this.callUser(step, "retry", () => retry.predicate(result)) },
+					attempt,
+					`DataSource.exec(${params.description ?? "exec"})`,
+					context
+				)
 			: attempt();
 
 		const result: unknown = params.timeout
@@ -167,39 +181,8 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	 * DataSource supports:
 	 * - assert: Validate result with predicate
 	 */
-	protected async executeHandler<TContext = unknown>(
-		handler: Handler,
-		step: Step,
-		payload: unknown,
-		_context?: TContext
-	): Promise<unknown> {
-		const params = handler.params as Record<string, unknown>;
-
-		switch (handler.type) {
-			case "assert": {
-				const predicate = params.predicate as (p: unknown) => boolean | undefined | Promise<boolean | undefined>;
-				const description = handler.description;
-				try {
-					const result = await predicate(payload);
-					if (result === false) {
-						const errorMsg = description ? `Assertion failed: ${description}` : "Assertion failed";
-						recordAssertion(step, { passed: false, description, error: errorMsg });
-						throw new Error(errorMsg);
-					}
-					recordAssertion(step, { passed: true, description });
-					return undefined;
-				} catch (err) {
-					if (err instanceof Error && !err.message.startsWith("Assertion failed")) {
-						recordAssertion(step, { passed: false, description, error: err.message });
-					}
-					throw err;
-				}
-			}
-
-			default:
-				// Unknown handler type - ignore (or could throw)
-				return undefined;
-		}
+	protected async executeHandler(handler: Handler, step: Step, payload: unknown): Promise<unknown> {
+		return this.executeCommonHandler(handler, step, payload);
 	}
 
 	// =========================================================================

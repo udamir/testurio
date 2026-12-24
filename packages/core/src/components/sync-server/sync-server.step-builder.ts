@@ -16,6 +16,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		options?: ProtocolRequestOptions<P>
 	): SyncServerHookBuilder<ExtractServerRequest<P, K>, ExtractServerResponse<P, K>> {
+		this.argumentsOf("onRequest").name("messageType", messageType);
 		return this.registerStep(
 			{
 				type: "onRequest",
@@ -36,6 +37,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		options?: ProtocolRequestOptions<P>
 	): SyncServerHookBuilder<ExtractServerRequest<P, K>, ExtractServerResponse<P, K>> {
+		this.argumentsOf("waitRequest").name("messageType", messageType);
 		return this.registerStep(
 			{
 				type: "waitRequest",
@@ -55,6 +57,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		options?: ProtocolRequestOptions<P>
 	): SyncServerHookBuilder<ExtractServerResponse<P, K>, ExtractServerResponse<P, K>> {
+		this.argumentsOf("onResponse").name("messageType", messageType);
 		return this.registerStep(
 			{
 				type: "onResponse",

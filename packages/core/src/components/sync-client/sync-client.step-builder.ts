@@ -21,7 +21,6 @@
 
 import type { ISyncProtocol, SyncOperationId } from "../../protocols/base";
 import { BaseHookBuilder } from "../base/hook-builder";
-import { normalizeRetryPolicy } from "../base/retry";
 import type { RetryOptions, RetryPredicate } from "../base/retry.types";
 import type { Step, ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
@@ -95,8 +94,7 @@ export class SyncClientRequestBuilder<P extends ISyncProtocol, K extends SyncOpe
 	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>, timeoutMs: number): this;
 	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>, options: RetryOptions): this;
 	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>, timeoutOrOptions?: number | RetryOptions): this {
-		const policy = normalizeRetryPolicy(predicate, timeoutOrOptions);
-		return this.setParam("retry", policy);
+		return this.setRetry(predicate, timeoutOrOptions);
 	}
 }
 
@@ -141,6 +139,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		data: ValueOrFactory<ExtractRequestData<P, K>>,
 		traceId?: string
 	): SyncClientRequestBuilder<P, K> {
+		this.argumentsOf("request").name("messageType", messageType);
 		return this.registerStep(
 			{
 				type: "request",
@@ -173,6 +172,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		traceId?: string
 	): SyncClientHookBuilder<TResponse> {
+		this.argumentsOf("onResponse").name("messageType", messageType);
 		return this.registerStep(
 			{
 				type: "onResponse",
@@ -201,6 +201,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		traceId?: string
 	): SyncClientHookBuilder<TResponse> {
+		this.argumentsOf("waitResponse").name("messageType", messageType);
 		return this.registerStep(
 			{
 				type: "waitResponse",

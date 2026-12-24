@@ -11,11 +11,12 @@ import type { UsageError } from "./testurio-error";
 
 /** The longest time of a timer in JavaScript */
 export const MAX_DURATION = 2 ** 31 - 1;
+export const DURATION = `a number of milliseconds from 0 to ${MAX_DURATION}`;
 
 /** Throws when `value`, given as the option `path` of `owner`, is wrong. undefined has passed as "not given" before. */
 export type OptionCheck = (owner: string, path: string, value: unknown) => void;
 
-interface OptionRule {
+export interface OptionRule {
 	check: OptionCheck;
 	required: boolean;
 }
@@ -26,11 +27,17 @@ export function required(check: OptionCheck): OptionRule {
 	return { check, required: true };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function invalidOption(owner: string, path: string, expected: string, value: unknown, hint?: string): UsageError {
+export function invalidOption(
+	owner: string,
+	path: string,
+	expected: string,
+	value: unknown,
+	hint?: string
+): UsageError {
 	return createError("ERR_INVALID_OPTION", { owner, path, expected, received: describeValue(value), hint });
 }
 
@@ -49,9 +56,16 @@ export function checkOptions(owner: string, value: unknown, rules: OptionRules):
 	}
 }
 
+export function isDuration(value: unknown): value is number {
+	return typeof value === "number" && value >= 0 && value <= MAX_DURATION;
+}
+
 export function checkDuration(owner: string, path: string, value: unknown): void {
-	if (typeof value === "number" && value >= 0 && value <= MAX_DURATION) return;
-	throw invalidOption(owner, path, `a number of milliseconds from 0 to ${MAX_DURATION}`, value);
+	if (!isDuration(value)) throw invalidOption(owner, path, DURATION, value);
+}
+
+export function checkBoolean(owner: string, path: string, value: unknown): void {
+	if (typeof value !== "boolean") throw invalidOption(owner, path, "true or false", value);
 }
 
 export function checkPort(owner: string, path: string, value: unknown): void {
@@ -90,6 +104,8 @@ export function checkCodec(owner: string, path: string, value: unknown): void {
 /** sync: operation -> { request, response }; async: { clientMessages, serverMessages }; topics: topic -> schema */
 export type SchemaKind = "sync" | "async" | "topics";
 
+export const checkTopicSchemas: OptionCheck = (owner, path, value) => checkSchemaMap(owner, path, value, "topics");
+
 export function checkSchemaMap(owner: string, path: string, value: unknown, kind: SchemaKind): void {
 	if (value === undefined) return;
 	const entries = schemaEntries(owner, path, value);
@@ -105,7 +121,7 @@ export function checkSchemaMap(owner: string, path: string, value: unknown, kind
 	}
 }
 
-function isSchema(value: unknown): boolean {
+export function isSchema(value: unknown): boolean {
 	return typeof value === "object" && value !== null && "parse" in value && typeof value.parse === "function";
 }
 

@@ -10,6 +10,7 @@ import type { AssertionResult } from "../../execution/execution.types";
 import { recordAssertion } from "./assertion-recording";
 import { captureSourceFrame, formatSourceFrame, type SourceFrame } from "./expect/source-frame";
 import type { Handler, Step } from "./step.types";
+import { callUser, functionOf } from "./user-function";
 
 /** Where each assert() was called. V8 makes the text of a stack only when it is read. */
 const declarations = new WeakMap<Handler, { stack?: string }>();
@@ -27,14 +28,14 @@ function declaredAt(handler: Handler): SourceFrame | undefined {
 }
 
 /**
- * Run an assertion and record its result on the step. A failure throws; errors of the predicate,
- * also those of other assertion libraries, are thrown on as they are.
+ * Run an assertion and record its result on the step. A failure throws, and so does an error of the
+ * predicate: see `callUser()`.
  */
 export async function runAssertion(step: Step, handler: Handler, value: unknown): Promise<void> {
 	const { description } = handler;
 	const { predicate } = handler.params as { predicate: (value: unknown) => unknown };
 	try {
-		const returned = await predicate(value);
+		const returned = await callUser(() => predicate(value), functionOf(step, "assert"));
 		if (returned !== undefined && !returned) {
 			throw failedAssertion(handler, returned, value);
 		}

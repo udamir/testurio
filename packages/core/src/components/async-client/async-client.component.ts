@@ -11,6 +11,7 @@
  * - Passes connectionId to protocol adapter at runtime
  */
 
+import { checkAddress, checkTls, required } from "../../errors/checks";
 import type {
 	Address,
 	AsyncValidationOptions,
@@ -21,32 +22,29 @@ import type {
 	ProtocolConnectParams,
 	TlsConfig,
 } from "../../protocols/base";
-import { generateId } from "../../utils";
+import { generateId, toError } from "../../utils";
 import type { AsyncSchemaInput, SchemaLike } from "../../validation";
 import { ValidationError } from "../../validation";
-import { recordAssertion } from "../base/assertion-recording";
-import type { ITestCaseContext } from "../base/base.types";
+import type { ComponentAddresses, ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
+import {
+	checkBooleanOrObject,
+	checkComponentOptions,
+	checkedLater,
+	protocolCheck,
+	switchesCheck,
+} from "../base/component-options";
+import type { StepContext } from "../base/dispatch.types";
 import { endingKey } from "../base/ending";
 import type { Hook } from "../base/hook.types";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
-import { resolveValue } from "../base/step.types";
 import { AsyncClientStepBuilder } from "./async-client.step-builder";
 
 type DisconnectMatcher = (reason: DisconnectReason) => boolean;
 
 function getDisconnectMatcher(step: Step): DisconnectMatcher | undefined {
 	return (step.params as { matcher?: DisconnectMatcher }).matcher;
-}
-
-/** Whether a disconnect hook takes this ending; one with a matcher takes one ending only. */
-function acceptsDisconnect(hook: Hook, reason: DisconnectReason): boolean {
-	if (hook.step.type === "onDisconnect") return true;
-	if (hook.step.type !== "waitDisconnect") return false;
-
-	const matcher = getDisconnectMatcher(hook.step);
-	return !matcher || (!hook.resolved && matcher(reason));
 }
 
 function connectionClosedError(hook: Hook, { error }: DisconnectReason): Error {
@@ -115,10 +113,19 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	 */
 	readonly connectionId: string;
 
+	readonly role = "client";
+
 	constructor(name: string, options: AsyncClientOptions<P>) {
+		checkComponentOptions(new.target.name, name, options, {
+			protocol: protocolCheck("async", "createClient"),
+			targetAddress: required(checkAddress),
+			tls: checkedLater,
+			validation: switchesCheck("validateMessages", "validateEvents"),
+			autoConnect: checkBooleanOrObject,
+		});
 		super(name, options.protocol);
 		this._targetAddress = options.targetAddress;
-		this._tls = options.tls;
+		this._tls = checkTls(options.tls, this.place());
 		this._schema = options.protocol.schema as AsyncSchemaInput | undefined;
 		this._validation = options.validation;
 		this._autoConnect = !!options.autoConnect;
@@ -139,6 +146,10 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	get targetAddress(): Address {
 		return this._targetAddress;
+	}
+
+	getAddresses(): ComponentAddresses {
+		return { target: this._targetAddress };
 	}
 
 	get validationOptions(): AsyncValidationOptions | undefined {
@@ -169,7 +180,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	// Step Execution
 	// =========================================================================
 
-	async executeStep(step: Step): Promise<void> {
+	async executeStep(step: Step, context?: StepContext): Promise<void> {
 		switch (step.type) {
 			case "connect":
 				return this.executeConnect(step);
@@ -178,15 +189,15 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			case "disconnect":
 				return this.executeDisconnect();
 			case "waitDisconnect":
-				return this.executeWaitDisconnect(step);
+				return this.executeWaitDisconnect(step, context);
 			case "onEvent":
 			case "onDisconnect":
 				// Hook mode - no-op, triggered by incoming events or the end of the connection
 				break;
 			case "waitEvent":
-				return this.executeWaitEvent(step);
+				return this.executeWaitEvent(step, context);
 			default:
-				throw new Error(`Unknown step type: ${step.type} for AsyncClient ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
@@ -195,8 +206,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			connectParams?: unknown | (() => unknown);
 		};
 
-		const connectParams =
-			typeof params.connectParams === "function" ? (params.connectParams as () => unknown)() : params.connectParams;
+		const connectParams = await this.resolve<unknown>(step, params.connectParams);
 
 		if (connectParams !== undefined) {
 			stampMetadata(step, { payload: connectParams });
@@ -209,14 +219,11 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		await this.closeConnection();
 	}
 
-	private async executeWaitDisconnect(step: Step): Promise<void> {
+	private async executeWaitDisconnect(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as { timeout?: number };
 		const timeout = params.timeout ?? 5000;
 
-		const hook = this.findHookByStepId(step.id);
-		if (!hook) {
-			throw new Error(`No hook found for waitDisconnect`);
-		}
+		const hook = this.hookOf(step);
 
 		// Strict ordering check - only without a matcher, as for waitEvent
 		if (hook.resolved && !getDisconnectMatcher(step)) {
@@ -229,7 +236,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		try {
 			// Wait for onClose handler to resolve
-			const reason = await this.awaitHook(hook, timeout);
+			const reason = await this.awaitHook(hook, timeout, context);
 
 			// Execute handlers (e.g., assert) with the reason
 			await this.executeHandlers(step, reason);
@@ -246,7 +253,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			payload: ValueOrFactory<unknown>;
 		};
 
-		const payload = resolveValue(params.payload);
+		const payload = await this.resolve(step, params.payload);
 		stampMetadata(step, { message: payload });
 
 		// Auto-validate outgoing message
@@ -266,7 +273,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		await this._connection.send(message);
 	}
 
-	private async executeWaitEvent(step: Step): Promise<void> {
+	private async executeWaitEvent(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as {
 			eventType: string;
 			matcher?: (payload: unknown) => boolean;
@@ -274,10 +281,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		};
 		const timeout = params.timeout ?? 5000;
 
-		const hook = this.findHookByStepId(step.id);
-		if (!hook) {
-			throw new Error(`No hook found for waitEvent: ${params.eventType}`);
-		}
+		const hook = this.hookOf(step);
 
 		// Strict ordering check — only when no matcher is provided.
 		// With a matcher, pre-resolved hooks are expected (batch send + filtered wait pattern).
@@ -296,7 +300,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		this._waitingHooks.add(hook.id);
 		try {
 			// Wait for handleIncomingEvent to resolve
-			const payload = await this.awaitHook(hook, timeout);
+			const payload = await this.awaitHook(hook, timeout, context);
 			stampMetadata(step, { message: payload });
 
 			// Execute handlers with the payload
@@ -323,7 +327,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			try {
 				this.autoValidate(message.type, "serverMessage", message.payload);
 			} catch (error) {
-				this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)));
+				this.trackUnhandledError(toError(error));
 				return;
 			}
 		}
@@ -355,7 +359,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		} else {
 			// onEvent (non-strict) - execute handlers immediately
 			this.executeHandlers(step, message.payload).catch((error) => {
-				this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)));
+				this.trackUnhandledError(toError(error), hook.testCaseId);
 			});
 		}
 	}
@@ -381,14 +385,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				return false;
 			}
 			// Then check matcher if provided
-			if (params.matcher) {
-				try {
-					return params.matcher(msg.payload);
-				} catch {
-					return false;
-				}
-			}
-			return true;
+			return !params.matcher || params.matcher(msg.payload);
 		};
 	}
 
@@ -396,70 +393,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	// Handler Execution
 	// =========================================================================
 
-	protected async executeHandler<TContext = unknown>(
-		handler: Handler,
-		step: Step,
-		payload: unknown,
-		_context?: TContext
-	): Promise<unknown> {
-		const params = handler.params as Record<string, unknown>;
-
-		switch (handler.type) {
-			case "assert": {
-				const predicate = params.predicate as (p: unknown) => boolean | undefined | Promise<boolean | undefined>;
-				const description = handler.description;
-				try {
-					const result = await predicate(payload);
-					if (result === false) {
-						const errorMsg = description ? `Assertion failed: ${description}` : "Assertion failed";
-						recordAssertion(step, { passed: false, description, error: errorMsg });
-						throw new Error(errorMsg);
-					}
-					recordAssertion(step, { passed: true, description });
-					return undefined;
-				} catch (err) {
-					if (err instanceof Error && !err.message.startsWith("Assertion failed")) {
-						recordAssertion(step, { passed: false, description, error: err.message });
-					}
-					throw err;
-				}
-			}
-
-			case "transform": {
-				const transformFn = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				return await transformFn(payload);
-			}
-
-			case "validate": {
-				const explicitSchema = params.schema as SchemaLike | undefined;
-				const lookupKey = params.lookupKey as string;
-				const lookupDirection = params.lookupDirection as string;
-
-				const schema = explicitSchema ?? this.lookupSchema(lookupKey, lookupDirection);
-				if (!schema) {
-					throw new ValidationError(`No schema registered for '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-					});
-				}
-
-				try {
-					return schema.parse(payload);
-				} catch (cause) {
-					if (cause instanceof ValidationError) throw cause;
-					throw new ValidationError(`Validation failed for ${this.name} '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-						cause,
-					});
-				}
-			}
-
-			default:
-				return undefined;
-		}
+	protected async executeHandler(handler: Handler, step: Step, payload: unknown): Promise<unknown> {
+		return this.executeCommonHandler(handler, step, payload);
 	}
 
 	// =========================================================================
@@ -475,6 +410,11 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		if (direction === "clientMessage") return this._schema.clientMessages?.[key];
 		if (direction === "serverMessage") return this._schema.serverMessages?.[key];
 		return undefined;
+	}
+
+	protected schemaNames(direction: string): string[] {
+		const { clientMessages, serverMessages } = this._schema ?? {};
+		return Object.keys((direction === "clientMessage" ? clientMessages : serverMessages) ?? {});
 	}
 
 	/**
@@ -515,7 +455,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		const hooks = closedByTest
 			? [...this.hooks].filter((h) => h.testCaseId === undefined || closedByTest.testCaseIds.has(h.testCaseId))
 			: [...this.hooks];
-		const disconnectHooks = hooks.filter((h) => acceptsDisconnect(h, reason));
+		const disconnectHooks = hooks.filter((h) => this.acceptsDisconnect(h, reason));
 
 		if (disconnectHooks.length === 0) {
 			this.noteUnmatched("end of the connection");
@@ -535,6 +475,15 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				this.rejectHook(hook, connectionClosedError(hook, reason));
 			}
 		}
+	}
+
+	/** Whether a disconnect hook takes this ending; one with a matcher takes one ending only. */
+	private acceptsDisconnect(hook: Hook, reason: DisconnectReason): boolean {
+		if (hook.step.type === "onDisconnect") return true;
+		if (hook.step.type !== "waitDisconnect") return false;
+
+		const matcher = getDisconnectMatcher(hook.step);
+		return !matcher || (!hook.resolved && this.acceptedBy(hook, matcher, reason));
 	}
 
 	/** @internal */
@@ -576,6 +525,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		for (const hook of hooks) {
 			// Stamp the reason so the reporter can render it, also when an assertion fails
 			stampMetadata(hook.step, { message: { code, message } });
+			hook.callCount = (hook.callCount ?? 0) + 1;
 
 			if (hook.step.type === "waitDisconnect") {
 				// Resolve the hook - executeWaitDisconnect will check hook.resolved for strict ordering
@@ -583,7 +533,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			} else {
 				// onDisconnect (non-strict) - execute handlers immediately
 				this.executeHandlers(hook.step, reason).catch((error) => {
-					this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)), hook.testCaseId);
+					this.trackUnhandledError(toError(error), hook.testCaseId);
 				});
 			}
 		}

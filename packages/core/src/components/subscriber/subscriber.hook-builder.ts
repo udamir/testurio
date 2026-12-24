@@ -6,7 +6,7 @@
  */
 
 import type { SchemaLike } from "../../validation";
-import { BaseHookBuilder } from "../base/hook-builder";
+import { type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
 
 /**
  * Subscriber Hook Builder
@@ -16,45 +16,16 @@ import { BaseHookBuilder } from "../base/hook-builder";
  *
  * @template TMessage - Adapter-specific message type
  */
-export class SubscriberHookBuilder<TMessage> extends BaseHookBuilder {
-	/**
-	 * Add assertion handler to validate the message.
-	 *
-	 * @param descriptionOrPredicate - Description string or predicate function
-	 * @param predicate - Predicate function if description provided
-	 */
-	assert(
-		descriptionOrPredicate: string | ((message: TMessage) => boolean | undefined | Promise<boolean | undefined>),
-		predicate?: (message: TMessage) => boolean | undefined | Promise<boolean | undefined>
-	): this {
-		const description = typeof descriptionOrPredicate === "string" ? descriptionOrPredicate : undefined;
-		const fn = typeof descriptionOrPredicate === "function" ? descriptionOrPredicate : predicate;
-
-		return this.addHandler({
-			type: "assert",
-			description,
-			params: { predicate: fn },
-		});
-	}
-
+export class SubscriberHookBuilder<TMessage> extends PayloadHookBuilder<TMessage> {
 	/**
 	 * Add transform handler to modify the message.
 	 *
-	 * @param descriptionOrHandler - Description string or transform function
-	 * @param handler - Transform function if description provided
+	 * @param args - The function, or a description and the function
 	 */
-	transform<TResult>(
-		descriptionOrHandler: string | ((message: TMessage) => TResult | Promise<TResult>),
-		handler?: (message: TMessage) => TResult | Promise<TResult>
+	transform<TResult = TMessage>(
+		...args: DescribedArguments<(payload: TMessage) => TResult | Promise<TResult>>
 	): SubscriberHookBuilder<TResult> {
-		const description = typeof descriptionOrHandler === "string" ? descriptionOrHandler : undefined;
-		const fn = typeof descriptionOrHandler === "function" ? descriptionOrHandler : handler;
-
-		return this.addHandler<SubscriberHookBuilder<TResult>>({
-			type: "transform",
-			description,
-			params: { handler: fn },
-		});
+		return this.addFunction("transform", args);
 	}
 
 	/**
@@ -71,14 +42,7 @@ export class SubscriberHookBuilder<TMessage> extends BaseHookBuilder {
 	validate<TOutput = TMessage>(schema?: SchemaLike<TOutput>): SubscriberHookBuilder<TOutput> {
 		const stepParams = this.step.params as Record<string, unknown>;
 		const topics = stepParams.topics as string[] | undefined;
-		return this.addHandler<SubscriberHookBuilder<TOutput>>({
-			type: "validate",
-			params: {
-				schema: schema ?? undefined,
-				lookupKey: topics?.[0],
-				lookupDirection: "message",
-			},
-		});
+		return this.addValidation(schema, topics?.[0], "message");
 	}
 
 	/**
@@ -89,14 +53,5 @@ export class SubscriberHookBuilder<TMessage> extends BaseHookBuilder {
 			type: "drop",
 			params: {},
 		});
-	}
-
-	/**
-	 * Set timeout for waiting for the message.
-	 *
-	 * @param ms - Timeout in milliseconds
-	 */
-	timeout(ms: number): this {
-		return this.setParam("timeout", ms);
 	}
 }
