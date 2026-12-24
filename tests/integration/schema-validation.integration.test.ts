@@ -512,6 +512,7 @@ describe("Schema Validation", () => {
 			expect(result.testCases[0].error).toBeDefined();
 			expect(result.testCases[0].error).toContain("Auto-validation failed");
 			expect(result.testCases[0].error).toContain("client");
+			expect(result.testCases[0].error).toContain("body.email");
 		});
 	});
 

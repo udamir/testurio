@@ -24,8 +24,9 @@ describe("assert()", () => {
 		const context = { phase: "test", registerStep: () => {} };
 		const request = { method: "GET", path: "/item" } as const;
 
-		client
-			.createStepBuilder(context)
+		const requests = client.createStepBuilder(context);
+		requests.request("getItem", request);
+		requests
 			.onResponse("getItem")
 			.assert((r) => {
 				texpect(r.body.n).toBeDefined();

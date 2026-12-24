@@ -243,7 +243,8 @@ describe("Error Scenarios Integration Tests", () => {
 
 			const result = await scenario.run(tc);
 			expect(result.passed, result.error).toBe(true);
-			expect(responseData).toBeDefined();
+			expect(responseData).toMatchObject({ code: 404, body: { error: "Not Found" } });
+			expect(result.testCases[0].warnings.map(({ code }) => code)).toEqual(["WARN_UNEXPECTED_MESSAGE"]);
 		});
 	});
 

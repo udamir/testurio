@@ -128,7 +128,11 @@ export function idleComponents() {
 	const queue = createFakeMQAdapter();
 	return {
 		client: new Client("api", { protocol: new HttpProtocol<HttpService>(), targetAddress: address }),
-		server: new Server("mock", { protocol: new HttpProtocol<HttpService>(), listenAddress: address }),
+		server: new Server("mock", {
+			protocol: new HttpProtocol<HttpService>(),
+			listenAddress: address,
+			targetAddress: localhost(2),
+		}),
 		asyncClient: new AsyncClient("api", { protocol: new WebSocketProtocol<WsService>(), targetAddress: address }),
 		asyncServer: new AsyncServer("mock", { protocol: new WebSocketProtocol<WsService>(), listenAddress: address }),
 		publisher: new Publisher("pub", { adapter: queue }),
