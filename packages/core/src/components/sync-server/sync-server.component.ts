@@ -11,6 +11,7 @@
  */
 
 import { checkAddress, checkTls, required } from "../../errors/checks";
+import { TesturioError } from "../../errors/testurio-error";
 import type {
 	Address,
 	ISyncClientAdapter,
@@ -159,7 +160,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		const hook = this.findMatchingHook(message);
 		if (!hook) {
 			if (this.isProxy) {
-				return this.forwardRequest(messageType, request);
+				return this.forwardUnmatched(messageType, request);
 			}
 			return null; // No handler - protocol sends default 404
 		}
@@ -185,7 +186,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			}
 
 			if (this.isProxy && result.decision !== "drop") {
-				const forwarded = await this.forwardRequest(messageType, result.message);
+				const forwarded = await this.forwardRequest(messageType, result.message, request);
 				stampMetadata(step, { response: forwarded });
 				return forwarded;
 			}
@@ -326,7 +327,18 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// Protocol Operations
 	// =========================================================================
 
-	async forwardRequest(messageType: string, data?: P["$request"]): Promise<P["$response"]> {
+	/** No hook sees that the backend has failed, so it is recorded here. An answer with an error status is no failure. */
+	private async forwardUnmatched(messageType: string, request: P["$request"]): Promise<P["$response"]> {
+		try {
+			return await this.forwardRequest(messageType, request, request);
+		} catch (error) {
+			if (error instanceof TesturioError && error.code === "ERR_UPSTREAM") this.trackUnhandledError(error);
+			throw error;
+		}
+	}
+
+	/** @param received - The request as it arrived, when a proxy sends it on */
+	async forwardRequest(messageType: string, data?: P["$request"], received?: P["$request"]): Promise<P["$response"]> {
 		if (!this.isProxy) {
 			throw new Error(`Server ${this.name} is not in proxy mode`);
 		}
@@ -335,7 +347,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			throw new Error(`Server ${this.name} is not started or has no client adapter`);
 		}
 
-		return this._clientAdapter.request(messageType, data);
+		return this._clientAdapter.request(messageType, data, { received });
 	}
 
 	// =========================================================================

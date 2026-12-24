@@ -7,6 +7,9 @@
  * - Proxy servers (real HTTP proxy)
  */
 
+import { checkDuration, checkOptions, checkSchemaMap, type OptionCheck, type OptionRules } from "../../errors/checks";
+import { createError } from "../../errors/create-error";
+import { describeValue } from "../../errors/shorten";
 import type { InferSyncService, SyncSchemaInput } from "../../validation/validation.types";
 import type {
 	ClientProtocolConfig,
@@ -14,22 +17,38 @@ import type {
 	ISyncProtocol,
 	ISyncServerAdapter,
 	MessageMatcher,
-	SchemaDefinition,
 	ServerProtocolConfig,
 } from "../base";
-import { BaseSyncProtocol } from "../base";
+import { BaseSyncProtocol, DEFAULT_TIMEOUTS } from "../base";
 import { HttpClientAdapter, HttpServerAdapter } from "./http.adapters";
 import type { DefaultHttpOperations, HttpRequest, HttpResponse, TransformHttpService } from "./http.types";
+import { createRouteMatcher, routeOfSchema } from "./routes";
 
 /**
  * HTTP protocol options
  */
 export interface HttpProtocolOptions<S = never> {
-	/** OpenAPI schema path for validation */
-	protoPath?: string | string[];
 	/** Typed schema for validation and type inference */
 	schema?: S extends SyncSchemaInput ? S : SyncSchemaInput;
+	/** Limit in ms for a request with its complete response, 0 for none. Default: 30000 */
+	timeout?: number;
+	/** Limit for the open connections of one client. Default: 128 */
+	maxConnections?: number;
 }
+
+const DEFAULT_MAX_CONNECTIONS = 128;
+
+const checkConnections: OptionCheck = (owner, path, value) => {
+	if (Number.isInteger(value) && Number(value) > 0) return;
+	const received = describeValue(value);
+	throw createError("ERR_INVALID_OPTION", { owner, path, expected: "a whole number above 0", received });
+};
+
+const OPTION_RULES: OptionRules = {
+	schema: (owner, path, value) => checkSchemaMap(owner, path, value, "sync"),
+	timeout: checkDuration,
+	maxConnections: checkConnections,
+};
 
 /**
  * Resolve HTTP protocol type from generic parameter.
@@ -49,7 +68,8 @@ type ResolveHttpType<S> = [S] extends [never]
  * HTTP Protocol
  *
  * Provides HTTP client and server functionality for testing.
- * Uses real HTTP servers and fetch for actual network communication.
+ * Uses real HTTP servers and clients for actual network communication. A client returns what the server
+ * sent: redirects are not followed and compressed bodies stay as they are.
  *
  * The service definition is transformed at the protocol level to:
  * - Expand path templates (e.g., `/users/{id}` → `` `/users/${string}` ``)
@@ -65,10 +85,10 @@ export class HttpProtocol<S = never>
 {
 	readonly type = "http";
 	override readonly schema?: SyncSchemaInput;
-	private routes: Array<{ method: string; path: string }> = [];
 
 	constructor(private options: HttpProtocolOptions<S> = {} as HttpProtocolOptions<S>) {
 		super();
+		checkOptions("HttpProtocol", options, OPTION_RULES);
 		this.schema = options.schema as SyncSchemaInput | undefined;
 	}
 
@@ -80,28 +100,11 @@ export class HttpProtocol<S = never>
 	}
 
 	/**
-	 * Load OpenAPI schema
-	 */
-	async loadSchema(schemaPath: string | string[]): Promise<SchemaDefinition> {
-		const paths = Array.isArray(schemaPath) ? schemaPath : [schemaPath];
-
-		// In a real implementation, this would load and parse OpenAPI specs
-		return {
-			type: "openapi",
-			content: { paths: paths.join(",") },
-			validate: true,
-		};
-	}
-
-	/**
 	 * Create and start HTTP server adapter (v3 API)
 	 * Component owns the returned adapter
-	 *
-	 * Routes are already registered at design-time (test case definition)
-	 * before server creation at run-time (scenario.run).
 	 */
 	async createServer(config: ServerProtocolConfig): Promise<ISyncServerAdapter> {
-		return HttpServerAdapter.create(config.listenAddress.host, config.listenAddress.port, this.routes);
+		return HttpServerAdapter.create(config);
 	}
 
 	/**
@@ -109,59 +112,24 @@ export class HttpProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createClient(config: ClientProtocolConfig): Promise<ISyncClientAdapter> {
-		return HttpClientAdapter.create(config.targetAddress.host, config.targetAddress.port, config.tls?.enabled);
+		const { timeout = DEFAULT_TIMEOUTS.requestTimeout, maxConnections = DEFAULT_MAX_CONNECTIONS } = this.options;
+		return HttpClientAdapter.create(config, { timeout, maxConnections });
 	}
 
 	/**
 	 * Create request matcher from options.
-	 * Returns matcher function for HTTP method + path pattern matching.
-	 * Also stores route for param extraction by adapter.
+	 * Returns matcher function for HTTP method + path pattern matching. It writes the path parameters into
+	 * the requests that it accepts.
 	 *
-	 * @param operationId - Operation identifier (used as fallback)
-	 * @param options - HTTP options with method and path
-	 * @returns Matcher function or operationId string
+	 * @param messageType - Operation identifier. Method and path that the options do not have are taken from
+	 *   the literals of its request schema.
+	 * @param payload - HTTP options with method and path
+	 * @returns Matcher function, or the message type itself when there is no route
 	 */
-	createMessageTypeMatcher(messageType: string, payload: HttpRequest): MessageMatcher<HttpRequest> | string {
-		if (!payload?.method || !payload?.path) {
-			// No options - use message type as string for exact match
-			return messageType;
-		}
-
-		const method = payload.method.toUpperCase();
-		const { path } = payload;
-		const { regex, paramNames } = this.compilePath(path);
-
-		// Store route for param extraction by adapter
-		this.routes.push({ method, path });
-
-		if (paramNames.length === 0) {
-			// Asked for every request and every hook of the server: compare the texts, the path tells most apart
-			return (_: string, request: HttpRequest): boolean =>
-				request.path === path && request.method.toUpperCase() === method;
-		}
-
-		return (_: string, request: HttpRequest): boolean => {
-			// Match by method and path pattern
-			return request.method.toUpperCase() === method && regex.test(request.path);
-		};
-	}
-
-	/**
-	 * Compile path pattern to regex
-	 * Converts /users/{id} to regex with capture groups
-	 */
-	private compilePath(path: string): { regex: RegExp; paramNames: string[] } {
-		const paramNames: string[] = [];
-
-		// Escape special regex chars, then replace {param} with capture groups
-		const regexStr = path
-			.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") // Escape regex special chars
-			.replace(/\\{([^}]+)\\}/g, (_, name: string) => {
-				// Replace \{param\} with capture group
-				paramNames.push(name);
-				return "([^/]+)";
-			});
-
-		return { regex: new RegExp(`^${regexStr}$`), paramNames };
+	createMessageTypeMatcher(messageType: string, payload?: Partial<HttpRequest>): MessageMatcher<HttpRequest> | string {
+		const known = routeOfSchema(this.schema?.[messageType]?.request);
+		const { method = known.method, path = known.path } = payload ?? {};
+		if (method === undefined || path === undefined) return messageType;
+		return createRouteMatcher(messageType, { method, path });
 	}
 }

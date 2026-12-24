@@ -148,6 +148,8 @@ describe("Errors of parallel test cases", () => {
 
 		const run = await runBoth(client, [client], (test, name) => {
 			test.use(client).request(name, { method: "GET", path: `/${name}` });
+			// The end of the scenario aborts requests that are still running
+			if (name === "b") test.use(client).onResponse(name).timeout(1000);
 		});
 
 		expectOnlyAFails(client, run, "");

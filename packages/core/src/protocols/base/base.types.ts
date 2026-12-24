@@ -293,7 +293,12 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 
 /** What becomes of a request */
 export type RequestOutcome<TRes = unknown> =
-	| { kind: "answer"; response: TRes }
+	| {
+			kind: "answer";
+			response: TRes;
+			/** Only in a proxy: the response as the client adapter gave it, when hooks made `response` of it */
+			received?: TRes;
+	  }
 	/** No answer at all, on purpose */
 	| { kind: "drop" }
 	/** No hook wanted it; the protocol sends its own answer for that */
@@ -304,6 +309,17 @@ export interface RequestOptions {
 	/** Limit for the response in ms */
 	timeout?: number;
 	/** Ends the request when it is aborted */
+	signal?: AbortSignal;
+	/**
+	 * Only in a proxy: the request as the server adapter gave it. The data are what hooks made of it, or
+	 * the same object. What they did not change is sent on as it arrived.
+	 */
+	received?: unknown;
+}
+
+/** What a server adapter tells about a request besides its content */
+export interface RequestContext {
+	/** Aborted when the client leaves before it has the answer */
 	signal?: AbortSignal;
 }
 
@@ -320,7 +336,11 @@ export interface ISyncServerAdapter {
 	 * The bare response, or null for a request that no hook wanted, is the older form of the same.
 	 */
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (messageType: string, request: TReq) => Promise<RequestOutcome<TRes> | TRes | null>
+		handler: (
+			messageType: string,
+			request: TReq,
+			context?: RequestContext
+		) => Promise<RequestOutcome<TRes> | TRes | null>
 	): void;
 
 	/** Stop server */

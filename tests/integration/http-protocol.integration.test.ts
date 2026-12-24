@@ -4,7 +4,7 @@
  * Tests HTTP adapter edge cases and error scenarios.
  */
 
-import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import { Client, type HttpHeaders, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
 
@@ -319,7 +319,7 @@ describe("HTTP Protocol Integration Tests", () => {
 	describe("Headers", () => {
 		it("should pass custom headers in request", async () => {
 			const port = await getFreePort();
-			let receivedHeaders: Record<string, string | undefined> | undefined;
+			let receivedHeaders: HttpHeaders | undefined;
 
 			const server = new Server("backend", {
 				protocol: new HttpProtocol<TestApiService>(),
