@@ -4,8 +4,10 @@
  * Implements IMQPublisherAdapter for Kafka using KafkaJS.
  */
 
-import type { Producer } from "kafkajs";
+import type { Message, Producer } from "kafkajs";
 import type { Codec, IMQPublisherAdapter, PublishOptions } from "testurio";
+import { createError } from "testurio/internal";
+import { untilReady } from "./util";
 
 /**
  * Convert codec output to Kafka-compatible Buffer or string.
@@ -27,7 +29,8 @@ export class KafkaPublisherAdapter implements IMQPublisherAdapter {
 
 	constructor(
 		private readonly producer: Producer,
-		private readonly codec: Codec
+		private readonly codec: Codec,
+		private readonly onClose: () => void
 	) {}
 
 	get isConnected(): boolean {
@@ -43,34 +46,27 @@ export class KafkaPublisherAdapter implements IMQPublisherAdapter {
 	}
 
 	async publish<T = unknown>(topic: string, payload: T, options?: PublishOptions): Promise<void> {
-		if (!this._isConnected) {
-			throw new Error("Publisher is not connected");
-		}
+		this.checkOpen(topic);
 
 		const encoded = await this.codec.encode(payload, topic);
 		const value = toKafkaValue(encoded);
 
-		await this.producer.send({
-			topic,
-			messages: [
-				{
-					key: options?.key ?? null,
-					value,
-					headers: options?.headers
-						? Object.fromEntries(Object.entries(options.headers).map(([k, v]) => [k, Buffer.from(v)]))
-						: undefined,
-				},
-			],
-		});
+		await this.send(topic, [
+			{
+				key: options?.key ?? null,
+				value,
+				headers: options?.headers
+					? Object.fromEntries(Object.entries(options.headers).map(([k, v]) => [k, Buffer.from(v)]))
+					: undefined,
+			},
+		]);
 	}
 
 	async publishBatch<T = unknown>(
 		topic: string,
 		messages: Array<{ payload: T; key?: string; headers?: Record<string, string> }>
 	): Promise<void> {
-		if (!this._isConnected) {
-			throw new Error("Publisher is not connected");
-		}
+		this.checkOpen(topic);
 
 		const kafkaMessages = await Promise.all(
 			messages.map(async (msg) => {
@@ -85,16 +81,22 @@ export class KafkaPublisherAdapter implements IMQPublisherAdapter {
 			})
 		);
 
-		await this.producer.send({
-			topic,
-			messages: kafkaMessages,
-		});
+		await this.send(topic, kafkaMessages);
+	}
+
+	/** The first message creates its topic, and the broker may need longer for that than the client tries */
+	private async send(topic: string, messages: Message[]): Promise<void> {
+		await untilReady(() => this.producer.send({ topic, messages }));
+	}
+
+	private checkOpen(topic: string): void {
+		if (!this._isConnected) throw createError("ERR_PUBLISH", { topic, reason: "the publisher is closed" });
 	}
 
 	async close(): Promise<void> {
-		if (this._isConnected) {
-			await this.producer.disconnect();
-			this._isConnected = false;
-		}
+		if (!this._isConnected) return;
+		this._isConnected = false;
+		this.onClose();
+		await this.producer.disconnect();
 	}
 }

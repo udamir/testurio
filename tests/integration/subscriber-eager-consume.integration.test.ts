@@ -22,6 +22,10 @@ import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getKafkaConfig, isKafkaAvailable } from "../containers";
 
+/** Topics of this run. A broker that is used again still has the messages of the last one. */
+const RUN = `-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const topicOf = (name: string) => `${name}${RUN}`;
+
 describe.skipIf(!isKafkaAvailable())("Subscriber Eager Consume", () => {
 	it("Test A: autoSubscribe: true closes the consumer-join race", async () => {
 		const kafka = getKafkaConfig();
@@ -52,10 +56,10 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Eager Consume", () => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 
-				pub.publish("eager-true-topic", { kind: "order.filled", id: "abc-1" });
+				pub.publish(topicOf("eager-true-topic"), { kind: "order.filled", id: "abc-1" });
 
 				sub
-					.waitMessage("eager-true-topic")
+					.waitMessage(topicOf("eager-true-topic"))
 					.assert((msg) => {
 						expect(msg.payload).toEqual({ kind: "order.filled", id: "abc-1" });
 						return true;
@@ -102,11 +106,11 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Eager Consume", () => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 
-				sub.subscribe(["eager-list-topic"]);
-				pub.publish("eager-list-topic", { kind: "order.filled", id: "list-1" });
+				sub.subscribe([topicOf("eager-list-topic")]);
+				pub.publish(topicOf("eager-list-topic"), { kind: "order.filled", id: "list-1" });
 
 				sub
-					.waitMessage("eager-list-topic")
+					.waitMessage(topicOf("eager-list-topic"))
 					.assert((msg) => {
 						expect(msg.payload).toEqual({ kind: "order.filled", id: "list-1" });
 						return true;
@@ -153,12 +157,12 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Eager Consume", () => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 
-				sub.onMessage("lazy-default-topic"); // no-op handler — only registers the topic
+				sub.onMessage(topicOf("lazy-default-topic")); // no-op handler — only registers the topic
 
-				pub.publish("lazy-default-topic", { kind: "order.filled", id: "lazy-1" });
+				pub.publish(topicOf("lazy-default-topic"), { kind: "order.filled", id: "lazy-1" });
 
 				sub
-					.waitMessage("lazy-default-topic")
+					.waitMessage(topicOf("lazy-default-topic"))
 					.assert((msg) => {
 						expect(msg.payload).toEqual({ kind: "order.filled", id: "lazy-1" });
 						return true;
@@ -176,44 +180,21 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Eager Consume", () => {
 		}
 	});
 
-	// Manual-only test. Requires a broker that accepts the TCP connection but
-	// never lets the consumer join the group. Under v5.8 the GROUP_JOIN happens
-	// inside the test case body (Phase 1.5), so the timeout surfaces as a
-	// failed TestScenario.run result — not as a rejected scenario.start().
-	// Gated to avoid flaky CI: set RUN_TIMEOUT_TEST=1 to run.
-	it.skipIf(!process.env.RUN_TIMEOUT_TEST)("Test D: GROUP_JOIN timeout produces ConsumerJoinTimeoutError", async () => {
+	it("Test D: a broker that is not there ends the subscription with a clear error", async () => {
 		const adapter = new KafkaAdapter({
 			brokers: ["localhost:1"],
 			clientId: `timeout-${Date.now()}`,
 			defaultSubscribeParams: { groupId: `timeout-group-${Date.now()}` },
-			groupJoinTimeoutMs: 100,
 			connectionTimeout: 500,
-			requestTimeout: 500,
 		});
-
 		const subscriber = new Subscriber("sub", { adapter });
+		const scenario = new TestScenario({ name: "unreachable broker", components: [subscriber] });
 
-		const scenario = new TestScenario({
-			name: "ConsumerJoinTimeoutError on unreachable broker",
-			components: [subscriber],
-		});
+		const result = await scenario.run(
+			testCase("no broker", (test) => test.use(subscriber).waitMessage("timeout-topic").timeout(2000))
+		);
 
-		const tc = testCase("Phase 1.5 subscribe surfaces GROUP_JOIN timeout", (test) => {
-			const sub = test.use(subscriber);
-			sub.waitMessage("timeout-topic").timeout(2000);
-		});
-
-		try {
-			const result = await scenario.run(tc);
-			expect(result.passed).toBe(false);
-			// The error message should reference GROUP_JOIN or the timeout window.
-			expect(result.error ?? "").toMatch(/GROUP_JOIN|ConsumerJoinTimeoutError/);
-		} finally {
-			try {
-				await adapter.dispose();
-			} catch {
-				// best-effort cleanup
-			}
-		}
+		expect(result.passed).toBe(false);
+		expect(result.testCases[0]?.error).toContain("no connection to a broker at localhost:1");
 	});
 });
