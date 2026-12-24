@@ -51,7 +51,7 @@ export * from "./execution";
 export * from "./protocols/base";
 // HTTP protocol
 export * from "./protocols/http";
-// Recording (Interaction, InteractionRecorder, etc.)
+// Reporters (TestReporter, ConsoleReporter, etc.)
 export * from "./recording";
 export * from "./utils";
 // Validation (SchemaLike, ValidationError, type inference utilities)

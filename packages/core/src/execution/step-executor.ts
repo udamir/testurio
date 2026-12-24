@@ -8,8 +8,26 @@
  */
 
 import type { Component } from "../components/base/base.types";
+import type { Hook } from "../components/base/hook.types";
 import type { Step } from "../components/base/step.types";
-import type { AssertionResult, StepExecutionResult, StepInfo, TestStepResult } from "./execution.types";
+import { stepOperation } from "../components/base/wait-message";
+import { createError } from "../errors/create-error";
+import type { TestPlace } from "../errors/place";
+import { redactValue } from "../errors/redact";
+import type { TimeoutError } from "../errors/testurio-error";
+import type {
+	AssertionResult,
+	StepExecutionResult,
+	StepInfo,
+	TestStepResult,
+	TestStepStart,
+	TestStepStatus,
+} from "./execution.types";
+import { HandlerWatch } from "./handler-watch";
+import { runInContext } from "./run-context";
+import { stepName } from "./step-names";
+import { describeError, errorText } from "./test-failure";
+import { Deadline } from "./time-limit";
 
 // =============================================================================
 // Types
@@ -23,12 +41,34 @@ export interface StepExecutionOptions {
 	failFast?: boolean;
 	/** Index of the first `after()` step: these steps run also when an earlier step failed */
 	cleanupFrom?: number;
-	/** Default timeout for steps (ms) */
+	/** Limit for all steps before `cleanupFrom` together, and again for the others (ms). undefined or 0: no limit */
 	timeout?: number;
 	/** Abort signal for cancellation */
 	abortSignal?: AbortSignal;
-	/** Callback after each step completes */
+	/** Callback before each step that is run */
+	onStepStart?: (step: TestStepStart, index: number) => void;
+	/** Callback after each step that was run */
 	onStepComplete?: (result: StepExecutionResult, index: number) => void;
+}
+
+/** What the scenario adds */
+export interface StepRunOptions extends StepExecutionOptions {
+	/** Name of the test case, for messages */
+	name?: string;
+	/** Instead of a name: the steps are those of the scenario */
+	phase?: "init" | "stop";
+	/** The TestScenario object */
+	scenario?: object;
+	/** Where in the test a step was declared */
+	locate?: (step: Step) => string | undefined;
+	/** Handlers of init(), which work for every test case */
+	common?: HandlerWatch;
+}
+
+interface Activity {
+	name: string;
+	since: number;
+	step?: Step;
 }
 
 // =============================================================================
@@ -52,102 +92,256 @@ export interface StepExecutionOptions {
  * @param steps - Array of Step objects (pure data, no action functions)
  * @param testCaseId - Test case ID for hook isolation
  * @param options - Execution options
- * @returns Array of step results
+ * @returns One result for each step; steps that did not run have the status "skipped"
  */
 export async function executeSteps(
 	steps: Step[],
 	testCaseId: string,
-	options?: StepExecutionOptions
+	options: StepExecutionOptions = {}
 ): Promise<StepExecutionResult[]> {
-	const results: StepExecutionResult[] = [];
-	const components = new Set<Component>(steps.map((s) => s.component));
-	const failFast = options?.failFast !== false; // Default true
-	const cleanupFrom = options?.cleanupFrom ?? steps.length;
-	let failed = false;
-
+	const run = new StepRun(steps, options);
 	try {
-		// =========================================================================
-		// PHASE 1: Register all hooks BEFORE any step execution (parallel)
-		// =========================================================================
-		const hookRegistrations = steps
-			.filter((step) => step.mode === "hook" || step.mode === "wait")
-			.map((step) => step.component.registerHook(step));
-		await Promise.all(hookRegistrations);
-
-		// =========================================================================
-		// PHASE 1.5: Component readiness (post-hook, pre-execute)
-		// =========================================================================
-		// Components that need to perform setup based on the full set of registered
-		// hooks (e.g. Subscriber with autoSubscribe: true calling startConsuming
-		// after every topic is known) implement Component.afterHooksRegistered.
-		// Failures bubble up like Phase 1 failures and abort the test case.
-		await Promise.all(Array.from(components).map((c) => c.afterHooksRegistered?.(testCaseId) ?? Promise.resolve()));
-
-		// =========================================================================
-		// PHASE 2: Execute steps in order
-		// =========================================================================
-		for (let i = 0; i < steps.length; i++) {
-			if (failed && failFast && i < cleanupFrom) continue;
-
-			const step = steps[i];
-			const startTime = Date.now();
-
-			// Check abort signal
-			if (options?.abortSignal?.aborted) {
-				results.push({
-					step: toStepInfo(step),
-					passed: false,
-					duration: 0,
-					startTime,
-					endTime: Date.now(),
-					error: new Error("Execution aborted"),
-				});
-				break;
-			}
-
-			try {
-				await step.component.executeStep(step);
-
-				const result: StepExecutionResult = {
-					step: toStepInfo(step),
-					passed: true,
-					duration: Date.now() - startTime,
-					startTime,
-					endTime: Date.now(),
-				};
-				results.push(result);
-				options?.onStepComplete?.(result, i);
-			} catch (error) {
-				const result: StepExecutionResult = {
-					step: toStepInfo(step),
-					passed: false,
-					duration: Date.now() - startTime,
-					startTime,
-					endTime: Date.now(),
-					error: error instanceof Error ? error : new Error(String(error)),
-				};
-				results.push(result);
-				options?.onStepComplete?.(result, i);
-				failed = true;
-			}
-		}
+		await run.registerHooks(testCaseId);
+		await run.execute();
 	} finally {
-		// =========================================================================
-		// PHASE 3: Cleanup hooks (always runs, even on error)
-		// =========================================================================
-		// v5.6 — `clearHooks` widened to `void | Promise<void>` so per-TC
-		// components (Subscriber) can perform async per-TC teardown. Await each
-		// cleanup individually so a slow teardown does not block the next.
-		for (const component of components) {
-			try {
-				await component.clearHooks(testCaseId);
-			} catch {
-				// Ignore cleanup errors
+		run.end();
+		await Promise.allSettled([...run.components].map(async (component) => component.clearHooks(testCaseId)));
+	}
+	if (run.setupError !== undefined) throw run.setupError;
+	return run.results;
+}
+
+/** One execution of the steps of a test case, or of init() or stop() */
+export class StepRun {
+	readonly components: ReadonlySet<Component>;
+	readonly watch: HandlerWatch;
+	/** Hooks of the steps, as far as the components returned them */
+	readonly hooks = new Map<Step, Hook>();
+	/** What failed outside of a single step while the hooks were registered */
+	setupError?: unknown;
+
+	private readonly outcomes = new Map<Step, StepExecutionResult>();
+	private readonly numbers = new Map<Step, number>();
+	/** Steps whose hook is being registered */
+	private readonly pendingHooks = new Set<Step>();
+	private readonly cleanupFrom: number;
+	/** Of the steps before after() */
+	private readonly main: Deadline;
+	/** Of the after() steps, from the first of them on */
+	private cleanup?: Deadline;
+	private activity: Activity = { name: "the setup", since: performance.now() };
+	private failed = false;
+
+	constructor(
+		readonly steps: readonly Step[],
+		private readonly options: StepRunOptions = {}
+	) {
+		this.components = new Set(steps.map((step) => step.component));
+		this.cleanupFrom = options.cleanupFrom ?? steps.length;
+		this.main = this.startDeadline();
+		this.watch = new HandlerWatch((step, handler, call) => {
+			this.deadlineOf(step).signal.throwIfAborted();
+			return this.inContext(`${this.nameWithNumber(step)}, in ${handler}()`, call);
+		});
+		for (const [index, step] of steps.entries()) {
+			this.numbers.set(step, index + 1);
+			this.watch.add(step);
+		}
+	}
+
+	/** Run something that belongs to the setup of the test case within its time limit */
+	async setup<T>(name: string, work: () => T | Promise<T>): Promise<T> {
+		this.activity = { name, since: performance.now() };
+		return this.main.race(work);
+	}
+
+	/**
+	 * Phases 1 and 1.5. All hooks are registered at once. An error belongs to the step of the hook, and
+	 * then only the after() steps will run.
+	 *
+	 * @param testCaseId - undefined for hooks of init() and stop()
+	 */
+	async registerHooks(testCaseId?: string): Promise<void> {
+		const hookSteps = this.steps.filter((step) => step.mode !== "action");
+		const startTime = Date.now();
+		await Promise.all(
+			hookSteps.map(async (step) => {
+				try {
+					this.pendingHooks.add(step);
+					const hook = await this.main.race(() => step.component.registerHook(step));
+					if (hook) this.hooks.set(step, hook);
+				} catch (error) {
+					// At the end of the time one step stands for all that were still busy
+					if (!this.failed || !this.main.signal.aborted) this.fail(step, error, startTime);
+				} finally {
+					this.pendingHooks.delete(step);
+				}
+			})
+		);
+		// When the test case is cancelled already, its first step reports that
+		if (this.failed || testCaseId === undefined || this.main.signal.aborted) return;
+
+		// Phase 1.5: setup that needs all hooks, for example the subscription to their topics
+		try {
+			await this.setup("the setup of its components", () =>
+				Promise.all([...this.components].map((component) => component.afterHooksRegistered?.(testCaseId)))
+			);
+		} catch (error) {
+			this.abandon(error);
+		}
+	}
+
+	/** Run no step but those of after(), because of an error outside of the steps */
+	abandon(error: unknown): void {
+		this.setupError ??= error;
+		this.failed = true;
+	}
+
+	/** Phase 2 */
+	async execute(): Promise<void> {
+		for (const [index, step] of this.steps.entries()) {
+			if (index === this.cleanupFrom) this.cleanup = this.startDeadline();
+			const isCleanup = index >= this.cleanupFrom;
+			const isOver = isCleanup ? this.cleanup?.signal.aborted && index > this.cleanupFrom : this.isAbandoned;
+			const registration = this.outcomes.get(step);
+			if (registration) {
+				this.options.onStepStart?.({ ...describeStep(step, index), startTime: registration.startTime }, index);
+				this.options.onStepComplete?.(registration, index);
+			} else if (!isOver) {
+				await this.executeStep(step, index);
 			}
 		}
 	}
 
-	return results;
+	private get isAbandoned(): boolean {
+		return this.failed && (this.options.failFast !== false || this.main.signal.aborted);
+	}
+
+	private async executeStep(step: Step, index: number): Promise<void> {
+		const startTime = Date.now();
+		const deadline = this.deadlineOf(step);
+		this.activity = { name: stepName(step), since: performance.now(), step };
+		this.options.onStepStart?.({ ...describeStep(step, index), startTime }, index);
+		try {
+			await deadline.race(() =>
+				this.inContext(this.nameWithNumber(step), () =>
+					step.component.executeStep(step, { signal: deadline.signal, steps: this.steps })
+				)
+			);
+			this.finish(step, startTime, { status: "passed", passed: true });
+		} catch (error) {
+			this.fail(step, error, startTime);
+		}
+		const result = this.outcomes.get(step);
+		if (result) this.options.onStepComplete?.(result, index);
+	}
+
+	private fail(step: Step, reason: unknown, startTime: number): void {
+		const { failure, error } = describeError(reason, this.placeOf(step));
+		this.failed = true;
+		this.finish(step, startTime, { status: failure.status, passed: false, error, failure });
+	}
+
+	private finish(
+		step: Step,
+		startTime: number,
+		outcome: Pick<StepExecutionResult, "status" | "passed" | "error" | "failure">
+	): void {
+		const endTime = Date.now();
+		const timing = { startTime, endTime, duration: endTime - startTime };
+		this.outcomes.set(step, { step: toStepInfo(step), ...outcome, ...timing });
+	}
+
+	placeOf(step: Step): TestPlace {
+		const { component } = step;
+		return {
+			testCase: this.options.name,
+			step: this.numbers.get(step),
+			steps: this.steps.length,
+			stepName: stepName(step),
+			componentType: component.kind,
+			component: component.name,
+			sourceLocation: this.options.locate?.(step),
+		};
+	}
+
+	/** One for each step, with the metadata that the components have noted until now */
+	get results(): StepExecutionResult[] {
+		const now = Date.now();
+		return this.steps.map((step): StepExecutionResult => {
+			const outcome = this.outcomes.get(step);
+			if (outcome) return { ...outcome, step: toStepInfo(step) };
+			return {
+				step: toStepInfo(step),
+				status: "skipped",
+				passed: false,
+				duration: 0,
+				startTime: now,
+				endTime: now,
+			};
+		});
+	}
+
+	/** Whether the steps before after() ran out of time */
+	get timedOut(): boolean {
+		return this.main.signal.aborted;
+	}
+
+	/** Time that is left for handlers that still run */
+	get remaining(): number {
+		return (this.cleanup ?? this.main).remaining;
+	}
+
+	/** The steps are over, but their hooks work on without a time limit until `end()` */
+	keepHooks(): void {
+		this.main.release();
+	}
+
+	/** Abort the signals. No handler of these steps starts after that. */
+	end(): void {
+		this.main.end();
+		this.cleanup?.end();
+	}
+
+	private deadlineOf(step: Step): Deadline {
+		const isCleanup = (this.numbers.get(step) ?? 0) > this.cleanupFrom;
+		return (isCleanup && this.cleanup) || this.main;
+	}
+
+	private startDeadline(): Deadline {
+		return new Deadline(this.options.timeout, () => this.timeoutError(), this.options.abortSignal);
+	}
+
+	private inContext<T>(place: string, run: () => T): T {
+		const { scenario } = this.options;
+		return scenario ? runInContext({ scenario, place }, run) : run();
+	}
+
+	private timeoutError(): TimeoutError {
+		const { name, phase } = this.options;
+		const { name: activity, since, step } = this.activity;
+		const [hook] = this.pendingHooks;
+		const wait = step?.component.describeWait?.(step, this.steps);
+		const functions = [...this.watch.running, ...(this.options.common?.running ?? [])].map(
+			({ step: owner, handler }) => `the function given to ${handler}() of ${this.nameWithNumber(owner)}`
+		);
+		const waitingFor = [...functions, wait?.awaited].filter(Boolean).join(", ");
+		const arrived = wait?.arrived && `Arrived instead: ${wait.arrived}`;
+		const nearest = wait?.nearest && `Nearest hook: ${wait.nearest}`;
+		return createError("ERR_TEST_TIMEOUT", {
+			...wait,
+			testCase: name ?? `${phase}()`,
+			timeout: this.options.timeout,
+			step: hook ? `the registration of ${stepName(hook)}` : activity,
+			elapsed: Math.round(performance.now() - since),
+			pending: [waitingFor, arrived, nearest].filter(Boolean).join("\n  "),
+		});
+	}
+
+	private nameWithNumber(step: Step): string {
+		const number = this.numbers.get(step);
+		return number === undefined ? `${stepName(step)} in init()` : `step ${number} ${stepName(step)}`;
+	}
 }
 
 /**
@@ -155,14 +349,18 @@ export async function executeSteps(
  * Pure data - no action function.
  */
 function toStepInfo(step: Step): StepInfo {
-	const params = step.params as Record<string, unknown>;
 	return {
 		type: step.type,
 		componentName: step.component.name,
 		description: step.description,
-		messageType: params?.messageType as string | undefined,
+		messageType: stepOperation(step),
 		metadata: step.metadata,
 	};
+}
+
+function describeStep(step: Step, index: number): Omit<TestStepStart, "startTime"> {
+	const { type, componentName, description, messageType } = toStepInfo(step);
+	return { stepNumber: index + 1, type, description: description || type, componentName, messageType };
 }
 
 /**
@@ -178,18 +376,23 @@ export function toTestStepResult(result: StepExecutionResult, index: number): Te
 	return {
 		stepNumber: index + 1,
 		type: result.step.type,
-		description: result.step.description ?? result.step.type,
+		description: result.step.description || result.step.type,
 		componentName: result.step.componentName,
 		messageType: result.step.messageType,
+		status: statusOf(result),
 		passed: result.passed,
 		duration: result.duration,
 		startTime: result.startTime,
 		endTime: result.endTime,
-		error: result.error?.message,
+		error: result.error && errorText(result.error),
 		stackTrace: result.error?.stack,
-		metadata,
-		assertions,
+		metadata: redactValue(metadata) as typeof metadata,
+		assertions: redactValue(assertions) as typeof assertions,
 	};
+}
+
+function statusOf({ status, passed }: StepExecutionResult): TestStepStatus {
+	return status ?? (passed ? "passed" : "broken");
 }
 
 /**
@@ -216,14 +419,17 @@ export function splitMetadataAssertions(source: Record<string, unknown> | undefi
 export function summarizeStepResults(results: StepExecutionResult[]): {
 	passed: number;
 	failed: number;
+	skipped: number;
 	total: number;
 	duration: number;
 	allPassed: boolean;
 } {
-	const failed = results.filter((r) => !r.passed).length;
+	const count = (...wanted: TestStepStatus[]) => results.filter((r) => wanted.includes(statusOf(r))).length;
+	const failed = count("failed", "broken");
 	return {
-		passed: results.filter((r) => r.passed).length,
+		passed: count("passed"),
 		failed,
+		skipped: count("skipped"),
 		total: results.length,
 		duration: results.reduce((sum, r) => sum + r.duration, 0),
 		allPassed: failed === 0,

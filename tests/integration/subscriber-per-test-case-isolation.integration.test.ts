@@ -580,6 +580,14 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		const publisher = new Publisher("pub", { adapter });
 		const subscriber = new Subscriber("sub", { adapter });
 		const scenario = new TestScenario({ name: "5.9", components: [subscriber, publisher] });
+		// Read before the scenario disposes the adapter
+		let connected: boolean[] = [];
+		scenario.addReporter({
+			name: "adapters",
+			onTestCaseComplete: () => {
+				connected = adapter.getSubscriberAdapters().map(({ isConnected }) => isConnected);
+			},
+		});
 
 		const tc = testCase("TC creates an entry", (test) => {
 			const pub = test.use(publisher);
@@ -591,9 +599,7 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		expect(result.passed, result.error).toBe(true);
 
 		// Exactly one subscriber adapter was materialized (per-TC) and is now closed.
-		const created = adapter.getSubscriberAdapters();
-		expect(created.length).toBe(1);
-		expect(created[0].isConnected).toBe(false);
+		expect(connected).toEqual([false]);
 	});
 
 	// 5.19 — per-TC adapter error attribution (component-level smoke).
@@ -625,6 +631,14 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		const adapter = createFakeMQAdapter();
 		const subscriber = new Subscriber("sub", { adapter });
 		const scenario = new TestScenario({ name: "5.20", components: [subscriber] });
+		// Read before the scenario disposes the adapter
+		let connected: boolean[] = [];
+		scenario.addReporter({
+			name: "adapters",
+			onTestCaseComplete: () => {
+				connected = adapter.getSubscriberAdapters().map(({ isConnected }) => isConnected);
+			},
+		});
 
 		const tc = testCase("timeout-then-cleanup", (test) => {
 			const sub = test.use(subscriber);
@@ -633,9 +647,7 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		const result = await scenario.run(tc);
 		expect(result.passed).toBe(false); // timeout — expected
 		// Adapter created and closed even though the TC failed.
-		const created = adapter.getSubscriberAdapters();
-		expect(created.length).toBe(1);
-		expect(created[0].isConnected).toBe(false);
+		expect(connected).toEqual([false]);
 	});
 
 	// 5.21a — persistent-hook throw at scenario-level.

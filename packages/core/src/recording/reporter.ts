@@ -4,33 +4,80 @@
  * Interface and implementations for reporting test results.
  */
 
-import type { TestCaseResult, TestResult, TestStepResult } from "../execution/execution.types";
-import type { Interaction } from "./recording.types";
+import { safeStringify } from "../components/base/expect/safe-stringify";
+import type { TestWarning } from "../errors/create-error";
+import { checkReporter } from "../execution/argument-checks";
+import type { TestCaseResult, TestResult, TestStepResult, TestStepStart } from "../execution/execution.types";
+import { toError } from "../utils";
+
+/** Id and name of a scenario; the id is the same in all of its runs */
+export interface ScenarioRef {
+	id: string;
+	name: string;
+}
+
+/** Id and name of a test case; every execution has its own id */
+export interface TestCaseRef {
+	id: string;
+	name: string;
+}
+
+/** Tells to what an event belongs: test cases may run at the same time */
+export interface EventRef {
+	scenario: ScenarioRef;
+	testCase?: TestCaseRef;
+}
+
+export interface TestCaseEventRef extends EventRef {
+	testCase: TestCaseRef;
+}
 
 /**
  * Test Reporter Interface
+ *
+ * A reporter gets its events one after another: the next one comes when the returned promise has settled.
+ * An error, or an event that takes longer than 10 s, gives a warning in the result and changes nothing else.
  */
 export interface TestReporter {
 	/** Reporter name */
 	readonly name: string;
 
 	/** Called when test execution starts */
-	onStart?(result: { name?: string; startTime: number }): void;
+	onStart?(event: { name?: string; startTime: number } & EventRef): void | Promise<void>;
 
 	/** Called when a test case starts */
-	onTestCaseStart?(testCase: { name: string }): void;
+	onTestCaseStart?(event: { name: string } & TestCaseEventRef): void | Promise<void>;
 
-	/** Called when a test step completes */
-	onStepComplete?(step: TestStepResult): void;
+	/** Called when a test step starts */
+	onStepStart?(step: TestStepStart & TestCaseEventRef): void | Promise<void>;
+
+	/** Called when a test step completes, not for skipped steps */
+	onStepComplete?(step: TestStepResult & TestCaseEventRef): void | Promise<void>;
 
 	/** Called when a test case completes */
-	onTestCaseComplete?(result: TestCaseResult): void;
+	onTestCaseComplete?(result: TestCaseResult & TestCaseEventRef): void | Promise<void>;
 
 	/** Called when test execution completes */
-	onComplete(result: TestResult): void;
+	onComplete?(result: TestResult & EventRef): void | Promise<void>;
 
-	/** Called when an error occurs */
-	onError?(error: Error): void;
+	/** Called for each error outside of the test cases: start, init(), stop() and the stop of components */
+	onError?(error: Error, ref: EventRef): void | Promise<void>;
+}
+
+const LABELS = { passed: "✅ {name} - PASSED", failed: "❌ {name} - FAILED", broken: "💥 {name} - BROKEN" };
+
+function indent(text: string, spaces: number): string {
+	return text.replaceAll(/^(?=.)/gm, " ".repeat(spaces));
+}
+
+/** Step 2 waitEvent "pong" on "client" */
+function describeStep({ stepNumber, type, messageType, description, componentName }: TestStepResult): string {
+	const subject = messageType ?? (description === type ? undefined : description);
+	return `Step ${stepNumber} ${type}${subject ? ` "${subject}"` : ""}${componentName ? ` on "${componentName}"` : ""}`;
+}
+
+function printWarnings(warnings: readonly TestWarning[] | undefined, spaces: number): void {
+	for (const { message } of warnings ?? []) console.log(indent(`⚠️  ${message}`, spaces));
 }
 
 /**
@@ -41,12 +88,15 @@ export interface TestReporter {
 export class ConsoleReporter implements TestReporter {
 	readonly name = "console";
 	private verbose: boolean;
+	/** Text of the error that kept the test cases from running */
+	private lastError?: string;
 
 	constructor(options?: { verbose?: boolean }) {
 		this.verbose = options?.verbose ?? false;
 	}
 
 	onStart(result: { name?: string; startTime: number }): void {
+		this.lastError = undefined;
 		console.log(`\n${"=".repeat(60)}`);
 		console.log(`🧪 Test Scenario: ${result.name || "Unnamed"}`);
 		console.log(`${"=".repeat(60)}\n`);
@@ -68,13 +118,18 @@ export class ConsoleReporter implements TestReporter {
 	}
 
 	onTestCaseComplete(result: TestCaseResult): void {
-		const icon = result.passed ? "✅" : "❌";
-		const status = result.passed ? "PASSED" : "FAILED";
-		console.log(`${icon} ${result.name} - ${status} (${result.duration}ms)`);
+		const label = LABELS[result.passed ? "passed" : (result.status ?? "failed")].replace("{name}", () => result.name);
+		console.log(`${label} (${result.duration}ms)`);
 
+		const failedStep = result.steps.find((step) => step.error !== undefined);
+		if (failedStep) console.log(`   ${describeStep(failedStep)}`);
 		if (!result.passed && result.error) {
-			console.log(`   Error: ${result.error}`);
+			// The same one for every test case after a failed start
+			const isKnown = this.lastError !== undefined && result.error.includes(this.lastError);
+			console.log(isKnown ? "   Not run, see the error above" : `   Error: ${indent(result.error, 3).trimStart()}`);
 		}
+		if (!result.passed && result.skippedSteps) console.log(`   Skipped steps: ${result.skippedSteps}`);
+		printWarnings(result.warnings, 3);
 	}
 
 	onComplete(result: TestResult): void {
@@ -91,17 +146,19 @@ export class ConsoleReporter implements TestReporter {
 			console.log(`Steps:    ${result.summary.totalSteps}`);
 			console.log(`Pass Rate: ${(result.summary.passRate * 100).toFixed(1)}%`);
 		}
+		printWarnings(result.warnings, 0);
 
 		console.log("-".repeat(60));
 
 		if (result.passed) {
 			console.log("\n✅ All tests passed!\n");
 		} else {
-			console.log("\n❌ Some tests failed.\n");
+			console.log(result.failedTests > 0 ? "\n❌ Some tests failed.\n" : "\n❌ The run failed.\n");
 		}
 	}
 
 	onError(error: Error): void {
+		this.lastError = error.message;
 		console.error(`\n❌ Error: ${error.message}\n`);
 	}
 }
@@ -109,7 +166,7 @@ export class ConsoleReporter implements TestReporter {
 /**
  * JSON Reporter
  *
- * Outputs test results as JSON.
+ * Outputs test results as JSON. Values that JSON does not know are written as text.
  */
 export class JsonReporter implements TestReporter {
 	readonly name = "json";
@@ -121,7 +178,8 @@ export class JsonReporter implements TestReporter {
 	}
 
 	onComplete(result: TestResult): void {
-		const json = this.prettyPrint ? JSON.stringify(result, null, 2) : JSON.stringify(result);
+		const pretty = safeStringify(result, { maxBytes: Number.POSITIVE_INFINITY });
+		const json = this.prettyPrint ? pretty : JSON.stringify(JSON.parse(pretty));
 		this.output.push(json);
 		console.log(json);
 	}
@@ -165,7 +223,7 @@ export class SilentReporter implements TestReporter {
 /**
  * Composite Reporter
  *
- * Combines multiple reporters.
+ * Combines multiple reporters. Each gets every event, also when another one fails.
  */
 export class CompositeReporter implements TestReporter {
 	readonly name = "composite";
@@ -175,46 +233,39 @@ export class CompositeReporter implements TestReporter {
 		this.reporters = reporters;
 	}
 
-	onStart(result: { name?: string; startTime: number }): void {
-		for (const reporter of this.reporters) {
-			reporter.onStart?.(result);
-		}
+	onStart(event: Parameters<NonNullable<TestReporter["onStart"]>>[0]): Promise<void> {
+		return this.callAll((reporter) => reporter.onStart?.(event));
 	}
 
-	onTestCaseStart(testCase: { name: string }): void {
-		for (const reporter of this.reporters) {
-			reporter.onTestCaseStart?.(testCase);
-		}
+	onTestCaseStart(event: Parameters<NonNullable<TestReporter["onTestCaseStart"]>>[0]): Promise<void> {
+		return this.callAll((reporter) => reporter.onTestCaseStart?.(event));
 	}
 
-	onStepComplete(step: TestStepResult): void {
-		for (const reporter of this.reporters) {
-			reporter.onStepComplete?.(step);
-		}
+	onStepStart(step: TestStepStart & TestCaseEventRef): Promise<void> {
+		return this.callAll((reporter) => reporter.onStepStart?.(step));
 	}
 
-	onTestCaseComplete(result: TestCaseResult): void {
-		for (const reporter of this.reporters) {
-			reporter.onTestCaseComplete?.(result);
-		}
+	onStepComplete(step: TestStepResult & TestCaseEventRef): Promise<void> {
+		return this.callAll((reporter) => reporter.onStepComplete?.(step));
 	}
 
-	onComplete(result: TestResult): void {
-		for (const reporter of this.reporters) {
-			reporter.onComplete(result);
-		}
+	onTestCaseComplete(result: TestCaseResult & TestCaseEventRef): Promise<void> {
+		return this.callAll((reporter) => reporter.onTestCaseComplete?.(result));
 	}
 
-	onError(error: Error): void {
-		for (const reporter of this.reporters) {
-			reporter.onError?.(error);
-		}
+	onComplete(result: TestResult & EventRef): Promise<void> {
+		return this.callAll((reporter) => reporter.onComplete?.(result));
+	}
+
+	onError(error: Error, ref: EventRef): Promise<void> {
+		return this.callAll((reporter) => reporter.onError?.(error, ref));
 	}
 
 	/**
 	 * Add a reporter
 	 */
 	addReporter(reporter: TestReporter): void {
+		checkReporter({ method: "addReporter", owner: "CompositeReporter" }, reporter);
 		this.reporters.push(reporter);
 	}
 
@@ -224,56 +275,15 @@ export class CompositeReporter implements TestReporter {
 	removeReporter(name: string): void {
 		this.reporters = this.reporters.filter((r) => r.name !== name);
 	}
-}
 
-/**
- * Interaction Summary Reporter
- *
- * Reports interaction statistics.
- */
-export class InteractionReporter implements TestReporter {
-	readonly name = "interaction";
-
-	onComplete(result: TestResult): void {
-		if (!result.interactions || result.interactions.length === 0) {
-			console.log("\n📡 No interactions recorded.\n");
-			return;
-		}
-
-		console.log(`\n${"-".repeat(60)}`);
-		console.log("📡 Interaction Summary");
-		console.log("-".repeat(60));
-
-		// Group by service
-		const byService: Record<string, Interaction[]> = {};
-		for (const interaction of result.interactions) {
-			const service = interaction.serviceName;
-			if (!byService[service]) {
-				byService[service] = [];
-			}
-			byService[service].push(interaction);
-		}
-
-		// Print by service
-		for (const [service, interactions] of Object.entries(byService)) {
-			console.log(`\n  ${service}:`);
-			const completed = interactions.filter((i) => i.status === "completed").length;
-			const failed = interactions.filter((i) => i.status === "failed").length;
-			const pending = interactions.filter((i) => i.status === "pending").length;
-
-			console.log(`    Total: ${interactions.length}`);
-			console.log(`    Completed: ${completed}`);
-			if (failed > 0) console.log(`    Failed: ${failed}`);
-			if (pending > 0) console.log(`    Pending: ${pending}`);
-
-			// Average duration
-			const durations = interactions.filter((i) => i.duration !== undefined).map((i) => i.duration as number);
-			if (durations.length > 0) {
-				const avg = durations.reduce((a, b) => a + b, 0) / durations.length;
-				console.log(`    Avg Duration: ${avg.toFixed(2)}ms`);
-			}
-		}
-
-		console.log(`\n${"-".repeat(60)}`);
+	/** Rejects with the errors of all reporters when they have finished */
+	private async callAll(call: (reporter: TestReporter) => void | Promise<void>): Promise<void> {
+		const outcomes = await Promise.allSettled(this.reporters.map(async (reporter) => call(reporter)));
+		const failed = outcomes.flatMap((outcome, index) =>
+			outcome.status === "rejected" ? [{ name: this.reporters[index].name, error: toError(outcome.reason) }] : []
+		);
+		if (failed.length === 0) return;
+		const reasons = failed.map(({ name, error }) => `"${name}": ${error.message}`);
+		throw new Error(reasons.join("; "), { cause: failed[0].error });
 	}
 }

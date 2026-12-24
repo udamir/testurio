@@ -6,6 +6,7 @@
  */
 
 import type { TestWarning } from "../../errors/create-error";
+import type { ErrorDetails } from "../../errors/render";
 import type { Address } from "../../protocols/base/base.types";
 import type { StepContext } from "./dispatch.types";
 import type { Hook } from "./hook.types";
@@ -180,6 +181,12 @@ export interface Component<TStepBuilder = unknown> {
 
 	/** Handlers of a test case that have not ended yet */
 	runningHandlers?(testCaseId: string): ReadonlyArray<Promise<unknown>>;
+
+	/**
+	 * What a hook or wait step is waiting for and what arrived instead: `awaited`, `arrived`, `nearest`
+	 * @internal
+	 */
+	describeWait?(step: Step, steps: readonly Step[]): ErrorDetails | undefined;
 
 	/** Findings about a test case that do not fail it */
 	getWarnings?(testCaseId: string): readonly TestWarning[];

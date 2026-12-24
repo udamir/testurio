@@ -128,7 +128,8 @@ export class RedisPubSubAdapter implements IMQAdapter {
 		}
 
 		for (const redis of this.subscriberRedisInstances) {
-			await redis.quit();
+			// Closed by its subscriber already
+			if (redis.status !== "end") await redis.quit();
 		}
 		this.subscriberRedisInstances = [];
 	}

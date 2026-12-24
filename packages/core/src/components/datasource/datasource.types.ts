@@ -51,7 +51,7 @@ export interface DataSourceAdapter<TClient, TConfig = unknown> {
 
 	/**
 	 * Dispose of the adapter and close connection
-	 * Called by DataSource.stop()
+	 * Called by DataSource.stop(). init() must work again after it, because a scenario can run more than once.
 	 */
 	dispose(): Promise<void>;
 
