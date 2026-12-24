@@ -43,9 +43,7 @@ export class FileSystemWriter implements AllureWriter {
 	 * Ensure the results directory exists
 	 */
 	private ensureDirectory(): void {
-		if (!fs.existsSync(this.resultsDir)) {
-			fs.mkdirSync(this.resultsDir, { recursive: true });
-		}
+		fs.mkdirSync(this.resultsDir, { recursive: true });
 	}
 
 	/**

@@ -9,14 +9,11 @@
  *  3. Nested sub-steps — one nested `AllureStepResult` per `step.assertions`
  *     entry with status mapped from `passed` and `statusDetails.message` from
  *     `error` on fail.
- *
- * Plus the constructor's deprecation warnings for `includePayloads:
- * "parameters"` and `maxPayloadSize`.
  */
 
-import { AllureReporter, convertStep, type FileSystemWriter } from "@testurio/reporter-allure";
+import { convertStep, type FileSystemWriter } from "@testurio/reporter-allure";
 import type { TestStepResult } from "testurio";
-import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 const makeStep = (overrides: Partial<TestStepResult> = {}): TestStepResult => ({
 	stepNumber: 1,
@@ -56,7 +53,7 @@ describe("convertStep — JSON attachments (unified)", () => {
 		metadata: { request: { method: "GET" }, response: { code: 200 } },
 	});
 
-	for (const mode of ["attachments", "both", "parameters"] as const) {
+	for (const mode of ["attachments", "both", true] as const) {
 		it(`emits one JSON attachment per stamped key under '${mode}'`, () => {
 			const result = convertStep(fixture, 2, { includePayloads: mode }, noopWriter());
 			const names = result.attachments.map((a) => a.name).sort();
@@ -118,39 +115,5 @@ describe("convertStep — nested sub-steps for assertions", () => {
 	it("emits an empty steps array when no assertions are recorded", () => {
 		const result = convertStep(makeStep(), 0, {}, noopWriter());
 		expect(result.steps).toEqual([]);
-	});
-});
-
-describe("AllureReporter — constructor deprecation warnings", () => {
-	let warnSpy: MockInstance<typeof console.warn>;
-
-	beforeEach(() => {
-		warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-	});
-
-	afterEach(() => {
-		warnSpy.mockRestore();
-	});
-
-	it('warns once when includePayloads === "parameters"', () => {
-		new AllureReporter({ includePayloads: "parameters" });
-		const matching = warnSpy.mock.calls.filter(([msg]) => String(msg).includes('"parameters" is deprecated'));
-		expect(matching).toHaveLength(1);
-	});
-
-	it("warns once when maxPayloadSize is set", () => {
-		new AllureReporter({ maxPayloadSize: 100 });
-		const matching = warnSpy.mock.calls.filter(([msg]) => String(msg).includes("maxPayloadSize is deprecated"));
-		expect(matching).toHaveLength(1);
-	});
-
-	it("does not warn for the canonical 'attachments' mode", () => {
-		new AllureReporter({ includePayloads: "attachments" });
-		expect(warnSpy).not.toHaveBeenCalled();
-	});
-
-	it("does not warn when no options are passed", () => {
-		new AllureReporter();
-		expect(warnSpy).not.toHaveBeenCalled();
 	});
 });

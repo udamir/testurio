@@ -21,12 +21,8 @@ import { AllureReporter } from '@testurio/reporter-allure';
 const scenario = new TestScenario({
   name: 'User API Tests',
   components: [server, client],
-  reporters: [
-    new AllureReporter({
-      resultsDir: 'allure-results',
-    }),
-  ],
 });
+scenario.addReporter(new AllureReporter({ resultsDir: 'allure-results' }));
 
 await scenario.run(getUserTest);
 ```
@@ -63,41 +59,37 @@ const getUserTest = testCase('Get user by ID', (test) => {
 ### Full Configuration
 
 ```typescript
-const scenario = new TestScenario({
-  name: 'Full API Test Suite',
-  components: [server, client],
-  reporters: [
-    new AllureReporter({
-      // Output location
-      resultsDir: './reports/allure-results',
+scenario.addReporter(
+  new AllureReporter({
+    // Output location
+    resultsDir: './reports/allure-results',
 
-      // Environment info (shown in report)
-      environmentInfo: {
-        'Node.js': process.version,
-        'OS': process.platform,
-        'Environment': 'CI',
-        'Build': process.env.BUILD_NUMBER || 'local',
-      },
+    // Environment info (shown in report)
+    environmentInfo: {
+      'Node.js': process.version,
+      'OS': process.platform,
+      'Environment': 'CI',
+      'Build': process.env.BUILD_NUMBER || 'local',
+    },
 
-      // Default labels for all tests
-      labels: [
-        { name: 'owner', value: 'team-api' },
-        { name: 'layer', value: 'integration' },
-      ],
+    // Default labels for all tests
+    labels: [
+      { name: 'owner', value: 'team-api' },
+      { name: 'layer', value: 'integration' },
+    ],
 
-      // Link patterns
-      tmsUrlPattern: 'https://testrail.example.com/index.php?/cases/view/{id}',
-      issueUrlPattern: 'https://jira.example.com/browse/{id}',
+    // Link patterns
+    tmsUrlPattern: 'https://testrail.example.com/index.php?/cases/view/{id}',
+    issueUrlPattern: 'https://jira.example.com/browse/{id}',
 
-      // Default BDD hierarchy
-      defaultEpic: 'E-Commerce Platform',
-      defaultFeature: 'API',
+    // Default BDD hierarchy
+    defaultEpic: 'E-Commerce Platform',
+    defaultFeature: 'API',
 
-      // Payload capture — JSON attachments rendered by the Allure JSON viewer
-      includePayloads: 'attachments',
-    }),
-  ],
-});
+    // Attach the payloads of the steps
+    includePayloads: true,
+  })
+);
 ```
 
 ## Configuration Options
@@ -111,21 +103,15 @@ const scenario = new TestScenario({
 | `issueUrlPattern` | `string` | - | URL pattern for issue links (use `{id}` placeholder) |
 | `defaultEpic` | `string` | - | Default epic for all tests |
 | `defaultFeature` | `string` | - | Default feature for all tests |
-| `includePayloads` | `"parameters"` \| `"attachments"` \| `"both"` | - | Include per-step request/response payloads as JSON attachments. `"parameters"` is a **deprecated** alias for `"attachments"`. |
-| `maxPayloadSize` | `number` | - | **Deprecated** — no longer applied to payloads. |
+| `includePayloads` | `boolean` \| `"attachments"` | `false` | Attach the request, response and message payloads of the steps |
+
+A wrong or unknown option throws an error with the code `ERR_INVALID_OPTION`.
 
 ### Payload Capture (`includePayloads`)
 
-Each component stamps its request/response payloads on `step.metadata` during execution. The reporter writes one `application/json` attachment per stamped key; the Allure 3.x JSON viewer prettifies, syntax-highlights, and folds it on click.
+Every payload is written once, as an attachment of its step: a string as text, bytes as they are, everything else as JSON. Values that JSON does not know, such as a `BigInt` or a circular reference, are written as text. Secrets (passwords, tokens, cookies, authorization headers, private keys) are replaced by `***`.
 
-| Mode | Effect |
-|------|--------|
-| `"attachments"` | Writes `step-N-request.json` / `step-N-response.json` attachment files (full content). **Canonical value.** |
-| `"both"` | Alias for `"attachments"`, kept for backward compatibility. |
-| `"parameters"` | **Deprecated** alias for `"attachments"` — previously rendered payloads as flat parameter rows (which the Allure UI collapses to a single-line string with no syntax highlighting). A one-time warning is emitted at reporter construction when this value is used. |
-| (omitted) | No payload data — only the `component` parameter. |
-
-Works regardless of `TestScenario({ recording: true })`. Stamped keys per component:
+Payloads per component:
 
 - **`Client`** — `request` on `request` step, `response` on `onResponse` / `waitResponse`
 - **`Server`** — `request` + `response` on `onRequest` / `waitRequest` (response from mock handler or proxied call)
@@ -139,9 +125,24 @@ Works regardless of `TestScenario({ recording: true })`. Stamped keys per compon
 
 Every step in the report carries `start` and `stop` timestamps, so the Allure UI shows a duration badge per step and renders an accurate timeline. No configuration required.
 
+### Statuses
+
+| Allure status | Meaning |
+|---------------|---------|
+| `passed` | No error. Warnings of the test case are listed in its description. |
+| `failed` | A check did not pass: `assert()`, `expect()` or a schema |
+| `broken` | Any other error, for example a timeout, a refused connection or a component that did not start |
+| `skipped` | A step that did not run because of an earlier error |
+
+### History
+
+Allure finds the earlier results of a test case by the names of its scenario and of the test case. Test cases with the same name in one scenario are told apart by their order.
+
 ### Per-Step Assertions
 
 Every `.assert(predicate)` call across the framework now records pass and fail results onto the owning step. The report renders each as a nested sub-step under the parent with its own status, the assertion description as the name, and the failure message in `statusDetails.message` on failure — so a chain of multiple `.assert()` calls on the same hook is visible per-assertion, not collapsed into a single pass/fail.
+
+If the files cannot be written, the run ends as it would without the reporter, and its result has a `WARN_REPORTER_FAILED` warning.
 
 ## Generating Reports
 
@@ -178,8 +179,7 @@ The reporter generates the following files in the results directory:
 - `{uuid}-result.json` - Individual test result for each test case
 - `{uuid}-container.json` - Container grouping test cases from a scenario
 - `environment.properties` - Environment information (when configured)
-- `step-{N}-{key}.json` - Per-step payload attachments (when `includePayloads` is `"attachments"` or `"both"`), where `{key}` is `request` / `response` / `message` / etc. depending on the component
-- `{uuid}-attachment.{ext}` - Other attachment files
+- `{uuid}-attachment.{ext}` - Payload attachments (with `includePayloads`)
 
 ## License
 
