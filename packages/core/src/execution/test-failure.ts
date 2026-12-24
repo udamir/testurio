@@ -4,6 +4,7 @@
 
 import { formatSourceFrame } from "../components/base/expect/source-frame";
 import { addPlace, type TestPlace } from "../errors/place";
+import { redactText } from "../errors/redact";
 import { shorten } from "../errors/shorten";
 import { AssertionFailedError, TesturioError, ValidationError } from "../errors/testurio-error";
 import { toError } from "../utils";
@@ -86,7 +87,7 @@ function causesOf(error: Error): string[] {
 	let cause = read(error, "cause");
 	while (cause !== undefined && cause !== null && texts.length < MAX_CAUSES && !seen.has(cause)) {
 		seen.add(cause);
-		texts.push(shorten(causeText(cause), MAX_CAUSE_LENGTH));
+		texts.push(shorten(redactText(causeText(cause)), MAX_CAUSE_LENGTH));
 		cause = read(cause, "cause");
 	}
 	return texts;
