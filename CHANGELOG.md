@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A proxy ends the connection of the client only after the events before the ending were passed on**, also when a hook takes time for them.
 
+- **`waitEvent()` works after a reconnect in the same test case.** The end of a connection rejected and removed the waits of all later steps, so a test that restarts its program failed with `No hook found for waitEvent`. Now only a wait that runs at that moment fails, or one that starts before the next `connect()`.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

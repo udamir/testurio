@@ -104,6 +104,52 @@ describe("gRPC stream server", () => {
 		expect(result.passed, result.testCases[0].error).toBe(true);
 	});
 
+	it("waits for events after a reconnect in the same test case", async () => {
+		const address = newAddress();
+		const [server, client] = [createServer("server", address), createClient("client", address)];
+		const scenario = new TestScenario({ name: "Reconnect", components: [server, client] });
+
+		const result = await scenario.run(
+			testCase("the program restarts", (test) => {
+				const [mock, stream] = [test.use(server), test.use(client)];
+				mock.onMessage("ping").mockEvent("pong", ({ request_id }) => pong(request_id));
+				for (const id of ["1", "2"]) {
+					mock.onConnection(id);
+					stream.connect();
+					stream.sendMessage("ping", ping(id));
+					stream.waitEvent("pong", { matcher: ({ request_id }) => request_id === id }).timeout(1000);
+					mock.disconnect(id, { code: status.UNAVAILABLE, message: `end ${id}` });
+					stream.waitDisconnect({ matcher: ({ message }) => message === `end ${id}` }).timeout(1000);
+				}
+			})
+		);
+
+		expect(result.passed, result.testCases[0].error).toBe(true);
+	});
+
+	it("does not wait for an event of a connection that has ended", async () => {
+		const address = newAddress();
+		const [server, client] = [createServer("server", address), createClient("client", address)];
+		const scenario = new TestScenario({ name: "Ended", components: [server, client] });
+		const started = Date.now();
+
+		const result = await scenario.run(
+			testCase("the server ends the stream", (test) => {
+				const [mock, stream] = [test.use(server), test.use(client)];
+				mock.onConnection("link");
+				stream.connect();
+				stream.sendMessage("ping", ping("1"));
+				mock.waitMessage("ping", { matcher: () => true });
+				mock.disconnect("link", { code: status.ABORTED, message: "second session" });
+				stream.waitDisconnect({ matcher: () => true }).timeout(1000);
+				stream.waitEvent("pong").timeout(5000);
+			})
+		);
+
+		expect(result.testCases[0].error).toMatch(/Connection closed while waiting for event .*10 ABORTED: second session/);
+		expect(Date.now() - started).toBeLessThan(2000);
+	});
+
 	it("as a proxy passes the metadata of the client on", async () => {
 		const [backendAddress, proxyAddress] = [newAddress(), newAddress()];
 		const backend = createServer("backend", backendAddress);

@@ -201,7 +201,7 @@ stream.onDisconnect().assert('refused', (reason) => reason.code === status.UNAUT
 - `onDisconnect()` works before or after the ending, but does not fail when the connection stays open. If the connection ends after the step, a failing assertion reports only its name.
 - Without either, a gRPC stream that ends with a status other than `OK` fails the test case.
 
-Use one test case per connection: the first ending resolves all `waitDisconnect()` steps of that client and rejects its `waitEvent()` steps, including later ones.
+An ending rejects the `waitEvent()` that runs at that moment, and one that starts before the next `connect()`. The waits of later steps go on with the next connection, so "refused, connect again, `waitEvent()`" works in one test case. The first ending resolves all `waitDisconnect()` steps without a matcher: give each step a matcher for its own ending, or use one test case per connection.
 
 ### Reconnection
 
