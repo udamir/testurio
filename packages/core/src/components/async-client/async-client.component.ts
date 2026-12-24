@@ -4,6 +4,7 @@
  * Event handling modes:
  * - onEvent (non-strict): Works regardless of timing
  * - waitEvent (strict): Error if event arrives before step starts
+ * - onDisconnect (non-strict) / waitDisconnect (strict): The same for the end of the connection
  *
  * Key features:
  * - Pre-generated connectionId available at design time
@@ -13,6 +14,7 @@
 import type {
 	Address,
 	AsyncValidationOptions,
+	DisconnectReason,
 	IAsyncClientAdapter,
 	IAsyncProtocol,
 	Message,
@@ -71,6 +73,13 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private readonly _autoConnect: boolean;
 	private readonly _connectParams?: unknown;
 	private _connection?: IAsyncClientAdapter;
+	/**
+	 * Connection that the test closed itself and that no new one has replaced,
+	 * with the test cases that used the client then: only they may see its ending.
+	 */
+	private _closedByTest?: { connection: IAsyncClientAdapter; testCaseIds: Set<string> };
+	/** Running test cases that use this client, also those without a hook */
+	private readonly _testCaseIds = new Set<string>();
 
 	/**
 	 * Pre-generated connection ID.
@@ -95,6 +104,9 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	createStepBuilder(context: ITestCaseContext): AsyncClientStepBuilder<P> {
+		if (context.testCaseId) {
+			this._testCaseIds.add(context.testCaseId);
+		}
 		return new AsyncClientStepBuilder<P>(context, this);
 	}
 
@@ -115,6 +127,17 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		return super.registerHook(step, withPending);
 	}
 
+	clearHooks(testCaseId?: string): void | Promise<void> {
+		if (testCaseId) {
+			this._testCaseIds.delete(testCaseId);
+			// The same test case may run again: that run must not get the ending either
+			this._closedByTest?.testCaseIds.delete(testCaseId);
+		} else {
+			this._testCaseIds.clear();
+		}
+		return super.clearHooks(testCaseId);
+	}
+
 	// =========================================================================
 	// Step Execution
 	// =========================================================================
@@ -130,7 +153,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			case "waitDisconnect":
 				return this.executeWaitDisconnect(step);
 			case "onEvent":
-				// Hook mode - no-op, triggered by incoming events
+			case "onDisconnect":
+				// Hook mode - no-op, triggered by incoming events or the end of the connection
 				break;
 			case "waitEvent":
 				return this.executeWaitEvent(step);
@@ -155,10 +179,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	private async executeDisconnect(): Promise<void> {
-		if (this._connection) {
-			await this._connection.close();
-			this._connection = undefined;
-		}
+		await this.closeConnection();
 	}
 
 	private async executeWaitDisconnect(step: Step): Promise<void> {
@@ -181,10 +202,10 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		try {
 			// Wait for onClose handler to resolve
-			await this.awaitHook(hook, timeout);
+			const reason = await this.awaitHook(hook, timeout);
 
-			// Execute handlers (e.g., assert)
-			await this.executeHandlers(step, undefined);
+			// Execute handlers (e.g., assert) with the reason
+			await this.executeHandlers(step, reason);
 		} finally {
 			if (!hook.persistent) {
 				this.removeHook(hook.id);
@@ -448,17 +469,73 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	// =========================================================================
 
 	/**
-	 * Handle waitDisconnect steps when connection closes.
-	 * Finds waitDisconnect steps and resolves their pending promises.
+	 * Handle the end of a connection.
+	 * A disconnect hook makes the ending expected for its test case. For the others,
+	 * an ending that the protocol regards as a failure is an unhandled error.
 	 */
-	private handleWaitDisconnectSteps(): void {
-		const hooks = this.hooks.filter((h) => h.step?.type === "waitDisconnect");
+	private handleConnectionClosed(connection: IAsyncClientAdapter, reason: DisconnectReason): void {
+		const closedByTest = this._closedByTest?.connection === connection ? this._closedByTest : undefined;
+		// A new connection has replaced this one - the hooks wait for the new one
+		if (this._connection !== connection && !closedByTest) return;
+
+		// The late ending of a connection that a test case closed does not concern later test cases
+		const hooks = closedByTest
+			? this.hooks.filter((h) => h.testCaseId === undefined || closedByTest.testCaseIds.has(h.testCaseId))
+			: [...this.hooks];
+		const disconnectHooks = hooks.filter((h) => h.step.type === "waitDisconnect" || h.step.type === "onDisconnect");
+
+		if (reason.error && !closedByTest) {
+			this.trackUnexpectedEnding(reason.error, disconnectHooks);
+		}
+		this.runDisconnectHooks(disconnectHooks, reason);
+
+		const suffix = reason.error ? `: ${reason.error.message}` : "";
+		for (const hook of hooks) {
+			if (hook.pending && !hook.resolved) {
+				this.rejectHook(hook, new Error(`Connection closed while waiting for event (step: ${hook.stepId})${suffix}`));
+			}
+		}
+	}
+
+	/**
+	 * Track the error for the test cases without a disconnect hook.
+	 * A hook from init expects the ending for all of them.
+	 */
+	private trackUnexpectedEnding(error: Error, disconnectHooks: Hook[]): void {
+		if (disconnectHooks.length === 0) {
+			this.trackUnhandledError(error);
+			return;
+		}
+
+		const expectedBy = new Set(disconnectHooks.map((h) => h.testCaseId));
+		if (expectedBy.has(undefined)) return;
+
+		for (const testCaseId of this._testCaseIds) {
+			if (!expectedBy.has(testCaseId)) {
+				this.trackUnhandledError(error, testCaseId);
+			}
+		}
+	}
+
+	/**
+	 * Pass the reason to the disconnect hooks.
+	 */
+	private runDisconnectHooks(hooks: Hook[], reason: DisconnectReason): void {
+		const { code, message } = reason;
 
 		for (const hook of hooks) {
-			if (!hook?.step) continue;
+			// Stamp the reason so the reporter can render it, also when an assertion fails
+			stampMetadata(hook.step, { message: { code, message } });
 
-			// Resolve the hook - executeWaitDisconnect will check hook.resolved for strict ordering
-			this.resolveHook(hook, undefined);
+			if (hook.step.type === "waitDisconnect") {
+				// Resolve the hook - executeWaitDisconnect will check hook.resolved for strict ordering
+				this.resolveHook(hook, reason);
+			} else {
+				// onDisconnect (non-strict) - execute handlers immediately
+				this.executeHandlers(hook.step, reason).catch((error) => {
+					this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)), hook.testCaseId);
+				});
+			}
 		}
 	}
 
@@ -474,10 +551,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	private async establishConnection(connectParams?: unknown): Promise<void> {
 		// Close existing connection if any (reconnect case)
-		if (this._connection) {
-			await this._connection.close();
-			this._connection = undefined;
-		}
+		await this.closeConnection();
+		this._closedByTest = undefined;
 
 		this._connection = await this.protocol.createClient({
 			targetAddress: this._targetAddress,
@@ -486,35 +561,35 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			connectParams,
 		});
 
-		this.setupConnectionHandlers();
+		this.setupConnectionHandlers(this._connection);
 	}
 
-	private setupConnectionHandlers(): void {
+	/** Close the current connection, if any, on behalf of the test. */
+	private async closeConnection(): Promise<void> {
 		if (!this._connection) return;
 
-		this._connection.onMessage((message) => {
+		const connection = this._connection;
+		this._closedByTest = { connection, testCaseIds: new Set(this._testCaseIds) };
+		this._connection = undefined;
+		await connection.close();
+	}
+
+	private setupConnectionHandlers(connection: IAsyncClientAdapter): void {
+		connection.onMessage((message) => {
 			this.handleIncomingEvent(message);
 		});
 
-		this._connection.onError((error) => {
+		connection.onError((error) => {
 			this.trackUnhandledError(error);
 		});
 
-		this._connection.onClose(() => {
-			this.handleWaitDisconnectSteps();
-			for (const hook of this.hooks) {
-				if (hook.pending && !hook.resolved) {
-					this.rejectHook(hook, new Error(`Connection closed while waiting for event (step: ${hook.stepId})`));
-				}
-			}
+		connection.onClose((reason = {}) => {
+			this.handleConnectionClosed(connection, reason);
 		});
 	}
 
 	protected async doStop(): Promise<void> {
-		if (this._connection) {
-			await this._connection.close();
-			this._connection = undefined;
-		}
+		await this.closeConnection();
 		this.clearHooks();
 	}
 }

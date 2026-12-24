@@ -118,6 +118,21 @@ const client = new AsyncClient('stream', {
 });
 ```
 
+### Expected Status
+
+The disconnect hooks of `AsyncClient` receive the status that ends the stream:
+
+```typescript
+import { status } from '@grpc/grpc-js';
+
+stream
+  .waitDisconnect()
+  .timeout(5000)
+  .assert('UNAVAILABLE', (reason) => reason.code === status.UNAVAILABLE);
+```
+
+Without a disconnect hook, a status other than `OK` fails the test case. Behind an `AsyncServer` proxy, such a status of the backend always fails it.
+
 ## Typing Modes
 
 ```typescript

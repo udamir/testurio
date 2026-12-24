@@ -17,6 +17,7 @@
 import type {
 	AsyncClientMessageType,
 	AsyncServerMessageType,
+	DisconnectReason,
 	IAsyncProtocol,
 	ProtocolConnectParams,
 } from "../../protocols/base";
@@ -98,13 +99,16 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * Must be waiting when disconnect happens - error if disconnect happens before step starts.
 	 * Use this when you expect the server to close the connection.
 	 *
+	 * The handlers receive the reason. Without an assertion every ending is accepted,
+	 * also one that the protocol regards as a failure.
+	 *
 	 * @example
 	 * ```typescript
 	 * client.sendMessage("Logout", {});
-	 * client.waitDisconnect().timeout(1000);
+	 * client.waitDisconnect().timeout(1000).assert((reason) => reason.code === status.UNAVAILABLE);
 	 * ```
 	 */
-	waitDisconnect(): AsyncClientHookBuilder<void> {
+	waitDisconnect(): AsyncClientHookBuilder<DisconnectReason> {
 		return this.registerStep(
 			{
 				type: "waitDisconnect",
@@ -113,7 +117,32 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "wait",
 			},
-			AsyncClientHookBuilder<void>
+			AsyncClientHookBuilder<DisconnectReason>
+		);
+	}
+
+	/**
+	 * Handle disconnection from server (NON-STRICT)
+	 *
+	 * Flexible timing - works regardless of whether the connection ends before or after the step starts.
+	 * Does not fail when the connection stays open: use waitDisconnect() to require the ending.
+	 *
+	 * @example
+	 * ```typescript
+	 * client.connect({ metadata: { "api-key": "wrong" } });
+	 * client.onDisconnect().assert("refused", (reason) => reason.code === status.UNAUTHENTICATED);
+	 * ```
+	 */
+	onDisconnect(): AsyncClientHookBuilder<DisconnectReason> {
+		return this.registerStep(
+			{
+				type: "onDisconnect",
+				description: `Handle disconnection`,
+				params: {},
+				handlers: [],
+				mode: "hook",
+			},
+			AsyncClientHookBuilder<DisconnectReason>
 		);
 	}
 

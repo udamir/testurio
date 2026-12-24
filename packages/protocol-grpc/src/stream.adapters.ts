@@ -8,7 +8,7 @@
  */
 
 import * as grpc from "@grpc/grpc-js";
-import type { IAsyncClientAdapter, IAsyncServerAdapter, Message } from "testurio";
+import type { DisconnectReason, IAsyncClientAdapter, IAsyncServerAdapter, Message } from "testurio";
 import { generateId } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { extractGrpcMetadata } from "./metadata";
@@ -283,8 +283,9 @@ export class GrpcStreamClientAdapter implements IAsyncClientAdapter {
 	private _connected: boolean;
 
 	private messageHandler?: (message: Message) => void;
-	private closeHandler?: () => void;
-	private errorHandler?: (error: Error) => void;
+	private closeHandler?: (reason?: DisconnectReason) => void;
+	/** Error of a call that ended with a status other than OK */
+	private failure?: Error;
 
 	private constructor(call: grpc.ClientDuplexStream<unknown, unknown>, id: string, methodName: string) {
 		this.call = call;
@@ -309,14 +310,17 @@ export class GrpcStreamClientAdapter implements IAsyncClientAdapter {
 			this.messageHandler?.(message);
 		});
 
-		this.call.on("end", () => {
-			this._connected = false;
-			this.closeHandler?.();
+		// Belongs to the same ending as "status", which follows. A listener is required.
+		this.call.on("error", (err) => {
+			this.failure = err;
 		});
 
-		this.call.on("error", (err) => {
+		// Fires exactly once, after all data, for OK as well
+		this.call.on("status", ({ code, details }) => {
 			this._connected = false;
-			this.errorHandler?.(err);
+			const error =
+				code === grpc.status.OK ? undefined : (this.failure ?? new Error(`${code} ${grpc.status[code]}: ${details}`));
+			this.closeHandler?.({ code, message: details, error });
 		});
 	}
 
@@ -411,11 +415,10 @@ export class GrpcStreamClientAdapter implements IAsyncClientAdapter {
 		this.messageHandler = handler;
 	}
 
-	onClose(handler: () => void): void {
+	onClose(handler: (reason?: DisconnectReason) => void): void {
 		this.closeHandler = handler;
 	}
 
-	onError(handler: (error: Error) => void): void {
-		this.errorHandler = handler;
-	}
+	/** Never called: every failure of a gRPC call ends it and is reported to the close handler. */
+	onError(_handler: (error: Error) => void): void {}
 }

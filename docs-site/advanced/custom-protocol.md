@@ -164,10 +164,12 @@ interface IAsyncClientAdapter<TContext = unknown> {
   send(message: Message): Promise<void>;
   close(): Promise<void>;
   onMessage(handler: (message: Message) => void): void;
-  onClose(handler: () => void): void;
+  onClose(handler: (reason?: DisconnectReason) => void): void;
   onError(handler: (error: Error) => void): void;
 }
 ```
+
+Pass a `DisconnectReason` (`{ code?, message?, error? }`) to the close handler when your protocol knows why the connection ended. Set `error` when the ending is a failure: it fails the test case unless a disconnect hook expects it. Report such an ending only to the close handler, not to the error handler as well.
 
 ## Configuration Types
 

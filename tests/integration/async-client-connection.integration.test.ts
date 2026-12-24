@@ -7,6 +7,7 @@
  * - connect() with dynamic params via factory function
  * - Reconnection flow (connect → disconnect → connect)
  * - Error on sendMessage before connect
+ * - Reason that the disconnect hooks receive
  *
  * Port allocation: WS 16500-16599, TCP 16600-16699, gRPC 16700-16799
  */
@@ -14,6 +15,7 @@
 import { GrpcStreamProtocol } from "@testurio/protocol-grpc";
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { WebSocketProtocol } from "@testurio/protocol-ws";
+import type { DisconnectReason } from "testurio";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 
@@ -313,6 +315,94 @@ describe("AsyncClient Connection Control", () => {
 			const result = await scenario.run(tc);
 			expect(result.passed).toBe(false);
 			expect(result.testCases[0].error?.toLowerCase()).toContain("not connected");
+		});
+
+		it("WS-7: disconnect hooks receive an empty reason", async () => {
+			const server = new AsyncServer("ws-server", {
+				protocol: new WebSocketProtocol<SimpleWsService>(),
+				listenAddress: { host: "127.0.0.1", port: 16560 },
+			});
+
+			const client = new AsyncClient("ws-client", {
+				protocol: new WebSocketProtocol<SimpleWsService>(),
+				targetAddress: { host: "127.0.0.1", port: 16560 },
+			});
+
+			const scenario = new TestScenario({
+				name: "WS disconnect reason",
+				components: [server, client],
+			});
+
+			const reasons: DisconnectReason[] = [];
+
+			const tc = testCase("server closes the connection", (test) => {
+				const ws = test.use(client);
+				const mock = test.use(server);
+
+				mock.onConnection("client");
+				ws.onDisconnect().assert((reason) => {
+					reasons.push(reason);
+					return true;
+				});
+				ws.connect();
+				ws.sendMessage("ping", { seq: 7 });
+				mock.waitMessage("ping").timeout(3000);
+				mock.disconnect("client");
+				ws.waitDisconnect()
+					.timeout(3000)
+					.assert((reason) => {
+						reasons.push(reason);
+						return true;
+					});
+			});
+
+			const result = await scenario.run(tc);
+			expect(result.passed, result.error).toBe(true);
+			expect(reasons).toEqual([{}, {}]);
+		});
+
+		it("WS-8: an error that does not end the connection fails in spite of a disconnect hook", async () => {
+			const server = new AsyncServer("ws-server", {
+				protocol: new WebSocketProtocol<SimpleWsService>(),
+				listenAddress: { host: "127.0.0.1", port: 16570 },
+			});
+
+			const client = new AsyncClient("ws-client", {
+				protocol: new WebSocketProtocol<SimpleWsService>({
+					codec: {
+						name: "broken",
+						wireFormat: "text",
+						encode: (message) => JSON.stringify(message),
+						decode: () => {
+							throw new Error("cannot read it");
+						},
+					},
+				}),
+				targetAddress: { host: "127.0.0.1", port: 16570 },
+			});
+
+			const scenario = new TestScenario({
+				name: "WS decode error",
+				components: [server, client],
+			});
+
+			const tc = testCase("server sends a message that the client cannot decode", (test) => {
+				const ws = test.use(client);
+				const mock = test.use(server);
+
+				mock.onConnection("client");
+				ws.connect();
+				ws.sendMessage("ping", { seq: 8 });
+				mock.waitMessage("ping").timeout(3000);
+				mock.sendEvent("client", "pong", { seq: 8 });
+				mock.disconnect("client");
+				ws.onDisconnect();
+				ws.waitDisconnect().timeout(3000);
+			});
+
+			const result = await scenario.run(tc);
+			expect(result.passed).toBe(false);
+			expect(result.testCases[0].error).toContain("cannot read it");
 		});
 	});
 
