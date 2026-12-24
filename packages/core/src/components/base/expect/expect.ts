@@ -110,7 +110,8 @@ class ExpectationImpl<T> {
 // Public type surface — narrowing via conditional types per actual T.
 
 export interface Expectation<T> {
-	readonly not: NegatedExpectation<T>;
+	/** All matchers of this expectation, negated. */
+	readonly not: Omit<this, "not">;
 
 	toBe(expected: T): void;
 	toEqual(expected: T): void;
@@ -134,6 +135,7 @@ export interface NumericExpectation extends Expectation<number> {
 export interface StringExpectation extends Expectation<string> {
 	toMatch(expected: string | RegExp): void;
 	toContain(substring: string): void;
+	toHaveLength(expected: number): void;
 }
 
 export interface ArrayExpectation<E> extends Expectation<readonly E[]> {
