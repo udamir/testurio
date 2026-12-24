@@ -63,6 +63,7 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 		this._consumerOptions = options.consumerOptions;
 		this._joinTimeoutMs = options.joinTimeoutMs ?? 30_000;
 		this._onClose = options.onClose;
+		this.watch(consumer);
 		this.id = `kafka-sub-${this._groupId}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 	}
 
@@ -142,12 +143,9 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 			await this.restartConsumerWithTopics(newToKafka, fromBeginning);
 		} else {
 			await this.consumer.subscribe({ topics: newToKafka, fromBeginning });
-			await this.startInternalRun();
+			await this.startInternalRun(newToKafka);
 		}
-		for (const t of newToKafka) {
-			this.kafkaSubscribed.add(t);
-			this.activeTopics.add(t);
-		}
+		for (const t of newToKafka) this.kafkaSubscribed.add(t);
 	}
 
 	/**
@@ -170,19 +168,21 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 
 	onError(handler: (error: Error) => void): void {
 		this.errorHandler = handler;
-
-		// Also surface KafkaJS consumer crashes through the user handler.
-		this.consumer.on("consumer.crash", (event: ConsumerCrashEvent) => {
-			handler(event.payload.error);
-		});
 	}
 
 	onDisconnect(handler: () => void): void {
 		this.disconnectHandler = handler;
+	}
 
-		this.consumer.on("consumer.disconnect", () => {
+	/** Tell crashes and lost connections of a consumer, as long as it has not been replaced */
+	private watch(consumer: Consumer): void {
+		consumer.on("consumer.crash", (event: ConsumerCrashEvent) => {
+			if (consumer === this.consumer) this.errorHandler?.(event.payload.error);
+		});
+		consumer.on("consumer.disconnect", () => {
+			if (consumer !== this.consumer) return;
 			this._isConnected = false;
-			handler();
+			this.disconnectHandler?.();
 		});
 	}
 
@@ -197,13 +197,16 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 	 * `fromBeginning`, then `run()` re-activates the consume loop.
 	 */
 	private async restartConsumerWithTopics(newTopics: string[], newFromBeginning: boolean): Promise<void> {
-		await this.consumer.disconnect();
+		const old = this.consumer;
 		this._isRunning = false;
-		// Replace the consumer instance — same groupId, same consumerOptions.
+		// Replace the consumer instance — same groupId, same consumerOptions. It is replaced before the
+		// old one disconnects: a restart on purpose is no lost connection.
 		this.consumer = this._kafka.consumer({
 			groupId: this._groupId,
 			...(this._consumerOptions ?? {}),
 		});
+		this.watch(this.consumer);
+		await old.disconnect();
 		await this.consumer.connect();
 
 		// Replay already-active (NON-new) topics grouped by fromBeginning.
@@ -220,35 +223,30 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 		// New topics — separate call with the requested fromBeginning.
 		await this.consumer.subscribe({ topics: newTopics, fromBeginning: newFromBeginning });
 
-		await this.startInternalRun();
+		await this.startInternalRun(newTopics);
 	}
 
 	/**
 	 * Activate `consumer.run()` and await BOTH `GROUP_JOIN` AND the first
-	 * `FETCH_START` so subsequently-published messages on subscribed topics
-	 * will be delivered.
+	 * `FETCH` so subsequently-published messages on subscribed topics will be
+	 * delivered.
 	 *
-	 * `GROUP_JOIN` fires after SyncGroup completes (partitions assigned), but
-	 * kafkajs computes each partition's initial fetch offset asynchronously
-	 * after that. For `auto.offset.reset = latest` (`fromBeginning: false`),
-	 * a publish landing between GROUP_JOIN and the first FetchRequest commit
-	 * advances the HWM and the offset commits past the publish — the message
-	 * is silently dropped. Awaiting `FETCH_START` closes that race because it
-	 * fires only after the initial offset has been committed and the fetcher
-	 * has issued its first FetchRequest.
+	 * `GROUP_JOIN` fires when the partitions are assigned, and `FETCH_START`
+	 * right after it, but kafkajs looks up the initial offset of a partition only
+	 * inside the first fetch. With `fromBeginning: false` a message published
+	 * before that lookup is skipped. `FETCH` fires when the first fetch has ended.
 	 *
-	 * The FETCH_START wait is bounded by a 2 s ceiling for edge cases where it
-	 * never fires (empty/zero-partition topic at JoinGroup, topic that doesn't
-	 * exist until the first publish creates it). In those cases the race
-	 * window is closed by other means (next metadata refresh or first-publish
-	 * topic creation) and proceeding without FETCH_START is correct.
+	 * The wait is bounded by a 2 s ceiling, because the first fetch lasts as long
+	 * as `maxWaitTimeInMs` of the consumer and never comes without a partition.
 	 *
 	 * Rejects with `ConsumerJoinTimeoutError` if GROUP_JOIN does not fire
 	 * within the configured join timeout (default 30 s; override via
 	 * `KafkaSubscriberAdapterOptions.joinTimeoutMs`).
 	 */
-	private async startInternalRun(): Promise<void> {
+	private async startInternalRun(newTopics: string[]): Promise<void> {
 		if (this._isRunning) return;
+		// Their first messages may arrive before the start is complete
+		for (const t of newTopics) this.activeTopics.add(t);
 		const timeoutMs = this._joinTimeoutMs;
 		let joinTimer: ReturnType<typeof setTimeout> | undefined;
 		let fetchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -262,13 +260,9 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 				reject(new ConsumerJoinTimeoutError(timeoutMs));
 			}, timeoutMs);
 		});
-		// Bounded fetch wait — 2 s safety ceiling. FETCH_START fires once the
-		// first FetchRequest is issued for any assigned partition, which is
-		// when kafkajs has committed the initial offset and a publish landing
-		// after this point cannot race past the consumer's seek position.
 		const fetchPromise = Promise.race<void>([
 			new Promise<void>((resolve) => {
-				removeFetchListener = this.consumer.on(this.consumer.events.FETCH_START, () => {
+				removeFetchListener = this.consumer.on(this.consumer.events.FETCH, () => {
 					resolve();
 				});
 			}),
