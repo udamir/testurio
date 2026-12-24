@@ -8,6 +8,7 @@ import * as grpc from "@grpc/grpc-js";
 import type { ISyncClientAdapter, ISyncServerAdapter } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
+import { shutdownServer } from "./shutdown";
 import type {
 	GrpcClientMethods,
 	GrpcOperationRequest,
@@ -143,11 +144,7 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 	}
 
 	async stop(): Promise<void> {
-		return new Promise((resolve) => {
-			this.server.tryShutdown(() => {
-				resolve();
-			});
-		});
+		await shutdownServer(this.server);
 	}
 }
 

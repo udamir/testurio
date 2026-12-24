@@ -12,6 +12,7 @@ import type { DisconnectReason, IAsyncClientAdapter, IAsyncServerAdapter, Messag
 import { generateId } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { extractGrpcMetadata } from "./metadata";
+import { shutdownServer } from "./shutdown";
 import type {
 	GrpcClientMethods,
 	GrpcConnectionContext,
@@ -284,12 +285,8 @@ export class GrpcStreamServerAdapter implements IAsyncServerAdapter {
 	}
 
 	async stop(): Promise<void> {
-		return new Promise((resolve) => {
-			this.server.tryShutdown(() => {
-				this.connections.clear();
-				resolve();
-			});
-		});
+		await shutdownServer(this.server);
+		this.connections.clear();
 	}
 }
 

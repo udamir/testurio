@@ -12,6 +12,7 @@ import {
 	loadGrpcSchema,
 	toSchemaDefinition,
 } from "./schema-loader";
+import { shutdownServer } from "./shutdown";
 
 /**
  * Server handle interface
@@ -113,14 +114,9 @@ export abstract class GrpcBaseProtocol {
 			return;
 		}
 
-		const serverToStop = this.grpcServer;
-		return new Promise((resolve) => {
-			serverToStop.tryShutdown(() => {
-				this.grpcServer = undefined;
-				this.server.isRunning = false;
-				resolve();
-			});
-		});
+		await shutdownServer(this.grpcServer);
+		this.grpcServer = undefined;
+		this.server.isRunning = false;
 	}
 
 	/**
