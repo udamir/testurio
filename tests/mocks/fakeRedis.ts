@@ -18,7 +18,7 @@ export class FakeRedis extends EventEmitter {
 	results: Outcome[] | null = [];
 	private refuse?: (error: Error) => void;
 
-	constructor(readonly options: { host?: string; port?: number }) {
+	constructor(readonly options: { host?: string; port?: number; commandTimeout?: number }) {
 		super();
 		FakeRedis.created.push(this);
 	}

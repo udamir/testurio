@@ -5,7 +5,7 @@
 import { RedisAdapter, RedisPubSubAdapter, RedisPubSubPublisherAdapter } from "@testurio/adapter-redis";
 import type { Redis } from "ioredis";
 import { defaultJsonCodec, Publisher, scenario, testCase, UsageError } from "testurio";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorOf } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
 import { FakeRedis, type Outcome } from "../mocks/fakeRedis";
@@ -54,8 +54,8 @@ describe("Options of the Redis adapters", () => {
 });
 
 describe("Errors while publishing to Redis", () => {
-	async function createPublisher(results: Outcome[] | null = []) {
-		const redis = Object.assign(new FakeRedis(ADDRESS), { status: "ready", results });
+	async function createPublisher(results: Outcome[] | null = [], options = {}) {
+		const redis = Object.assign(new FakeRedis({ ...ADDRESS, ...options }), { status: "ready", results });
 		const publisher = new RedisPubSubPublisherAdapter(redis as unknown as Redis, defaultJsonCodec);
 		await publisher.connect();
 		return { redis, publisher };
@@ -86,6 +86,44 @@ describe("Errors while publishing to Redis", () => {
 			[null, 2],
 		]);
 		expect(await publisher.publishBatch("orders", messages)).toEqual({ receivers: 3 });
+	});
+
+	describe("when the server does not answer", () => {
+		beforeEach(() => {
+			vi.useFakeTimers();
+		});
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		async function publishInSilence(options = {}) {
+			const { redis, publisher } = await createPublisher([], options);
+			const silence = () => new Promise<never>(() => {});
+			redis.publish = silence;
+			redis.pipeline = () => ({ publish: () => {}, exec: silence });
+			const failures: unknown[] = [];
+			publisher.publish("orders", 1).catch((error) => failures.push(error));
+			publisher.publishBatch("orders", messages).catch((error) => failures.push(error));
+			return failures;
+		}
+
+		it("T-MQ-24: publish() and publishBatch() fail after 10 s", async () => {
+			const failures = await publishInSilence();
+			await vi.advanceTimersByTimeAsync(9_999);
+			expect(failures).toEqual([]);
+			await vi.advanceTimersByTimeAsync(1);
+			const failure = expect.objectContaining({
+				code: "ERR_PUBLISH",
+				message: expect.stringContaining("the server did not answer within 10000 ms"),
+			});
+			expect(failures).toEqual([failure, failure]);
+		});
+
+		it("T-MQ-24: a longer commandTimeout is not cut to 10 s", async () => {
+			const failures = await publishInSilence({ commandTimeout: 30_000 });
+			await vi.advanceTimersByTimeAsync(29_000);
+			expect(failures).toEqual([]);
+		});
 	});
 
 	it("T-MQ-24: an error of the connection fails the test case, once for each loss", async () => {

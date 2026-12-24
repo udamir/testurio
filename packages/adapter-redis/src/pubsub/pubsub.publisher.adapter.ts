@@ -9,12 +9,8 @@ import type { Codec, IMQPublisherAdapter, PublishOptions, PublishResult } from "
 import { createError, withLimit } from "testurio/internal";
 import { commandFailure, isClosing, withoutSecrets } from "../connection";
 
-/** How long the server may take to answer (ms) */
+/** How long the server may take to answer (ms), unless the user has set commandTimeout */
 const ANSWER_LIMIT = 10_000;
-
-function inTime<T>(work: Promise<T>): Promise<T> {
-	return withLimit(work, ANSWER_LIMIT, () => new Error(`the server did not answer within ${ANSWER_LIMIT} ms`));
-}
 
 /**
  * Redis Pub/Sub publisher adapter implementation.
@@ -59,7 +55,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 		const wire = await this.encode(topic, payload, options);
 		this.checkOpen(topic);
 		try {
-			return { receivers: await inTime(this.redis.publish(topic, wire)) };
+			return { receivers: await this.inTime(this.redis.publish(topic, wire)) };
 		} catch (cause) {
 			throw this.publishError(topic, cause);
 		}
@@ -81,7 +77,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 
 		let results: Awaited<ReturnType<typeof pipeline.exec>>;
 		try {
-			results = await inTime(pipeline.exec());
+			results = await this.inTime(pipeline.exec());
 		} catch (cause) {
 			throw this.publishError(topic, cause);
 		}
@@ -107,6 +103,12 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 
 	private checkOpen(topic: string): void {
 		if (this.isClosed) throw createError("ERR_PUBLISH", { topic, reason: "the publisher is closed" });
+	}
+
+	private inTime<T>(work: Promise<T>): Promise<T> {
+		// ioredis itself applies commandTimeout
+		const limit = this.redis.options.commandTimeout === undefined ? ANSWER_LIMIT : 0;
+		return withLimit(work, limit, () => new Error(`the server did not answer within ${limit} ms`));
 	}
 
 	private publishError(topic: string, cause: unknown, entries?: string): Error {
