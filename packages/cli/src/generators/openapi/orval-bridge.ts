@@ -109,7 +109,7 @@ export async function generateZodSchemas(
 		schemasContent = schemasContent.replace(/\bzod\./g, "z.");
 
 		// 3. Lowercase the first letter of every `export const Xxx` and rewrite
-		//    internal references with word-boundary-safe replace. Orval v8.5.3 always
+		//    internal references with word-boundary-safe replace. Orval always
 		//    PascalCases the first letter of its exports; downstream lookups
 		//    (`findOrval*Name` / `orvalName(opId, suffix)`) use the verbatim
 		//    (lowercase-first) operationId, so without this step every body/query/

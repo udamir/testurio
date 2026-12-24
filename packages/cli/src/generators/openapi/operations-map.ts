@@ -16,6 +16,7 @@ interface OpenApiOperation {
 	responses?: Record<
 		string,
 		{
+			description?: string;
 			content?: Record<string, { schema?: SchemaRef }>;
 		}
 	>;
@@ -50,7 +51,7 @@ export interface ParsedOperation {
 	pathParams: OpenApiParameter[];
 	requestBodyRef: string | undefined;
 	requestBodyRequired: boolean;
-	responses: Array<{ code: string; schemaRef: string | undefined; isArray: boolean }>;
+	responses: Array<{ code: string; schemaRef: string | undefined; isArray: boolean; hasBody: boolean }>;
 }
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"] as const;
@@ -195,9 +196,10 @@ function extractBodySchemaRef(requestBody?: OpenApiOperation["requestBody"]): st
 	return resolveSchemaName(jsonContent.schema);
 }
 
-function extractResponses(
-	responses?: OpenApiOperation["responses"]
-): Array<{ code: string; schemaRef: string | undefined; isArray: boolean }> {
+/** HTTP does not allow a body in these responses, even when the spec describes one. */
+const BODYLESS_STATUS_CODES = new Set(["204", "205"]);
+
+function extractResponses(responses?: OpenApiOperation["responses"]): ParsedOperation["responses"] {
 	if (!responses) return [];
 
 	return Object.entries(responses).map(([code, response]) => {
@@ -209,7 +211,8 @@ function extractResponses(
 				? resolveSchemaName(schema.items)
 				: resolveSchemaName(schema)
 			: undefined;
-		return { code, schemaRef, isArray };
+		const hasBody = response.content !== undefined && !BODYLESS_STATUS_CODES.has(code);
+		return { code, schemaRef, isArray, hasBody };
 	});
 }
 
@@ -296,12 +299,16 @@ export interface OperationsMapResult {
  * Build a single response variant `z.object({ code: z.literal(N), body: ... })`.
  *
  * Body resolution:
+ * - no body in the spec, or a status code without a body → `z.never().optional()`
  * - 2xx + isArray + Orval has `${opId}Response` → reference it
  * - 2xx + isArray + Orval has only `${opId}ResponseItem` → `z.array(${itemName})`
  * - 2xx + scalar + Orval has `${opId}Response` → reference it
- * - Otherwise (including non-2xx) → `z.never()`
+ * - Otherwise (including non-2xx) → `z.never().optional()`
  *
- * Orval v8.5.3 only emits a single `${opId}Response` schema per operation (for the
+ * Orval also exports a `${opId}Response` for responses without a body (`z.void()` or `z.unknown()`);
+ * referencing it would make `body` a required key, so `hasBody` is checked first.
+ *
+ * Orval only emits a single `${opId}Response` schema per operation (for the
  * primary success body). Non-2xx responses have no dedicated Orval schema and fall
  * through to `z.never()`, which keeps the discriminator clean and matches BUG-003's
  * "no body → z.never()" convention.
@@ -317,7 +324,7 @@ function buildResponseVariant(
 	// consumers omit the field. A naked `z.never()` rejects undefined too,
 	// breaking both modes for every 204/4xx/5xx-without-body slot.
 	let body = "z.never().optional()";
-	if (resp.code.startsWith("2")) {
+	if (resp.hasBody && resp.code.startsWith("2")) {
 		const responseName = findOrvalResponseName(operationId, orvalExportedNames);
 		if (resp.isArray) {
 			const itemName = findOrvalResponseItemName(operationId, orvalExportedNames);

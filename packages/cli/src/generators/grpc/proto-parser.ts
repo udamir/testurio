@@ -279,7 +279,7 @@ function parseMessage(type: protobuf.Type): ParsedMessage {
 			type: fullType,
 			repeated: field.repeated,
 			map: field.map,
-			mapKeyType: field.map ? field.keyType : undefined,
+			mapKeyType: field instanceof protobuf.MapField ? field.keyType : undefined,
 			optional: realOneofFields.has(field.name) ? false : isExplicitOptional,
 			rule: field.rule ?? undefined,
 		});
