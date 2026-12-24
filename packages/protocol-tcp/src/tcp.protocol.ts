@@ -21,8 +21,55 @@ import type {
 	ServerProtocolConfig,
 } from "testurio";
 import { BaseAsyncProtocol } from "testurio";
+import {
+	checkBoolean,
+	checkCodec,
+	checkDuration,
+	checkOptions,
+	checkSchemaMap,
+	invalidOption,
+	type OptionCheck,
+	type OptionRules,
+} from "testurio/internal";
 import { TcpClientAdapter, TcpServerAdapter } from "./tcp.adapters";
 import type { TcpProtocolOptions, TcpServiceDefinition } from "./types";
+
+const OWNER = "TcpProtocol";
+
+const checkText: OptionCheck = (owner, path, value) => {
+	if (typeof value !== "string" || value === "") throw invalidOption(owner, path, "a text that is not empty", value);
+};
+
+const LENGTHS: readonly unknown[] = [0, 1, 2, 4, 8];
+
+const OPTION_RULES: OptionRules = {
+	schema: (owner, path, value) => checkSchemaMap(owner, path, value, "async"),
+	timeout: checkDuration,
+	delimiter: checkText,
+	lengthFieldLength: (owner, path, value) => {
+		if (!LENGTHS.includes(value)) throw invalidOption(owner, path, "0, 1, 2, 4 or 8", value);
+	},
+	maxLength: (owner, path, value) => {
+		if (Number.isInteger(value) && Number(value) >= 0) return;
+		throw invalidOption(owner, path, "a whole number of bytes, 0 for no limit", value);
+	},
+	tls: checkBoolean,
+	serverName: checkText,
+	insecureSkipVerify: checkBoolean,
+	codec: checkCodec,
+};
+
+function checkFraming({ codec, delimiter, lengthFieldLength }: TcpProtocolOptions<unknown>): void {
+	if (lengthFieldLength) {
+		if (delimiter === undefined) return;
+		throw invalidOption(OWNER, "delimiter", "no delimiter together with lengthFieldLength", delimiter);
+	}
+	if (codec?.wireFormat !== "binary") return;
+	// A delimiter may be part of the bytes
+	const expected = `1, 2, 4 or 8 for the binary codec "${codec.name}"`;
+	const hint = "set lengthFieldLength: 4 on both sides.";
+	throw invalidOption(OWNER, "lengthFieldLength", expected, lengthFieldLength, hint);
+}
 
 /**
  * Resolve TCP protocol type from generic parameter.
@@ -74,6 +121,8 @@ export class TcpProtocol<S = never>
 
 	constructor(options: TcpProtocolOptions<S> = {} as TcpProtocolOptions<S>) {
 		super();
+		checkOptions(OWNER, options, OPTION_RULES);
+		checkFraming(options);
 		this.protocolOptions = options;
 		this.schema = options.schema as AsyncSchemaInput | undefined;
 	}
@@ -96,12 +145,7 @@ export class TcpProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createServer(config: ServerProtocolConfig): Promise<IAsyncServerAdapter> {
-		return TcpServerAdapter.create(
-			config.listenAddress.host,
-			config.listenAddress.port,
-			this.getTransportOptions(),
-			config.tls
-		);
+		return TcpServerAdapter.create(config, this.getTransportOptions());
 	}
 
 	/**
@@ -109,14 +153,7 @@ export class TcpProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createClient(config: ClientProtocolConfig): Promise<IAsyncClientAdapter> {
-		// Connection timeout: config overrides protocol options
-		const connectionTimeout = config.timeouts?.connectionTimeout ?? this.protocolOptions.timeout;
-
-		return TcpClientAdapter.create(config.targetAddress.host, config.targetAddress.port, {
-			...this.getTransportOptions(),
-			timeout: connectionTimeout,
-			tls: config.tls?.enabled ?? this.protocolOptions.tls,
-		});
+		return TcpClientAdapter.create(config, this.getTransportOptions());
 	}
 }
 

@@ -62,7 +62,19 @@ import { TcpProtocol } from '@testurio/protocol-tcp';
 
 const tcpProtocol = new TcpProtocol({
   codec: myBinaryCodec,
-  lengthFieldLength: 4, // Required for binary codecs
+  lengthFieldLength: 4, // Required for binary codecs, on both sides
+});
+```
+
+## TLS
+
+The certificate of the server is verified. Pass its authority as `tls.ca` of the client:
+
+```typescript
+const tcpClient = new AsyncClient('client', {
+  protocol: new TcpProtocol<TcpMessages>(),
+  targetAddress: { host: 'localhost', port: 5000 },
+  tls: { ca: readFileSync('ca.crt', 'utf8') }, // or { insecureSkipVerify: true }
 });
 ```
 

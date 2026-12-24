@@ -1,106 +1,132 @@
 import crypto from "node:crypto";
 import type net from "node:net";
-import type tls from "node:tls";
-import { type FramingConfig, frameMessage, processIncomingBuffer } from "./framing";
-import type { ISocket } from "./types";
+import tls from "node:tls";
+import { toError } from "testurio";
+import { createError, describeValue } from "testurio/internal";
+import { FrameReader, type FramingConfig, frameMessage } from "./framing";
+import type { ISocket, TcpConnectionContext } from "./types";
 
-export interface TcpSocketConfig {
-	lengthFieldLength: 0 | 1 | 2 | 4 | 8;
-	maxLength: number;
-	encoding: "utf-8" | "binary";
-	delimiter: string;
+export type TcpSocketConfig = FramingConfig;
+
+export interface TcpSocketCallbacks {
+	/** Every chunk as it arrives */
+	onData?: (chunk: Buffer) => void;
+	onMessage: (socket: ISocket, message: Uint8Array | string) => void;
+	/** Called once. `error` is set when the connection did not end cleanly. */
+	onEnd: (socket: ISocket, error?: Error) => void;
 }
 
+/** Time that the other side has to confirm the end of the connection (ms) */
+const CLOSE_LIMIT = 100;
+/** Part of an incomplete message that is shown in its error (bytes) */
+const SHOWN_LENGTH = 1024;
+
+/** An open connection, on both sides: reads and writes messages and ends once. */
 export class TcpSocket implements ISocket {
-	readonly id: string;
-	private socket: net.Socket | tls.TLSSocket;
-	private config: TcpSocketConfig;
-	private readBuffer: Buffer = Buffer.alloc(0);
-	private _connected = true;
-	private onMessage?: (msg: Uint8Array | string) => void;
-	private onClose?: () => void;
-	private onError?: (err: Error) => void;
+	readonly id: string = crypto.randomUUID();
+	/** Read at once: a socket that has ended does not know its other side any more */
+	readonly context: TcpConnectionContext;
+	private readonly reader: FrameReader;
+	private hasEnded = false;
+	private closing?: Promise<void>;
 
 	constructor(
-		socket: net.Socket | tls.TLSSocket,
-		config: TcpSocketConfig,
-		callbacks: {
-			onMessage: (socket: ISocket, msg: Uint8Array | string) => void;
-			onClose: (socket: ISocket) => void;
-			onError: (err: Error, socket: ISocket) => void;
-		}
+		private readonly socket: net.Socket,
+		private readonly config: TcpSocketConfig,
+		private readonly callbacks: TcpSocketCallbacks
 	) {
-		this.id = crypto.randomUUID();
-		this.socket = socket;
-		this.config = config;
-
-		this.onMessage = (msg) => callbacks.onMessage(this, msg);
-		this.onClose = () => callbacks.onClose(this);
-		this.onError = (err) => callbacks.onError(err, this);
-
-		socket.on("data", (chunk: Buffer) => {
-			this.readBuffer = Buffer.concat([this.readBuffer, chunk]);
-			this.processIncoming();
+		this.context = contextOf(socket);
+		this.reader = new FrameReader(config);
+		socket.on("data", (chunk) => this.read(chunk));
+		socket.on("end", () => {
+			this.finish(this.incompleteMessage());
+			this.release();
 		});
-
-		socket.on("close", () => {
-			this._connected = false;
-			this.onClose?.();
-		});
-
-		socket.on("error", (err: Error) => {
-			this.onError?.(err);
-		});
+		socket.on("error", (error) => this.finish(error));
+		socket.on("close", () => this.finish());
 	}
 
 	get remoteAddress(): string {
-		return this.socket.remoteAddress ?? "";
+		return this.context.remoteAddress;
 	}
 
 	get remotePort(): number {
-		return this.socket.remotePort ?? 0;
+		return this.context.remotePort;
 	}
 
 	get connected(): boolean {
-		return this._connected;
-	}
-
-	private processIncoming() {
-		const framingConfig: FramingConfig = {
-			lengthFieldLength: this.config.lengthFieldLength,
-			encoding: this.config.encoding,
-			delimiter: this.config.delimiter,
-		};
-		const result = processIncomingBuffer(this.readBuffer, framingConfig);
-		this.readBuffer = result.remainingBuffer;
-		for (const msg of result.messages) {
-			this.onMessage?.(msg);
-		}
-	}
-
-	private writeAll(buf: Buffer): Promise<void> {
-		return new Promise((resolve, reject) => {
-			if (!this._connected) return reject(new Error("socket not connected"));
-			this.socket.write(buf, (err?: Error | null) => {
-				if (err) return reject(err);
-				resolve();
-			});
-		});
+		return !this.hasEnded && this.socket.writable;
 	}
 
 	async send(data: Uint8Array): Promise<void> {
-		if (!this._connected) throw new Error("socket not connected");
-		const framed = frameMessage(data, this.config.lengthFieldLength);
-		await this.writeAll(framed);
+		await this.write(frameMessage(data, this.config.lengthFieldLength, this.config.maxLength));
 	}
 
-	async write(data: Uint8Array): Promise<void> {
-		if (!this._connected) throw new Error("socket not connected");
-		await this.writeAll(Buffer.from(data));
+	write(data: Uint8Array): Promise<void> {
+		return new Promise((resolve, reject) => {
+			if (!this.connected) return reject(createError("ERR_NOT_CONNECTED", { method: "write" }));
+			this.socket.write(data, (error) => (error ? reject(error) : resolve()));
+		});
 	}
 
-	close(): void {
-		this._connected = false;
-		this.socket.destroy();
+	/** What was written before still goes out. Resolved when the connection has gone. */
+	close(): Promise<void> {
+		this.finish();
+		return this.release();
 	}
+
+	private read(chunk: Buffer): void {
+		// What arrives after close() is thrown away. It has to be read, or the other side gets a reset.
+		if (this.hasEnded) return;
+		this.callbacks.onData?.(chunk);
+		const { messages, error } = this.reader.push(chunk);
+		for (const message of messages) {
+			if (this.hasEnded) return;
+			this.callbacks.onMessage(this, message);
+		}
+		if (error) {
+			this.finish(error);
+			this.socket.destroy();
+		}
+	}
+
+	private finish(error?: Error): void {
+		if (this.hasEnded) return;
+		this.hasEnded = true;
+		this.callbacks.onEnd(this, error && toError(error));
+	}
+
+	private release(): Promise<void> {
+		this.closing ??= new Promise((resolve) => {
+			if (this.socket.closed) return resolve();
+			const limit = setTimeout(() => this.socket.destroy(), CLOSE_LIMIT);
+			this.socket.once("close", () => {
+				clearTimeout(limit);
+				resolve();
+			});
+			this.socket.end();
+		});
+		return this.closing;
+	}
+
+	private incompleteMessage(): Error | undefined {
+		const incomplete = this.hasEnded ? undefined : this.reader.end();
+		if (!incomplete) return undefined;
+		const { received, expected } = incomplete;
+		const { encoding, lengthFieldLength } = this.config;
+		const start = this.reader.rest.subarray(expected === undefined ? 0 : lengthFieldLength).subarray(0, SHOWN_LENGTH);
+		return createError("ERR_FRAME_INCOMPLETE", {
+			received,
+			expected: expected === undefined ? undefined : ` of ${expected}`,
+			actual: describeValue(encoding === "utf-8" ? start.toString() : start),
+		});
+	}
+}
+
+function contextOf(socket: net.Socket): TcpConnectionContext {
+	const { remoteAddress = "", remotePort = 0 } = socket;
+	const context: TcpConnectionContext = { remoteAddress, remotePort };
+	// Without a trusted certificate anybody could claim to be the subject
+	if (socket instanceof tls.TLSSocket && socket.authorized) context.certificate = socket.getPeerCertificate();
+	return context;
 }
