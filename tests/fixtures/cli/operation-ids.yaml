@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info: { title: 3D operation ids, version: "1" }
+paths:
+  /users/{user-id}:
+    get:
+      operationId: get-user
+      parameters:
+        - { name: user-id, in: path, required: true, schema: { type: integer } }
+        - { name: X-Trace, in: header, required: true, schema: { type: string } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: string } } } } }
+  /dot:
+    get:
+      operationId: get.user
+      parameters: [{ name: X-Dot, in: header, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: integer } } } } }
+  /snake:
+    get:
+      operationId: get_user
+      parameters: [{ name: X-Snake, in: header, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: boolean } } } } }
+  /first:
+    post:
+      operationId: 1st
+      parameters: [{ name: X-First, in: header, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: string } } } }
+      responses: { "204": { description: done } }
+  /class:
+    get:
+      operationId: class
+      parameters: [{ name: X-Class, in: header, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: string } } } } }
+  /space:
+    get:
+      operationId: a b
+      parameters: [{ name: X-Space, in: header, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: string } } } } }
+  /symbols:
+    get:
+      operationId: "???"
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: string } } } } }

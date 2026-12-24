@@ -1,0 +1,26 @@
+syntax = "proto3";
+package tree;
+
+message Node {
+  string id = 1;
+  repeated Node children = 2;
+  Node parent = 3;
+}
+
+message Left { string name = 1; Right right = 2; }
+message Right { int32 size = 1; Left left = 2; }
+
+message Folder {
+  map<string, Folder> folders = 1;
+  oneof link {
+    Folder target = 2;
+    string url = 3;
+  }
+}
+
+service Trees {
+  rpc GetNode (Node) returns (Node);
+  rpc GetLeft (Left) returns (Right);
+  rpc GetFolder (Folder) returns (Folder);
+  rpc Watch (stream Folder) returns (stream Node);
+}

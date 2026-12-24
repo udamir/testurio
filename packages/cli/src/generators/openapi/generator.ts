@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { OpenApiSource } from "../../config/schema.js";
+import { inputError } from "../../errors.js";
 import type { GeneratedFile, Generator, GeneratorContext } from "../types.js";
 import {
 	assertNoOperationIdCollisions,
@@ -25,27 +26,25 @@ export class OpenApiGenerator implements Generator<OpenApiSource> {
 
 		// Validate input exists
 		if (!existsSync(inputPath)) {
-			throw new Error(`OpenAPI spec not found: ${inputPath}\n  Check the 'input' path in your config.`);
+			throw inputError(source.input, "file not found");
 		}
 
 		context.logger.info("Reading OpenAPI spec...");
 
-		// Step 1: Read and bundle the spec (resolves external $ref)
-		const rawSpec = await readOpenApiSpec(inputPath);
-		const bundledSpec = await bundleOpenApiSpec(inputPath);
+		// Step 1: Read the spec, then bundle it (resolves external $ref)
+		await readOpenApiSpec(inputPath);
+		const spec = await bundleOpenApiSpec(inputPath);
 
 		// Step 1.4: Validate the bundled spec. Surfaces every schema/spec issue in
 		// one aggregated error so the user doesn't fix-rerun-repeat. Runs before
 		// operationId synthesis so error messages reference the user's original
 		// spec shape, not our synthesized one.
 		context.logger.info("Validating OpenAPI spec...");
-		await validateOpenApiSpec(bundledSpec, source);
+		const { isRecursive } = await validateOpenApiSpec(spec, source);
 
-		// Step 1.5: Synthesize missing operationIds on BOTH specs so Orval and our parser agree.
-		// Deterministic — same (method, path) yields the same id, so calling on both is safe.
-		const synthesized = synthesizeOperationIds(rawSpec);
-		synthesizeOperationIds(bundledSpec);
-		assertNoOperationIdCollisions(rawSpec);
+		// Step 1.5: Synthesize missing operationIds
+		const synthesized = synthesizeOperationIds(spec);
+		assertNoOperationIdCollisions(spec, source.input);
 
 		if (synthesized.length > 0) {
 			const example = synthesized[0];
@@ -55,19 +54,19 @@ export class OpenApiGenerator implements Generator<OpenApiSource> {
 			);
 		}
 
-		// Step 2: Generate Zod schemas via Orval
+		// Step 2: Parse operations from spec
+		const operations = extractOperations(spec, context.logger);
+		context.logger.debug(`Found ${operations.length} operations`);
+
+		// Step 3: Generate Zod schemas via Orval
 		context.logger.info("Generating Zod schemas...");
-		const orvalResult = await generateZodSchemas(bundledSpec, source, context.logger);
+		const orvalResult = await generateZodSchemas(spec, operations, source, { isRecursive, logger: context.logger });
 		context.logger.debug(
 			`Found ${orvalResult.exportedNames.size} schema exports: ${[...orvalResult.exportedNames].join(", ")}`
 		);
 
-		// Step 3: Parse operations from spec
-		const operations = extractOperations(rawSpec, context.logger);
-		context.logger.debug(`Found ${operations.length} operations`);
-
 		// Step 4: Build operations map and service type
-		const result = buildOperationsMap(rawSpec, operations, orvalResult.exportedNames);
+		const result = buildOperationsMap(spec, operations, orvalResult.exportedNames, orvalResult.schemaPrefixes);
 
 		// Step 5: Assemble output
 		const sections: string[] = ["import { z } from 'zod';", ""];

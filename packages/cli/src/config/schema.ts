@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { errorText, inputError } from "../errors.js";
 
 // --- Source type detection ---
 
@@ -12,9 +13,7 @@ export function detectSourceType(filePath: string): "openapi" | "grpc" {
 	const ext = path.extname(filePath).toLowerCase();
 	if (OPENAPI_EXTENSIONS.includes(ext)) return "openapi";
 	if (PROTO_EXTENSIONS.includes(ext)) return "grpc";
-	throw new Error(
-		`Cannot determine source type from '${filePath}'.\n  Supported: .yaml, .yml, .json (OpenAPI) or .proto (gRPC)`
-	);
+	throw inputError(filePath, `Cannot determine source type from the extension "${ext}"`);
 }
 
 // --- Directory input resolution ---
@@ -30,10 +29,7 @@ export function resolveInputs(inputs: string[]): string[] {
 				.sort()
 				.map((entry) => path.join(input, entry));
 			if (supported.length === 0) {
-				throw new Error(
-					`No supported files found in directory '${input}'.\n` +
-						`  Supported extensions: .yaml, .yml, .json (OpenAPI) or .proto (gRPC)`
-				);
+				throw inputError(input, "No supported files found in the directory");
 			}
 			resolved.push(...supported);
 		} else {
@@ -94,7 +90,11 @@ const grpcSourceSchema = z.object({
 });
 
 const sourceWithAutoDetect = z.preprocess(
-	(val) => {
+	(val, context) => {
+		if (typeof val === "object" && val !== null && !("input" in val)) {
+			context.addIssue({ code: "custom", path: ["input"], message: "Required: path of a specification" });
+			return z.NEVER;
+		}
 		if (typeof val === "object" && val !== null && "input" in val) {
 			const rec = val as Record<string, unknown>;
 			if (!("type" in rec) || rec.type === undefined) {
@@ -102,9 +102,9 @@ const sourceWithAutoDetect = z.preprocess(
 				const primaryInput = Array.isArray(input) ? String(input[0]) : String(input);
 				try {
 					return { ...rec, type: detectSourceType(primaryInput) };
-				} catch {
-					// Return val as-is; the discriminated union will reject it
-					return val;
+				} catch (error) {
+					context.addIssue({ code: "custom", path: ["input"], message: errorText(error) });
+					return z.NEVER;
 				}
 			}
 		}

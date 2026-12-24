@@ -1,0 +1,13 @@
+syntax = "proto3";
+package streams;
+
+message Ping { int32 id = 1; }
+message Text { string text = 1; }
+message ChatIn { optional string trace = 1; oneof payload { Ping ping = 2; Text data = 3; } }
+message FeedIn { oneof payload { Ping ping = 1; Ping data = 2; } }
+message Out { oneof payload { Ping ping = 1; Text data = 2; } }
+
+service Hub {
+  rpc Chat (stream ChatIn) returns (stream Out);
+  rpc Feed (stream FeedIn) returns (stream Out);
+}

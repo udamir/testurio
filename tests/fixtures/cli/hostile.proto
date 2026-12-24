@@ -1,0 +1,19 @@
+syntax = "proto3";
+package hostile;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  repeated string required_headers = 50001;
+}
+
+// */ globalThis.injected = 'comment'; /*
+message Request { string constructor = 1; string class = 2; }
+
+service Hostile {
+  rpc Get (Request) returns (Request) {
+    option (required_headers) = "h': z.string() }); globalThis.injected = 'header'; ({ '";
+    option (required_headers) = "authorization";
+    option (required_headers) = "authorization";
+  }
+}

@@ -1,6 +1,9 @@
 import SwaggerParser from "@apidevtools/swagger-parser";
 import type { OpenApiSource } from "../../config/schema.js";
-import type { OpenApiSpec } from "./operations-map.js";
+import { type CliError, errorText, invalidSpecError, parseError } from "../../errors.js";
+import { listOperations, type OpenApiSpec, operationParameters } from "./operations-map.js";
+import { specLanguage } from "./ref-bundler.js";
+import { assertReferencesResolve, CircularReferenceError } from "./references.js";
 
 interface AjvErrorLike {
 	instancePath?: string;
@@ -21,8 +24,11 @@ interface ValidatorErrorLike {
  * single throw carries every Ajv error in `err.details`. We surface them as
  * a numbered, JSON-pointer-tagged list so the user can fix all issues in one
  * pass instead of fix-rerun-repeat.
+ *
+ * @returns whether schemas of the spec refer to themselves
  */
-export async function validateOpenApiSpec(spec: OpenApiSpec, source: OpenApiSource): Promise<void> {
+export async function validateOpenApiSpec(spec: OpenApiSpec, source: OpenApiSource): Promise<{ isRecursive: boolean }> {
+	const parser = new SwaggerParser();
 	try {
 		// structuredClone: swagger-parser mutates its input during dereferencing.
 		// The bundled spec is reused downstream (Orval, extractOperations), so we
@@ -30,28 +36,42 @@ export async function validateOpenApiSpec(spec: OpenApiSpec, source: OpenApiSour
 		// resolve.external = false: external $refs were already inlined by
 		// api-ref-bundler. Re-resolving would trigger fs/network IO and obscure
 		// the real validation issue.
-		await SwaggerParser.validate(structuredClone(spec) as never, {
+		await parser.validate(structuredClone(spec) as never, {
 			dereference: { circular: "ignore" },
 			resolve: { external: false },
 		});
 	} catch (err) {
-		throw new Error(formatValidationError(err, source));
+		throw toCliError(err, source);
 	}
+
+	try {
+		assertReferencesResolve(spec);
+	} catch (err) {
+		if (!(err instanceof CircularReferenceError)) throw err;
+		throw parseError({ language: specLanguage(source.input), file: source.input }, err.message, err);
+	}
+
+	const undeclared = findUndeclaredPathParameters(spec);
+	if (undeclared.length > 0) throw invalidSpecError(source.input, undeclared);
+
+	return { isRecursive: parser.$refs.circular };
 }
 
-function formatValidationError(err: unknown, source: OpenApiSource): string {
-	const issues = collectIssues(err);
-	const header = `Invalid OpenAPI spec.\n  Input: ${source.input}`;
-	const fallbackMsg = err instanceof Error ? err.message : String(err);
+/** The schema of OpenAPI cannot express that every `{name}` of a path needs a parameter. */
+function findUndeclaredPathParameters(spec: OpenApiSpec): string[] {
+	return listOperations(spec).flatMap((entry) => {
+		const declared = operationParameters(spec, entry).filter((parameter) => parameter.in === "path");
+		const names = new Set(declared.map((parameter) => parameter.name));
+		return [...entry.path.matchAll(/\{([^{}]+)\}/g)]
+			.map((match) => match[1])
+			.filter((name) => !names.has(name))
+			.map((name) => `${entry.method.toUpperCase()} ${entry.path}: path parameter "${name}" is not declared`);
+	});
+}
 
-	if (issues.length === 0) {
-		return `${header}\n\n  ${fallbackMsg}\n\n  Fix this and re-run.`;
-	}
-	if (issues.length === 1) {
-		return `${header}\n\n  ${issues[0]}\n\n  Fix this and re-run.`;
-	}
-	const numbered = issues.map((i, idx) => `  ${idx + 1}. ${i}`).join("\n");
-	return `${header}\n\n  Found ${issues.length} error(s):\n${numbered}\n\n  Fix these and re-run.`;
+function toCliError(err: unknown, source: OpenApiSource): CliError {
+	const issues = collectIssues(err);
+	return invalidSpecError(source.input, issues.length > 0 ? issues : [errorText(err)], err);
 }
 
 function collectIssues(err: unknown): string[] {

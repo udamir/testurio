@@ -1,0 +1,4 @@
+syntax = "proto3";
+package circular;
+import "first.proto";
+message Second { int32 size = 1; First first = 2; }

@@ -27,6 +27,7 @@ export interface Logger {
 	info(message: string): void;
 	success(message: string): void;
 	warn(message: string): void;
-	error(message: string): void;
+	/** @param code the code of a `CliError` */
+	error(message: string, code?: string): void;
 	debug(message: string): void;
 }

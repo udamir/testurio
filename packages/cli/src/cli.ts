@@ -1,16 +1,20 @@
+import { existsSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Command } from "commander";
+import { version } from "../package.json";
 import { loadConfig } from "./config/loader.js";
 import type { GrpcSource, OpenApiSource } from "./config/schema.js";
 import { detectSourceType, resolveInputs } from "./config/schema.js";
-import type { GeneratedFile } from "./generators/types.js";
-import { writeGeneratedFiles } from "./output/writer.js";
+import { CliError, errorText, outputError } from "./errors.js";
+import type { GeneratedFile, Logger } from "./generators/types.js";
+import { assertWritable, displayPath, writeGeneratedFiles } from "./output/writer.js";
 import { createLogger } from "./utils/logger.js";
 
 export function createCli(): Command {
 	const program = new Command();
 
-	program.name("testurio").description("Testurio CLI - Generate type-safe schemas for testing").version("0.4.0");
+	program.name("testurio").description("Testurio CLI - Generate type-safe schemas for testing").version(version);
 
 	program
 		.command("generate")
@@ -21,17 +25,8 @@ export function createCli(): Command {
 		.option("--quiet", "Suppress non-error output")
 		.option("--verbose", "Enable debug output")
 		.action(async (inputs: string[], options) => {
-			const logger = createLogger({
-				quiet: options.quiet,
-				verbose: options.verbose,
-			});
-
-			try {
-				await runGenerate(inputs, options, logger);
-			} catch (err) {
-				logger.error(err instanceof Error ? err.message : String(err));
-				process.exitCode = 1;
-			}
+			const logger = createLogger(options);
+			await runCommand(logger, () => runGenerate(inputs, options, logger));
 		});
 
 	program
@@ -39,64 +34,99 @@ export function createCli(): Command {
 		.description("Create a starter testurio.config.ts")
 		.action(async () => {
 			const logger = createLogger();
-			try {
-				await runInit(logger);
-			} catch (err) {
-				logger.error(err instanceof Error ? err.message : String(err));
-				process.exitCode = 1;
-			}
+			await runCommand(logger, () => runInit(logger));
 		});
 
 	return program;
 }
 
-async function runGenerate(
-	inputs: string[],
-	options: {
-		config?: string;
-		output?: string;
-		quiet?: boolean;
-		verbose?: boolean;
-	},
-	logger: ReturnType<typeof createLogger>
-): Promise<void> {
-	if (inputs.length > 0) {
-		// Inline mode: generate from positional args
-		const sources = buildSourcesFromInputs(inputs, options.output);
-		for (const source of sources) {
-			await generateFromSource(source, process.cwd(), logger);
-		}
-		return;
-	}
-
-	// Config mode: load config file
-	const { config, filepath } = await loadConfig(options.config);
-	logger.info(`Using config: ${filepath}`);
-
-	if (!config.generate?.sources.length) {
-		logger.warn("No sources defined in config. Nothing to generate.");
-		return;
-	}
-
-	let hasError = false;
-	for (const source of config.generate.sources) {
-		try {
-			await generateFromSource(source, process.cwd(), logger);
-		} catch (err) {
-			logger.error(`Failed to generate from ${source.input}: ${err instanceof Error ? err.message : String(err)}`);
-			hasError = true;
-		}
-	}
-
-	if (hasError) {
-		throw new Error("Some sources failed to generate. See errors above.");
+/** Runs a command. This is the only place that prints an error and sets the exit code. */
+async function runCommand(logger: Logger, run: () => Promise<void>): Promise<void> {
+	try {
+		await run();
+	} catch (error) {
+		reportError(logger, error);
+		process.exitCode = 1;
 	}
 }
 
-export function buildSourcesFromInputs(inputs: string[], output?: string): Array<OpenApiSource | GrpcSource> {
+function reportError(logger: Logger, error: unknown): void {
+	logger.error(errorText(error), error instanceof CliError ? error.code : undefined);
+}
+
+interface GenerateOptions {
+	config?: string;
+	output?: string;
+	quiet?: boolean;
+	verbose?: boolean;
+}
+
+type Source = OpenApiSource | GrpcSource;
+type SourceWithOutput = Source & { output: string };
+
+async function runGenerate(inputs: string[], options: GenerateOptions, logger: Logger): Promise<void> {
+	const sources = await loadSources(inputs, options, logger);
+	assertDistinctOutputs(sources);
+
+	// Everything is generated before the first file is written
+	const generated: Array<{ files: GeneratedFile[]; source: Source }> = [];
+	const failures: Array<{ source: Source; error: unknown }> = [];
+	for (const source of sources) {
+		try {
+			generated.push({ source, files: await generateFromSource(source, options, logger) });
+		} catch (error) {
+			failures.push({ source, error });
+		}
+	}
+
+	for (const { files } of generated) {
+		for (const file of files) assertWritable(file.path);
+	}
+	for (const { source, files } of generated) {
+		await writeGeneratedFiles(files, primaryInput(source), logger);
+	}
+
+	if (sources.length === 1 && failures.length === 1) throw failures[0].error;
+	for (const { error } of failures) reportError(logger, error);
+	if (failures.length > 0) {
+		const names = failures.map(({ source }) => displayPath(path.resolve(primaryInput(source))));
+		throw new Error(`${failures.length} of ${sources.length} sources failed: ${names.join(", ")}`);
+	}
+}
+
+async function loadSources(inputs: string[], options: GenerateOptions, logger: Logger): Promise<SourceWithOutput[]> {
+	if (inputs.length > 0) return buildSourcesFromInputs(inputs, options.output);
+
+	const { config, filepath } = await loadConfig(options.config);
+	logger.info(`Using config: ${filepath}`);
+
+	const sources = config.generate?.sources ?? [];
+	if (sources.length === 0) logger.warn("No sources defined in config. Nothing to generate.");
+	return sources.map((source) => ({ ...source, output: source.output ?? resolveOutputPath(source.input) }));
+}
+
+function primaryInput(source: Source): string {
+	return typeof source.input === "string" ? source.input : source.input[0];
+}
+
+function assertDistinctOutputs(sources: SourceWithOutput[]): void {
+	const inputs = new Map<string, string>();
+	for (const source of sources) {
+		const output = path.resolve(source.output);
+		const input = displayPath(path.resolve(primaryInput(source)));
+		const first = inputs.get(output);
+		if (first !== undefined) throw outputError(displayPath(output), `it is the output of ${first} and of ${input}`);
+		inputs.set(output, input);
+	}
+}
+
+export function buildSourcesFromInputs(inputs: string[], output?: string): SourceWithOutput[] {
 	if (inputs.length === 0) return [];
 
 	const resolvedFiles = resolveInputs(inputs);
+	if (output && resolvedFiles.length > 1 && existsSync(output) && !statSync(output).isDirectory()) {
+		throw outputError(output, `it is a file, but ${resolvedFiles.length} inputs need a directory`);
+	}
 
 	return resolvedFiles.map((input) => {
 		const type = detectSourceType(input);
@@ -114,9 +144,9 @@ export function buildSourcesFromInputs(inputs: string[], output?: string): Array
 		}
 
 		if (type === "openapi") {
-			return { type, input, output: resolvedOutput } satisfies OpenApiSource;
+			return { type, input, output: resolvedOutput };
 		}
-		return { type, input, output: resolvedOutput } satisfies GrpcSource;
+		return { type, input, output: resolvedOutput };
 	});
 }
 
@@ -127,47 +157,25 @@ export function resolveOutputPath(input: string | string[]): string {
 	return path.join(dir, `${base}.schema.ts`);
 }
 
-async function generateFromSource(
-	source: OpenApiSource | GrpcSource,
-	rootDir: string,
-	logger: ReturnType<typeof createLogger>
-): Promise<void> {
-	const resolvedSource = {
-		...source,
-		output: source.output ?? resolveOutputPath(source.input),
+async function generateFromSource(source: Source, options: GenerateOptions, logger: Logger): Promise<GeneratedFile[]> {
+	logger.info(
+		`Generating from ${source.type}: ${typeof source.input === "string" ? source.input : source.input.join(", ")}`
+	);
+	const context = {
+		rootDir: process.cwd(),
+		logger: createLogger({ quiet: options.quiet, verbose: options.verbose, prefix: source.type }),
 	};
 
-	const generatorLogger = createLogger({
-		prefix: resolvedSource.type,
-	});
-
-	logger.info(
-		`Generating from ${resolvedSource.type}: ${typeof resolvedSource.input === "string" ? resolvedSource.input : resolvedSource.input.join(", ")}`
-	);
-
-	let files: GeneratedFile[];
-
-	if (resolvedSource.type === "openapi") {
+	// Loaded on demand: each generator has a large dependency
+	if (source.type === "openapi") {
 		const { OpenApiGenerator } = await import("./generators/openapi/generator.js");
-		const generator = new OpenApiGenerator();
-		files = await generator.generate({ source: resolvedSource, rootDir, logger: generatorLogger });
-	} else {
-		const { GrpcGenerator } = await import("./generators/grpc/generator.js");
-		const generator = new GrpcGenerator();
-		files = await generator.generate({ source: resolvedSource, rootDir, logger: generatorLogger });
+		return new OpenApiGenerator().generate({ ...context, source });
 	}
-
-	const inputPath = typeof resolvedSource.input === "string" ? resolvedSource.input : resolvedSource.input[0];
-	await writeGeneratedFiles(files, inputPath, logger);
-
-	logger.success(`Generated ${files.length} file(s) for ${resolvedSource.type}`);
+	const { GrpcGenerator } = await import("./generators/grpc/generator.js");
+	return new GrpcGenerator().generate({ ...context, source });
 }
 
-async function runInit(logger: ReturnType<typeof createLogger>): Promise<void> {
-	const { existsSync } = await import("node:fs");
-	const { writeFile } = await import("node:fs/promises");
-	const path = await import("node:path");
-
+async function runInit(logger: Logger): Promise<void> {
 	const configPath = path.resolve(process.cwd(), "testurio.config.ts");
 
 	if (existsSync(configPath)) {
