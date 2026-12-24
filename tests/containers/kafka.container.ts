@@ -6,6 +6,7 @@
  */
 
 import { RedpandaContainer, type StartedRedpandaContainer } from "@testcontainers/redpanda";
+import { type Admin, Kafka, logLevel } from "kafkajs";
 
 export interface KafkaTestContext {
 	container: StartedRedpandaContainer;
@@ -107,4 +108,43 @@ export async function startKafkaContainer(options?: KafkaContainerOptions): Prom
  */
 export async function stopKafkaContainer(ctx: KafkaTestContext): Promise<void> {
 	await ctx.container.stop();
+}
+
+/** Look at a broker, or prepare it, beside the adapter */
+export async function withKafkaAdmin<T>(brokers: string[], work: (admin: Admin) => Promise<T>): Promise<T> {
+	const admin = new Kafka({ brokers, logLevel: logLevel.NOTHING }).admin();
+	await admin.connect();
+	try {
+		return await work(admin);
+	} finally {
+		await admin.disconnect();
+	}
+}
+
+/** Create topics and wait until they can be used */
+export async function createTopics(brokers: string[], topics: string[], numPartitions = 1): Promise<void> {
+	await withKafkaAdmin(brokers, async (admin) => {
+		await admin.createTopics({ topics: topics.map((topic) => ({ topic, numPartitions })), waitForLeaders: false });
+		// Kafka knows a new topic some time after it has confirmed it
+		const isReady = () => Promise.all(topics.map((topic) => admin.fetchTopicOffsets(topic)));
+		for (let attempt = 0; attempt < 50; attempt++) {
+			if (await isReady().catch(() => undefined)) return;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		throw new Error(`Topics are not ready: ${topics.join(", ")}`);
+	});
+}
+
+/** Consumer groups that have read the topic, or have a place in it */
+export async function groupsOfTopic(brokers: string[], topic: string): Promise<string[]> {
+	return withKafkaAdmin(brokers, async (admin) => {
+		const { groups } = await admin.listGroups();
+		const found = await Promise.all(
+			groups.map(async ({ groupId }) => {
+				const [{ partitions }] = await admin.fetchOffsets({ groupId, topics: [topic] });
+				return partitions.some(({ offset }) => offset !== "-1") ? [groupId] : [];
+			})
+		);
+		return found.flat();
+	});
 }
