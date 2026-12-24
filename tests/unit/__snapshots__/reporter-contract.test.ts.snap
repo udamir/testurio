@@ -1,0 +1,123 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`results > T-RPT-07: ConsoleReporter tells what failed, verbose: false 1`] = `
+"
+============================================================
+🧪 Test Scenario: console
+============================================================
+
+💥 fails - BROKEN (<n>ms)
+   Step 2 wait "pong" on "api"
+   Error: Timeout after 20ms: Probe "api" waited for wait "pong".
+     Arrived instead: nothing
+     At: test case "fails", step 2/3 wait("pong"), Probe "api", tests/helpers/probe-component.ts:44:8
+   Skipped steps: 1
+   ⚠️  Probe "api": on("ping") was never called.
+     Arrived instead: nothing
+✅ empty - PASSED (<n>ms)
+   ⚠️  Test case "empty" has no steps, nothing was tested.
+
+------------------------------------------------------------
+📊 Summary
+------------------------------------------------------------
+Total:    2 test(s)
+Passed:   1
+Failed:   1
+Duration: <n>ms
+Steps:    3
+Pass Rate: 50.0%
+------------------------------------------------------------
+
+❌ Some tests failed.
+
+
+============================================================
+🧪 Test Scenario: no start
+============================================================
+
+
+❌ Error: Probe "srv" could not start: no license.
+
+💥 a - BROKEN (<n>ms)
+   Not run, see the error above
+💥 b - BROKEN (<n>ms)
+   Not run, see the error above
+
+------------------------------------------------------------
+📊 Summary
+------------------------------------------------------------
+Total:    2 test(s)
+Passed:   0
+Failed:   2
+Duration: <n>ms
+Steps:    0
+Pass Rate: 0.0%
+------------------------------------------------------------
+
+❌ Some tests failed.
+"
+`;
+
+exports[`results > T-RPT-07: ConsoleReporter tells what failed, verbose: true 1`] = `
+"
+============================================================
+🧪 Test Scenario: console
+============================================================
+
+  📋 fails
+    [32m✓[0m on (<n>ms)
+    [31m✗[0m wait (<n>ms)
+💥 fails - BROKEN (<n>ms)
+   Step 2 wait "pong" on "api"
+   Error: Timeout after 20ms: Probe "api" waited for wait "pong".
+     Arrived instead: nothing
+     At: test case "fails", step 2/3 wait("pong"), Probe "api", tests/helpers/probe-component.ts:44:8
+   Skipped steps: 1
+   ⚠️  Probe "api": on("ping") was never called.
+     Arrived instead: nothing
+  📋 empty
+✅ empty - PASSED (<n>ms)
+   ⚠️  Test case "empty" has no steps, nothing was tested.
+
+------------------------------------------------------------
+📊 Summary
+------------------------------------------------------------
+Total:    2 test(s)
+Passed:   1
+Failed:   1
+Duration: <n>ms
+Steps:    3
+Pass Rate: 50.0%
+------------------------------------------------------------
+
+❌ Some tests failed.
+
+
+============================================================
+🧪 Test Scenario: no start
+============================================================
+
+
+❌ Error: Probe "srv" could not start: no license.
+
+  📋 a
+💥 a - BROKEN (<n>ms)
+   Not run, see the error above
+  📋 b
+💥 b - BROKEN (<n>ms)
+   Not run, see the error above
+
+------------------------------------------------------------
+📊 Summary
+------------------------------------------------------------
+Total:    2 test(s)
+Passed:   0
+Failed:   2
+Duration: <n>ms
+Steps:    0
+Pass Rate: 0.0%
+------------------------------------------------------------
+
+❌ Some tests failed.
+"
+`;

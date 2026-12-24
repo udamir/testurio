@@ -17,6 +17,7 @@ const createTestResult = (overrides?: Partial<TestResult>): TestResult => ({
 	passedTests: 1,
 	failedTests: 0,
 	totalTests: 1,
+	warnings: [],
 	summary: {
 		totalTestCases: 1,
 		passedTestCases: 1,
@@ -26,14 +27,15 @@ const createTestResult = (overrides?: Partial<TestResult>): TestResult => ({
 		failedSteps: 0,
 		totalDuration: 100,
 		averageDuration: 100,
-		totalInteractions: 0,
 		passRate: 1,
 	},
 	...overrides,
 });
 
 const createTestCaseResult = (overrides?: Partial<TestCaseResult>): TestCaseResult => ({
+	testCaseId: "tc_1",
 	name: "Test Case",
+	status: "passed",
 	passed: true,
 	duration: 50,
 	startTime: Date.now() - 50,
@@ -41,13 +43,16 @@ const createTestCaseResult = (overrides?: Partial<TestCaseResult>): TestCaseResu
 	steps: [],
 	passedSteps: 1,
 	failedSteps: 0,
+	skippedSteps: 0,
 	totalSteps: 1,
+	warnings: [],
 	...overrides,
 });
 
 const createStepResult = (overrides?: Partial<TestStepResult>): TestStepResult => ({
 	stepNumber: 1,
 	type: "wait",
+	status: "passed",
 	passed: true,
 	duration: 10,
 	description: "Wait 10ms",
@@ -156,6 +161,7 @@ describe("SilentReporter", () => {
 });
 
 describe("CompositeReporter", () => {
+	const scenario = { id: "scenario_1", name: "Test" };
 	let reporter: CompositeReporter;
 	let silent1: SilentReporter;
 	let silent2: SilentReporter;
@@ -172,7 +178,7 @@ describe("CompositeReporter", () => {
 
 	it("should call all reporters on complete", () => {
 		const result = createTestResult();
-		reporter.onComplete(result);
+		reporter.onComplete({ ...result, scenario });
 
 		expect(silent1.getResults()).toHaveLength(1);
 		expect(silent2.getResults()).toHaveLength(1);
@@ -194,7 +200,7 @@ describe("CompositeReporter", () => {
 		};
 
 		const composite = new CompositeReporter([mockReporter1, mockReporter2]);
-		composite.onStart({ name: "Test", startTime: Date.now() });
+		composite.onStart({ name: "Test", startTime: Date.now(), scenario });
 
 		expect(onStartSpy1).toHaveBeenCalled();
 		expect(onStartSpy2).toHaveBeenCalled();
@@ -205,7 +211,7 @@ describe("CompositeReporter", () => {
 		reporter.addReporter(silent3);
 
 		const result = createTestResult();
-		reporter.onComplete(result);
+		reporter.onComplete({ ...result, scenario });
 
 		expect(silent3.getResults()).toHaveLength(1);
 	});
@@ -214,7 +220,7 @@ describe("CompositeReporter", () => {
 		reporter.removeReporter("silent");
 
 		const result = createTestResult();
-		reporter.onComplete(result);
+		reporter.onComplete({ ...result, scenario });
 
 		// Both were removed since they have the same name
 		expect(silent1.getResults()).toHaveLength(0);

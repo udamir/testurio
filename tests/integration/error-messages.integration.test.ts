@@ -7,6 +7,7 @@ import type { TestCaseBuilder } from "testurio";
 import { AsyncClient, AsyncServer, Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
+import { withoutPlace } from "../helpers/without-place";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
 interface Service {
@@ -62,10 +63,12 @@ describe("Error of a failed test case", () => {
 			api.waitEvent("pong").timeout(200);
 		});
 
-		expect(error).toBe(
-			'Timeout after 200ms: AsyncClient "api" waited for event "pong".\n  Arrived instead: nothing\n' +
-				"Errors outside of the steps:\nAssertion failed: n is 2"
-		);
+		expect(withoutPlace(error)?.split("\n").slice(0, 4)).toEqual([
+			'Timeout after 200ms: AsyncClient "api" waited for event "pong".',
+			"  Arrived instead: nothing",
+			"Errors outside of the steps:",
+			"Assertion failed: n is 2",
+		]);
 	});
 
 	it("does not name what another test case received at the same time", async () => {

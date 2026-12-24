@@ -23,6 +23,7 @@ const makeStep = (overrides: Partial<TestStepResult> = {}): TestStepResult => ({
 	description: "send request",
 	componentName: "api",
 	messageType: "getUsers",
+	status: "passed",
 	passed: true,
 	duration: 50,
 	startTime: 1000,

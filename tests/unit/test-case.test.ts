@@ -204,7 +204,7 @@ describe("TestCase", () => {
 
 			expect(result.passed).toBe(false);
 			expect(result.failedSteps).toBe(1);
-			expect(result.error).toBe("Test error");
+			expect(result.error?.split("\n")[0]).toBe("Test error");
 		});
 
 		it("should call onStepComplete callback", async () => {

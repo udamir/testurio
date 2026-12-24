@@ -188,7 +188,7 @@ describe("Step Executor", () => {
 
 			const results = await executeSteps(steps, "tc_1", { failFast: true });
 
-			expect(results).toHaveLength(2);
+			expect(results.map(({ status }) => status)).toEqual(["passed", "broken", "skipped"]);
 			expect(results[0].passed).toBe(true);
 			expect(results[1].passed).toBe(false);
 		});

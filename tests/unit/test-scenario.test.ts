@@ -116,17 +116,6 @@ describe("TestScenario", () => {
 
 			expect(testScenario).toBeInstanceOf(TestScenario);
 		});
-
-		it("should accept config with recording option", () => {
-			const configWithRecording = {
-				...createConfig(),
-				recording: true,
-			};
-
-			const testScenario = new TestScenario(configWithRecording);
-
-			expect(testScenario).toBeInstanceOf(TestScenario);
-		});
 	});
 
 	describe("init/stop handlers", () => {

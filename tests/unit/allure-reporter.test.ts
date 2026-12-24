@@ -41,6 +41,7 @@ describe("AllureReporter", () => {
 		type: "request",
 		description: "Send request",
 		componentName: "api",
+		status: "passed",
 		passed: true,
 		duration: 50,
 		startTime: 1_700_000_000_000,
@@ -49,7 +50,9 @@ describe("AllureReporter", () => {
 	});
 
 	const createTestCaseResult = (overrides: Partial<TestCaseResult> = {}): TestCaseResult => ({
+		testCaseId: "tc_1",
 		name: "Test case",
+		status: "passed",
 		passed: true,
 		duration: 100,
 		startTime: Date.now(),
@@ -57,7 +60,9 @@ describe("AllureReporter", () => {
 		steps: [createStepResult()],
 		passedSteps: 1,
 		failedSteps: 0,
+		skippedSteps: 0,
 		totalSteps: 1,
+		warnings: [],
 		...overrides,
 	});
 
@@ -71,6 +76,7 @@ describe("AllureReporter", () => {
 		passedTests: 1,
 		failedTests: 0,
 		totalTests: 1,
+		warnings: [],
 		...overrides,
 	});
 
@@ -177,6 +183,7 @@ describe("AllureReporter", () => {
 				createTestResult({
 					testCases: [createTestCaseResult({ name: "Test case 1" }), createTestCaseResult({ name: "Test case 2" })],
 					totalTests: 2,
+					warnings: [],
 					passedTests: 2,
 				})
 			);
@@ -823,7 +830,9 @@ describe("ResultConverter - Edge Cases", () => {
 		// Tests that same test name produces same historyId/testCaseId
 
 		const createTestCase = (name: string): TestCaseResult => ({
+			testCaseId: "tc_1",
 			name,
+			status: "passed",
 			passed: true,
 			duration: 100,
 			startTime: Date.now(),
@@ -831,7 +840,9 @@ describe("ResultConverter - Edge Cases", () => {
 			steps: [],
 			passedSteps: 0,
 			failedSteps: 0,
+			skippedSteps: 0,
 			totalSteps: 0,
+			warnings: [],
 		});
 
 		it("should generate same historyId for same test name", () => {
@@ -874,6 +885,7 @@ describe("ResultConverter - Edge Cases", () => {
 			passedTests: 0,
 			failedTests: 0,
 			totalTests: 0,
+			warnings: [],
 		});
 
 		it("should generate unique UUID on each call", () => {

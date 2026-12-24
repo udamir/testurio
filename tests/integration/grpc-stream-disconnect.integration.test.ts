@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
 import { getFreePort } from "../helpers/free-port";
 import { pause } from "../helpers/pause";
+import { withoutPlace } from "../helpers/without-place";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 interface StreamService {
@@ -182,7 +183,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Assertion failed: server stops");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("Assertion failed: server stops");
 		});
 
 		it("should keep the received status in the step when the assertion is false", async () => {
@@ -277,7 +278,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 		it("should fail when the stream ended for another reason", async () => {
 			const { error } = await run(grpc.status.ABORTED, "second session");
 
-			expect(error).toBe(
+			expect(withoutPlace(error)).toBe(
 				'Timeout after 200ms: AsyncClient "client" waited for disconnect.\n  Arrived instead: "end of the connection" (1)\n' +
 					"Errors outside of the steps:\n10 ABORTED: second session"
 			);
@@ -323,7 +324,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Assertion failed: refused");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("Assertion failed: refused");
 		});
 
 		it("should fail the test case when the assertion throws", async () => {
@@ -342,7 +343,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("unexpected second session");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("unexpected second session");
 		});
 
 		it("should keep the received status in the step when the assertion is false", async () => {
@@ -378,7 +379,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Stream is not connected");
+			expect(withoutPlace(result.testCases[0].error)).toBe("Stream is not connected");
 		});
 
 		it("should not fail when the stream does not end", async () => {
@@ -513,7 +514,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toMatch(
+			expect(withoutPlace(result.testCases[0].error)).toMatch(
 				/^Connection closed while waiting for event \(step: .+\): 14 UNAVAILABLE: worker stops$/
 			);
 		});
@@ -1071,7 +1072,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 		expect(byName.get("expects UNAVAILABLE")?.error).toBeUndefined();
 		expect(byName.get("expects UNAVAILABLE")?.passed).toBe(true);
 		expect(byName.get("expects ABORTED")?.passed).toBe(false);
-		expect(byName.get("expects ABORTED")?.error).toBe("Assertion failed: aborted");
+		expect(byName.get("expects ABORTED")?.error?.split("\n")[0]).toBe("Assertion failed: aborted");
 	});
 
 	describe("parallel test cases on one client", () => {
@@ -1095,7 +1096,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			const failed = result.testCases.find((tc) => tc.name === "does not expect it");
 			expect(failed?.passed).toBe(false);
-			expect(failed?.error).toBe("14 UNAVAILABLE: worker stops");
+			expect(withoutPlace(failed?.error)).toBe("14 UNAVAILABLE: worker stops");
 			expect(result.testCases.find((tc) => tc.name === "expects it")?.error).toBeUndefined();
 			// The error belongs to this test case only
 			expect(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId)).toEqual([unaware.testCaseId]);
@@ -1150,7 +1151,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			const result = await scenario.run(handling("passes", true), failing);
 
-			expect(result.testCases.find((tc) => tc.name === "fails")?.error).toBe("Assertion failed");
+			expect(result.testCases.find((tc) => tc.name === "fails")?.error?.split("\n")[0]).toBe("Assertion failed");
 			expect(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId)).toEqual([failing.testCaseId]);
 		});
 	});
