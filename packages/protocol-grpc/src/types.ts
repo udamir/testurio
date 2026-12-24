@@ -491,6 +491,15 @@ export type ExtractGrpcStreamResponse<S, K> =
 // =============================================================================
 
 /**
+ * What a mock server knows of a gRPC stream: passed to the matcher of
+ * onConnection() and waitConnection()
+ */
+export interface GrpcConnectionContext {
+	/** Metadata of the call; the names are in lower case */
+	metadata: Record<string, string>;
+}
+
+/**
  * gRPC stream connection parameters.
  * Metadata applied during stream establishment.
  */

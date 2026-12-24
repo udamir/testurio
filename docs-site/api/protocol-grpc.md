@@ -133,6 +133,16 @@ stream
 
 Without a disconnect hook, a status other than `OK` fails the test case. Behind an `AsyncServer` proxy, such a status of the backend always fails it.
 
+### Telling Connections Apart
+
+The matcher of `onConnection()` and `waitConnection()` receives the metadata of the call (names in lower case):
+
+```typescript
+server.onConnection('first', {
+  matcher: (context) => (context as GrpcConnectionContext).metadata['client-id'] === 'c-1',
+});
+```
+
 ## Typing Modes
 
 ```typescript

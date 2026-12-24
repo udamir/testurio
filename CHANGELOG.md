@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The steps of `testCase().after()` run also when an earlier step failed.** They were skipped, so a failed test case never cleaned up. Every after step is tried, also when another one fails; the error of the test case stays the first one.
 
+- **`onConnection()` and `waitConnection()` of a gRPC stream server pass the metadata of the call to the matcher**, as documented (`{ metadata }`). The matcher always got `undefined`, so it never matched and the connection was not linked.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

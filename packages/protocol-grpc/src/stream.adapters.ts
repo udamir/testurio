@@ -12,7 +12,7 @@ import type { DisconnectReason, IAsyncClientAdapter, IAsyncServerAdapter, Messag
 import { generateId } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { extractGrpcMetadata } from "./metadata";
-import type { GrpcClientMethods, GrpcStreamClientMethod } from "./types";
+import type { GrpcClientMethods, GrpcConnectionContext, GrpcStreamClientMethod } from "./types";
 
 // =============================================================================
 // Message Type Extraction Helper
@@ -62,8 +62,9 @@ function extractMessageType(data: unknown, fallback: string): string {
  * Implements IAsyncClientAdapter to represent the connected client
  * from the server's perspective.
  */
-export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
+export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter<GrpcConnectionContext> {
 	readonly id: string;
+	readonly context: GrpcConnectionContext;
 	private call: grpc.ServerDuplexStream<unknown, unknown>;
 	private methodName: string;
 	private _connected: boolean;
@@ -75,6 +76,7 @@ export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter {
 	constructor(call: grpc.ServerDuplexStream<unknown, unknown>, id: string, methodName: string) {
 		this.call = call;
 		this.id = id;
+		this.context = { metadata: extractGrpcMetadata(call.metadata) };
 		this.methodName = methodName;
 		this._connected = true;
 
@@ -232,8 +234,6 @@ export class GrpcStreamServerAdapter implements IAsyncServerAdapter {
 
 	private createBidiStreamHandler(methodName: string): grpc.handleBidiStreamingCall<unknown, unknown> {
 		return (call) => {
-			extractGrpcMetadata(call.metadata);
-
 			const connId = `grpc-server-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 			// Use GrpcStreamServerConnectionAdapter - no unsafe cast needed
