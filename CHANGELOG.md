@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`AsyncClient.waitDisconnect({ matcher })`** requires an ending with a given reason in any order, as `waitEvent()` does with a matcher: an ending before the step started is accepted, another ending is not.
+
 ### Changed
 
 - **Clearer errors.** A wait step that runs out of time names the component, the step and the messages that arrived without a matching hook in its test case. The error of a failed test case also contains the errors outside of its steps, for example the failed assertion of a mock that therefore did not answer; when only such errors exist, all of them are told instead of the first.

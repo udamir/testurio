@@ -33,6 +33,21 @@ import type { Handler, Step, ValueOrFactory } from "../base/step.types";
 import { resolveValue } from "../base/step.types";
 import { AsyncClientStepBuilder } from "./async-client.step-builder";
 
+type DisconnectMatcher = (reason: DisconnectReason) => boolean;
+
+function getDisconnectMatcher(step: Step): DisconnectMatcher | undefined {
+	return (step.params as { matcher?: DisconnectMatcher }).matcher;
+}
+
+/** Whether a disconnect hook takes this ending; one with a matcher takes one ending only. */
+function acceptsDisconnect(hook: Hook, reason: DisconnectReason): boolean {
+	if (hook.step.type === "onDisconnect") return true;
+	if (hook.step.type !== "waitDisconnect") return false;
+
+	const matcher = getDisconnectMatcher(hook.step);
+	return !matcher || (!hook.resolved && matcher(reason));
+}
+
 interface EventMessage {
 	type: string;
 	payload: unknown;
@@ -191,12 +206,12 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			throw new Error(`No hook found for waitDisconnect`);
 		}
 
-		// Strict ordering check for waitDisconnect
-		if (hook.resolved) {
+		// Strict ordering check - only without a matcher, as for waitEvent
+		if (hook.resolved && !getDisconnectMatcher(step)) {
 			throw new Error(
 				`Strict ordering violation: Disconnect happened before waitDisconnect started. ` +
 					`Step: ${step.id}. ` +
-					`Use onDisconnect() if ordering doesn't matter.`
+					`Use onDisconnect() if ordering doesn't matter, or add a matcher to accept an earlier ending.`
 			);
 		}
 
@@ -482,8 +497,11 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		const hooks = closedByTest
 			? this.hooks.filter((h) => h.testCaseId === undefined || closedByTest.testCaseIds.has(h.testCaseId))
 			: [...this.hooks];
-		const disconnectHooks = hooks.filter((h) => h.step.type === "waitDisconnect" || h.step.type === "onDisconnect");
+		const disconnectHooks = hooks.filter((h) => acceptsDisconnect(h, reason));
 
+		if (disconnectHooks.length === 0) {
+			this.noteUnmatched("end of the connection");
+		}
 		if (reason.error && !closedByTest) {
 			this.trackUnexpectedEnding(reason.error, disconnectHooks);
 		}
@@ -491,6 +509,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		const suffix = reason.error ? `: ${reason.error.message}` : "";
 		for (const hook of hooks) {
+			// A matcher waits for its ending, also over several connections
+			if (hook.step.type === "waitDisconnect" && getDisconnectMatcher(hook.step)) continue;
 			if (hook.pending && !hook.resolved) {
 				this.rejectHook(hook, new Error(`Connection closed while waiting for event (step: ${hook.stepId})${suffix}`));
 			}

@@ -142,7 +142,7 @@ const ws = new AsyncClient('ws-client', {
 | `onEvent(messageType)`             | hook   | Register a non-blocking event handler                           |
 | `waitEvent(messageType, options?)` | wait   | Block until event arrives                                       |
 | `onDisconnect()`                   | hook   | Handle the end of the connection, before or after this step     |
-| `waitDisconnect()`                 | wait   | Block until connection closes                                   |
+| `waitDisconnect({ matcher? })`     | wait   | Block until connection closes; with a matcher in any order      |
 
 ```typescript
 const tc = testCase('ping pong', (test) => {
@@ -197,6 +197,7 @@ stream.onDisconnect().assert('refused', (reason) => reason.code === status.UNAUT
 ```
 
 - `waitDisconnect()` requires the ending while the step waits.
+- `waitDisconnect({ matcher })` requires an ending that the matcher accepts, before or after the step started.
 - `onDisconnect()` works before or after the ending, but does not fail when the connection stays open. If the connection ends after the step, a failing assertion reports only its name.
 - Without either, a gRPC stream that ends with a status other than `OK` fails the test case.
 

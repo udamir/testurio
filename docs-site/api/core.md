@@ -183,7 +183,7 @@ new AsyncClient(name: string, options: AsyncClientOptions)
 | `waitEvent(messageType, options?)`         | wait   | Block until event arrives                                               |
 | `disconnect()`                             | action | Close the connection                                                    |
 | `onDisconnect()`                           | hook   | Handle the end of the connection, before or after this step             |
-| `waitDisconnect()`                         | wait   | Block until connection closes                                           |
+| `waitDisconnect({ matcher? })`             | wait   | Block until connection closes; with a matcher in any order              |
 
 ### DisconnectReason
 

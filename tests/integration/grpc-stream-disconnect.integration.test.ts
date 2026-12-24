@@ -255,6 +255,38 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 	});
 
+	describe("waitDisconnect with a matcher", () => {
+		const run = async (code: grpc.status, details: string) => {
+			const client = createClient(await startServer(endAfterMessage(code, details)));
+			const scenario = new TestScenario({ name: "Matcher", components: [client] });
+			const result = await scenario.run(
+				testCase("the stream ends while another step runs", (test) => {
+					const stream = test.use(client);
+					stream.connect();
+					stream.sendMessage("ping", PING);
+					pause(test, AFTER_ENDING_MS);
+					stream.waitDisconnect({ matcher: ({ code }) => code === grpc.status.UNAVAILABLE }).timeout(200);
+				})
+			);
+			return result.testCases[0];
+		};
+
+		it("should accept an ending before the step started", async () => {
+			const { passed, error } = await run(grpc.status.UNAVAILABLE, "worker stops");
+
+			expect(passed, error).toBe(true);
+		});
+
+		it("should fail when the stream ended for another reason", async () => {
+			const { error } = await run(grpc.status.ABORTED, "second session");
+
+			expect(error).toBe(
+				"Timeout after 200ms: client: Wait for disconnection. Arrived without a matching hook: end of the connection (1)\n" +
+					"Errors outside of the steps:\n10 ABORTED: second session"
+			);
+		});
+	});
+
 	describe("onDisconnect", () => {
 		it.each(["before", "after"])("should receive the status when the stream ends %s the step", async (order) => {
 			const client = createClient(
