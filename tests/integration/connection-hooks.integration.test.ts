@@ -14,7 +14,7 @@
  * - onDisconnect(linkId, handler) - disconnect callbacks
  */
 
-import { TcpProtocol } from "@testurio/protocol-tcp";
+import { type TcpConnectionContext, TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
@@ -526,30 +526,39 @@ describe("Connection Linking", () => {
 				components: [server, client],
 			});
 
+			const contexts: unknown[] = [];
+			const isLocal = (context: unknown) => {
+				contexts.push(context);
+				const { remoteAddress } = context as TcpConnectionContext;
+				return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remoteAddress);
+			};
+
 			// Link with matcher on protocol context (TCP context has remoteAddress)
 			scenario.init((test) => {
-				test.use(server).onConnection("client1", {
-					matcher: (ctx) => {
-						// TCP protocol context includes remoteAddress
-						const tcpCtx = ctx as { remoteAddress?: string } | undefined;
-						return tcpCtx?.remoteAddress !== undefined;
-					},
-				});
+				test.use(server).onConnection("remote", { matcher: (context) => !isLocal(context) });
+				test.use(server).onConnection("client1", { matcher: isLocal });
 			});
 
 			const tc = testCase("Link with matcher", (test) => {
 				const srv = test.use(server);
 				const cli = test.use(client);
 
-				srv.onMessage("Ping").mockEvent("Pong", (p) => ({ seq: p.seq }));
+				// Only the connection with this link answers
+				srv.onMessage("Ping", { linkId: "client1" }).mockEvent("Pong", (p) => ({ seq: p.seq }));
 
 				cli.connect();
 				cli.sendMessage("Ping", { seq: 1 });
-				cli.waitEvent("Pong").timeout(2000);
+				cli
+					.waitEvent("Pong")
+					.timeout(2000)
+					.assert((p) => p.seq === 1);
+				srv.sendEvent("client1", "Notification", { message: "to client1" });
+				cli.waitEvent("Notification").timeout(2000);
 			});
 
 			const result = await scenario.run(tc);
 			expect(result.passed, result.error).toBe(true);
+			expect(contexts).toContainEqual({ remoteAddress: expect.any(String), remotePort: expect.any(Number) });
 		});
 	});
 });

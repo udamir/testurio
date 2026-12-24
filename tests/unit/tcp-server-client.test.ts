@@ -450,7 +450,10 @@ describe("TcpServer and TcpClient", () => {
 			client.on("error", errorHandler);
 
 			// Try to connect to non-existent server
-			await expect(client.connect("127.0.0.1", port, {})).rejects.toThrow();
+			await expect(client.connect("127.0.0.1", port, {})).rejects.toMatchObject({
+				code: "ERR_CONNECT",
+				details: { address: `127.0.0.1:${port}`, code: "ECONNREFUSED" },
+			});
 		});
 	});
 });

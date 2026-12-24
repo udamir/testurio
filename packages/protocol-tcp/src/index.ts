@@ -34,4 +34,4 @@ export * from "./tcp.server";
 export * from "./tcp.socket";
 
 // Export TCP-specific types
-export type { TcpProtocolOptions, TcpServiceDefinition } from "./types";
+export type { TcpConnectionContext, TcpProtocolOptions, TcpServiceDefinition } from "./types";

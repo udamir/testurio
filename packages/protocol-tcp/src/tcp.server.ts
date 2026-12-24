@@ -7,7 +7,8 @@ type SocketHandler = (socket: ISocket) => void;
 type ServerMessageHandler = (socket: ISocket, msg: Uint8Array | string) => void;
 type ServerErrorHandler = (err: Error, socket?: ISocket) => void;
 type ServerCloseHandler = () => void;
-type DisconnectHandler = (socket: ISocket) => void;
+/** `error` is set when the connection did not end cleanly */
+type DisconnectHandler = (socket: ISocket, error?: Error) => void;
 
 type ServerHandlerType = "connection" | "message" | "error" | "close" | "disconnect";
 
@@ -41,6 +42,10 @@ export class TcpServer {
 	private server: net.Server | tls.Server | null = null;
 	private config: Required<TcpServerConfig> | null = null;
 	private _sockets: Map<string, ISocket> = new Map();
+	/** Also those that have ended and still wait for the other side */
+	private readonly unclosed = new Set<TcpSocket>();
+	/** Also those whose TLS handshake is not done */
+	private readonly rawSockets = new Set<net.Socket>();
 	private listening = false;
 
 	private onConnection?: SocketHandler;
@@ -48,6 +53,12 @@ export class TcpServer {
 	private onError?: ServerErrorHandler;
 	private onClose?: ServerCloseHandler;
 	private onDisconnect?: DisconnectHandler;
+
+	/** Where it listens; undefined when it does not */
+	get address(): net.AddressInfo | undefined {
+		const address = this.server?.address();
+		return typeof address === "object" && address !== null ? address : undefined;
+	}
 
 	get sockets(): ReadonlyMap<string, ISocket> {
 		return this._sockets;
@@ -92,25 +103,18 @@ export class TcpServer {
 
 		const config = this.config;
 
-		const connectionHandler = (socket: net.Socket | tls.TLSSocket) => {
-			const tcpSocket = new TcpSocket(
-				socket,
-				{
-					lengthFieldLength: config.lengthFieldLength,
-					maxLength: config.maxLength,
-					encoding: config.encoding,
-					delimiter: config.delimiter,
+		const connectionHandler = (socket: net.Socket) => {
+			const tcpSocket = new TcpSocket(socket, config, {
+				onMessage: (sock, msg) => this.onMessage?.(sock, msg),
+				onEnd: (sock, error) => {
+					this._sockets.delete(sock.id);
+					if (error) this.onError?.(error, sock);
+					this.onDisconnect?.(sock, error);
 				},
-				{
-					onMessage: (sock, msg) => this.onMessage?.(sock, msg),
-					onClose: (sock) => {
-						this._sockets.delete(sock.id);
-						this.onDisconnect?.(sock);
-					},
-					onError: (err, sock) => this.onError?.(err, sock),
-				}
-			);
+			});
 			this._sockets.set(tcpSocket.id, tcpSocket);
+			this.unclosed.add(tcpSocket);
+			socket.on("close", () => this.unclosed.delete(tcpSocket));
 			this.onConnection?.(tcpSocket);
 		};
 
@@ -129,6 +133,11 @@ export class TcpServer {
 			} else {
 				this.server = net.createServer(connectionHandler);
 			}
+
+			this.server.on("connection", (socket: net.Socket) => {
+				this.rawSockets.add(socket);
+				socket.on("close", () => this.rawSockets.delete(socket));
+			});
 
 			this.server.on("error", (err: Error) => {
 				if (!this.listening) {
@@ -151,21 +160,14 @@ export class TcpServer {
 	}
 
 	async close(): Promise<void> {
-		const server = this.server;
+		const { server } = this;
 		if (!server) return;
+		this.server = null;
 
-		for (const socket of this._sockets.values()) {
-			socket.close();
-		}
-		this._sockets.clear();
-
-		return new Promise((resolve) => {
-			server.close(() => {
-				this.listening = false;
-				this.server = null;
-				resolve();
-			});
-		});
+		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+		await Promise.all([...this.unclosed].map((socket) => socket.close()));
+		for (const socket of this.rawSockets) socket.destroy();
+		await closed;
 	}
 
 	async broadcast(data: Uint8Array): Promise<void> {
