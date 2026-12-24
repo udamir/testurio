@@ -513,7 +513,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		// The late ending of a connection that a test case closed does not concern later test cases
 		const hooks = closedByTest
-			? this.hooks.filter((h) => h.testCaseId === undefined || closedByTest.testCaseIds.has(h.testCaseId))
+			? [...this.hooks].filter((h) => h.testCaseId === undefined || closedByTest.testCaseIds.has(h.testCaseId))
 			: [...this.hooks];
 		const disconnectHooks = hooks.filter((h) => acceptsDisconnect(h, reason));
 

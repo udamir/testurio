@@ -81,7 +81,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 		const result = await scenario.run(tc);
 		expect(result.passed).toBe(false);
 		const message = result.testCases[0]?.error ?? "";
-		expect(message).toContain("Expected: 200");
+		expect(message).toContain("Expected: toBe 200");
 		expect(message).toContain("Received: 404");
 		expect(message).toContain("tests/integration/expect-via-assert.integration.test.ts");
 	});

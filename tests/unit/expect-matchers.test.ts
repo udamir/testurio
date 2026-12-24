@@ -36,7 +36,7 @@ describe("toBe", () => {
 		expect(err.operator).toBe("toBe");
 		expect(err.expected).toBe(404);
 		expect(err.actual).toBe(200);
-		expect(err.message).toContain("Expected: 404");
+		expect(err.message).toContain("Expected: toBe 404");
 		expect(err.message).toContain("Received: 200");
 	});
 
@@ -156,8 +156,9 @@ describe("numeric matchers", () => {
 		expectExpectFailure(() => texpect(0.1).toBeCloseTo(0.2));
 	});
 
-	it("throws TypeError when actual is not a number", () => {
-		expect(() => texpect("foo" as unknown as number).toBeGreaterThan(1)).toThrow(TypeError);
+	it("fails when actual is not a number", () => {
+		const err = expectExpectFailure(() => texpect("foo" as unknown as number).toBeGreaterThan(1));
+		expect(err.code).toBe("ERR_MATCHER_TYPE");
 	});
 
 	it(".not.toBeGreaterThan", () => {
@@ -186,8 +187,9 @@ describe("string matchers", () => {
 		expectExpectFailure(() => texpect("foo").toContain("baz"));
 	});
 
-	it("toMatch throws TypeError on non-string actual", () => {
-		expect(() => texpect(42 as unknown as string).toMatch("x")).toThrow(TypeError);
+	it("toMatch fails on non-string actual", () => {
+		const err = expectExpectFailure(() => texpect(42 as unknown as string).toMatch("x"));
+		expect(err.code).toBe("ERR_MATCHER_TYPE");
 	});
 });
 
@@ -243,13 +245,70 @@ describe("collection matchers", () => {
 });
 
 // ============================================================================
+// Special values
+// ============================================================================
+
+describe("special values", () => {
+	it.each([/x/g, /x/y])("T-HOK-33: toMatch(%s) gives the same answer every time", (pattern) => {
+		pattern.lastIndex = 1;
+		for (let i = 0; i < 3; i++) {
+			texpect("xyz").toMatch(pattern);
+			texpect("abc").not.toMatch(pattern);
+			expectExpectFailure(() => texpect("xyz").not.toMatch(pattern));
+			expect(pattern.lastIndex).toBe(1);
+		}
+	});
+
+	it("T-HOK-34: toContain shows the missing item", () => {
+		const err = expectExpectFailure(() => texpect([1, 2]).toContain(9));
+		expect(err).toMatchObject({ code: "ERR_EXPECT", expected: 9, actual: [1, 2] });
+		expect(err.message).toContain("Expected: toContain 9");
+		expect(expectExpectFailure(() => texpect("ab").toContain("c")).message).toContain('Expected: toContain "c"');
+	});
+
+	it("T-HOK-34: BigInt and cycles compare without a TypeError", () => {
+		texpect({ a: 2n }).toHaveProperty("a", 2n);
+		const err = expectExpectFailure(() => texpect({ a: 1n }).toHaveProperty("a", 2n));
+		expect(err.message).toMatch(/Expected: toHaveProperty "a" = "?2n"?/);
+
+		const cyclic = (name: string) => {
+			const value: Record<string, unknown> = { name };
+			value.self = value;
+			return value;
+		};
+		texpect(cyclic("a")).toEqual(cyclic("a"));
+		texpect({ a: cyclic("a") }).toHaveProperty("a", cyclic("a"));
+		expect(expectExpectFailure(() => texpect(cyclic("a")).toEqual(cyclic("b"))).message).toContain("[Circular]");
+		expectExpectFailure(() => texpect({ a: 1 }).toHaveProperty("a", cyclic("a")));
+	});
+
+	it("T-HOK-34: a matcher on a value of the wrong type names both and the place", () => {
+		const err = expectExpectFailure(() => texpect("foo" as unknown as number).toBeGreaterThan(1));
+		expect(err).toMatchObject({ code: "ERR_MATCHER_TYPE", operator: "toBeGreaterThan", actual: "foo" });
+		expect(err.message).toMatch(
+			/^Assertion failed: toBeGreaterThan needs a number, received string\n {2}at tests\/unit\/expect-matchers\.test\.ts:\d+:\d+\n {2}Received: "foo"$/
+		);
+		expect(expectExpectFailure(() => texpect({} as unknown as string).toContain("x")).code).toBe("ERR_MATCHER_TYPE");
+		expect(expectExpectFailure(() => texpect(null as unknown as string).toHaveLength(1)).code).toBe("ERR_MATCHER_TYPE");
+		expect(expectExpectFailure(() => texpect(null as unknown as object).toMatchObject({})).code).toBe(
+			"ERR_MATCHER_TYPE"
+		);
+	});
+
+	it("keeps the whole message below 4 kB", () => {
+		const list = (n: number) => Array.from({ length: 500 }, (_, i) => `value ${i * n}`);
+		expect(expectExpectFailure(() => texpect(list(1)).toEqual(list(2))).message.length).toBeLessThan(4096);
+	});
+});
+
+// ============================================================================
 // Failure message format
 // ============================================================================
 
 describe("failure messages", () => {
 	it("contain Expected/Received block", () => {
 		const err = expectExpectFailure(() => texpect(1).toBe(2));
-		expect(err.message).toContain("Expected: 2");
+		expect(err.message).toContain("Expected: toBe 2");
 		expect(err.message).toContain("Received: 1");
 	});
 

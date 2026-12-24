@@ -29,7 +29,7 @@ class TestComponent extends ServiceComponent {
 
 	// --- Test seams -----------------------------------------------------------
 	setHooks(hooks: Hook[]): void {
-		this.hooks = hooks;
+		for (const hook of hooks) this.hooks.add(hook);
 	}
 
 	matchOne(message: unknown, testCaseId?: string): Hook | null {

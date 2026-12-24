@@ -86,6 +86,9 @@ export interface Step<TType extends string = string, TParams = unknown> {
 	 */
 	testCaseId?: string;
 
+	/** Name of the test case, for messages */
+	testCaseName?: string;
+
 	/**
 	 * Reporter-facing payload metadata.
 	 *

@@ -5,46 +5,18 @@
  * DataSource.exec. Pure logic — no component, protocol, or adapter dependencies.
  *
  * Retry-while semantics: predicate returns true to keep retrying, false to stop.
- *
- * Abort signal: not threaded through `runWithRetry` in this version. The
- * step-executor's abort signal is checked between steps only and is not passed
- * into `Component.executeStep`. Adding mid-step cancellation would require a
- * larger refactor of the Component interface; users who need it should keep
- * `policy.timeout` short enough to bound worst-case step duration.
  */
 
+import { setTimeout as sleep, setImmediate as yieldToLoop } from "node:timers/promises";
+import { RetryTimeoutError } from "../../errors/testurio-error";
+import { toError } from "../../utils";
 import type { RetryOptions, RetryPolicy, RetryPredicate } from "./retry.types";
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_INTERVAL_MS = 1000;
 const DEFAULT_RETRY_ON_ERROR = true;
 
-/**
- * Error thrown by `runWithRetry` when the overall timeout elapses without the
- * predicate returning false. Carries diagnostic context.
- */
-export class RetryTimeoutError extends Error {
-	public readonly attempts: number;
-	public readonly elapsedMs: number;
-	public readonly lastResult: unknown;
-	public readonly lastError: Error | undefined;
-
-	constructor(
-		attempts: number,
-		elapsedMs: number,
-		lastResult: unknown,
-		lastError: Error | undefined,
-		description: string
-	) {
-		const lastErrorSuffix = lastError ? ` (last error: ${lastError.message})` : "";
-		super(`Retry exhausted after ${elapsedMs}ms / ${attempts} attempt(s) for ${description}${lastErrorSuffix}`);
-		this.name = "RetryTimeoutError";
-		this.attempts = attempts;
-		this.elapsedMs = elapsedMs;
-		this.lastResult = lastResult;
-		this.lastError = lastError;
-	}
-}
+export { RetryTimeoutError };
 
 /**
  * Normalize a `.retry(...)` call into a `RetryPolicy`.
@@ -82,25 +54,12 @@ export function normalizeRetryPolicy<T>(
 	};
 }
 
-type AttemptOutcome<T> = { ok: true; value: T } | { ok: false; error: Error };
-
-async function runAttempt<T>(attempt: () => Promise<T>): Promise<AttemptOutcome<T>> {
-	try {
-		return { ok: true, value: await attempt() };
-	} catch (err) {
-		return { ok: false, error: err instanceof Error ? err : new Error(String(err)) };
-	}
-}
-
 /**
  * Run `attempt` repeatedly until `policy.predicate` returns false on its
  * result, or `policy.timeout` elapses.
  *
- * Time accounting:
- * - The overall timer starts before the first attempt.
- * - An in-flight attempt is allowed to finish even if its completion crosses
- *   the deadline; the post-completion predicate check decides termination.
- * - The interval sleep is clamped to remaining time so it never overshoots.
+ * The limit also ends an attempt, a predicate or a pause that is still running. The attempt gets a
+ * signal that is aborted then, and when `options.signal` is; that one ends the loop with its reason.
  *
  * Error handling:
  * - If an attempt throws and `policy.retryOnError` is true, the error is
@@ -112,43 +71,53 @@ async function runAttempt<T>(attempt: () => Promise<T>): Promise<AttemptOutcome<
  */
 export async function runWithRetry<T>(
 	policy: RetryPolicy<T>,
-	attempt: () => Promise<T>,
-	description: string
+	attempt: (signal: AbortSignal) => Promise<T>,
+	description: string,
+	options: { signal?: AbortSignal } = {}
 ): Promise<T> {
-	let remaining = policy.timeout;
+	const outer = options.signal;
+	outer?.throwIfAborted();
+
+	const start = performance.now();
+	const controller = new AbortController();
+	const { signal } = controller;
 	let attempts = 0;
 	let lastResult: T | undefined;
 	let lastError: Error | undefined;
 
-	do {
-		attempts += 1;
-		const t0 = Date.now();
-		const outcome = await runAttempt(attempt);
-
-		if (outcome.ok) {
-			lastResult = outcome.value;
-			lastError = undefined;
+	const poll = async (): Promise<T> => {
+		for (;;) {
+			attempts += 1;
+			try {
+				lastResult = await attempt(signal);
+				lastError = undefined;
+			} catch (error) {
+				if (!policy.retryOnError) throw error;
+				lastError = toError(error);
+			}
+			signal.throwIfAborted();
 			// Predicate exceptions propagate — buggy predicate is a test-author error.
-			const shouldRetry = await policy.predicate(outcome.value);
-			if (!shouldRetry) return outcome.value;
-		} else {
-			lastError = outcome.error;
-			if (!policy.retryOnError) throw outcome.error;
+			if (!lastError && !(await policy.predicate(lastResult as T))) return lastResult as T;
+			// Without a pause of its own the loop would let no timer run, not even the one of its limit
+			await (policy.interval > 0 ? sleep(policy.interval, undefined, { signal }) : yieldToLoop(undefined, { signal }));
 		}
+	};
 
-		remaining -= Date.now() - t0;
-		if (remaining <= 0) break;
+	const ended = new Promise<never>((_, reject) => {
+		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+	});
+	const onOuterAbort = () => controller.abort(outer?.reason);
+	outer?.addEventListener("abort", onOuterAbort, { once: true });
+	const timer = setTimeout(() => {
+		// A timer may fire a little early
+		const elapsed = Math.max(Math.round(performance.now() - start), policy.timeout);
+		controller.abort(new RetryTimeoutError(attempts, elapsed, lastResult, lastError, description));
+	}, policy.timeout);
 
-		if (policy.interval > 0) {
-			const delay = Math.min(policy.interval, remaining);
-			await sleep(delay);
-			remaining -= delay;
-		}
-	} while (remaining > 0);
-
-	throw new RetryTimeoutError(attempts, policy.timeout - remaining, lastResult, lastError, description);
-}
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+	try {
+		return await Promise.race([poll(), ended]);
+	} finally {
+		clearTimeout(timer);
+		outer?.removeEventListener("abort", onOuterAbort);
+	}
 }

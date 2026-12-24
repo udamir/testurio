@@ -5,6 +5,7 @@
  * Contains NO execution logic - only handler registration.
  */
 
+import { noteDeclaration } from "./assertion-runner";
 import type { Handler, Step } from "./step.types";
 
 // =============================================================================
@@ -60,6 +61,7 @@ export abstract class BaseHookBuilder {
 	 * @returns this for fluent chaining
 	 */
 	protected addHandler<T extends BaseHookBuilder = this>(handler: Handler): T {
+		if (handler.type === "assert") noteDeclaration(handler, this.addHandler);
 		this.step.handlers.push(handler);
 		return this as unknown as T;
 	}

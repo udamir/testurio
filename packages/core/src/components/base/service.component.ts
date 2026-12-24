@@ -3,7 +3,7 @@
  */
 
 import type { IBaseProtocol } from "../../protocols/base";
-import { BaseComponent } from "./base.component";
+import { BaseComponent, messageTypeOf } from "./base.component";
 import type { PayloadMatcher } from "./base.types";
 import { createMessageMatcher } from "./base.utils";
 import type { Hook } from "./hook.types";
@@ -33,17 +33,8 @@ export abstract class ServiceComponent<
 	 */
 	protected findAllMatchingHooks(message: unknown, testCaseId?: string): Hook[] {
 		const matching: Hook[] = [];
-		for (const hook of this.hooks) {
-			if (testCaseId !== undefined && !hook.persistent && hook.testCaseId !== testCaseId) {
-				continue;
-			}
-			try {
-				if (hook.isMatch(message)) {
-					matching.push(hook);
-				}
-			} catch {
-				// Matcher error = no match
-			}
+		for (const hook of this.hooks.candidates(messageTypeOf(message), testCaseId)) {
+			if (this.matches(hook, message)) matching.push(hook);
 		}
 		return matching;
 	}

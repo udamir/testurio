@@ -43,6 +43,8 @@ export abstract class BaseSyncProtocol<
 	 * These properties are never assigned at runtime - they exist only for TypeScript.
 	 */
 
+	readonly kind = "sync";
+
 	declare readonly $request: TReq;
 	declare readonly $response: TRes;
 }
@@ -60,5 +62,7 @@ export abstract class BaseAsyncProtocol<
 	T extends AsyncMessages = AsyncMessages,
 	TConnectParams = unknown,
 > extends BaseProtocol<T> {
+	readonly kind = "async";
+
 	declare readonly $connectParams?: TConnectParams;
 }

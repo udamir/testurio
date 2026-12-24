@@ -18,6 +18,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      'testurio/internal': resolve(__dirname, './packages/core/src/internal.ts'),
       'testurio': resolve(__dirname, './packages/core/src'),
       '@testurio/protocol-grpc': resolve(__dirname, './packages/protocol-grpc/src'),
       '@testurio/protocol-ws': resolve(__dirname, './packages/protocol-ws/src'),

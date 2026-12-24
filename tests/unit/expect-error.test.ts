@@ -14,7 +14,7 @@ describe("ExpectAssertionError", () => {
 			actual: 404,
 		});
 		expect(err.message).toContain("Assertion failed");
-		expect(err.message).toContain("Expected: 200");
+		expect(err.message).toContain("Expected: toBe 200");
 		expect(err.message).toContain("Received: 404");
 		expect(err.name).toBe("ExpectAssertionError");
 		expect(err.operator).toBe("toBe");

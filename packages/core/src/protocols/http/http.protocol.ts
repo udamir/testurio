@@ -128,10 +128,17 @@ export class HttpProtocol<S = never>
 		}
 
 		const method = payload.method.toUpperCase();
-		const { regex } = this.compilePath(payload.path);
+		const { path } = payload;
+		const { regex, paramNames } = this.compilePath(path);
 
 		// Store route for param extraction by adapter
-		this.routes.push({ method, path: payload.path });
+		this.routes.push({ method, path });
+
+		if (paramNames.length === 0) {
+			// Asked for every request and every hook of the server: compare the texts, the path tells most apart
+			return (_: string, request: HttpRequest): boolean =>
+				request.path === path && request.method.toUpperCase() === method;
+		}
 
 		return (_: string, request: HttpRequest): boolean => {
 			// Match by method and path pattern

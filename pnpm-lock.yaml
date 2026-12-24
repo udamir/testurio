@@ -495,6 +495,10 @@ importers:
         version: 4.1.7(@types/node@24.19.5)(@vitest/coverage-v8@4.1.7)(vite@8.0.14(@types/node@24.19.5)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.9.0))
 
   packages/core:
+    dependencies:
+      path-to-regexp:
+        specifier: ^9.0.1
+        version: 9.0.1
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.4.7
@@ -541,6 +545,10 @@ importers:
         version: 4.1.7(@types/node@24.19.5)(@vitest/coverage-v8@4.1.7)(vite@8.0.14(@types/node@24.19.5)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.9.0))
 
   packages/protocol-tcp:
+    dependencies:
+      bl:
+        specifier: ^7.0.21
+        version: 7.0.21
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.4.7
@@ -2327,6 +2335,10 @@ packages:
   bl@4.1.0:
     resolution: {integrity: sha512-1W07cM9gS6DcLperZfFSj+bWLtaPGSOHWhPiGzXmvVJbRLdG82sH/Kn8EtW1VqWVA54AKf2h5k5BbnIbwF3h6w==}
 
+  bl@7.0.21:
+    resolution: {integrity: sha512-HkC41oGpcmaEjpV1yy+GBiWlG3W6/2p5TE0taMvn+BrCnoGcAhWdc2g20c2tk9ZopSiqbSuwNk7X/gyM49Ofbg==}
+    engines: {node: '>=20'}
+
   brace-expansion@2.1.8:
     resolution: {integrity: sha512-BnlDzDYQoplTsZSvPi86CNzmbcb07X8ufR8fk1zivaiEJlXJkiq1MQyDCVmlWcsWbj6aWXqHnrwwevbrm/Saig==}
 
@@ -3145,6 +3157,9 @@ packages:
   path-scurry@1.11.1:
     resolution: {integrity: sha512-Xa4Nw17FS9ApQFJ9umLiJS4orGjm7ZzwUrwamcGQuHSzDyth9boKDaycYdDcZDuqYATXw4HFXgaqWTctW/v1HA==}
     engines: {node: '>=16 || 14 >=14.18'}
+
+  path-to-regexp@9.0.1:
+    resolution: {integrity: sha512-chr6hUVY0v3a2i2VfLvSNuMYXG31fKOc/eTay7y1JqemLvtnHhCY7l6VoF83Q6OZOHajiEOD+P68nn5myU0R7g==}
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
@@ -5361,6 +5376,8 @@ snapshots:
       inherits: 2.0.4
       readable-stream: 3.6.2
 
+  bl@7.0.21: {}
+
   brace-expansion@2.1.8:
     dependencies:
       balanced-match: 1.0.2
@@ -6204,6 +6221,8 @@ snapshots:
     dependencies:
       lru-cache: 10.4.3
       minipass: 7.1.3
+
+  path-to-regexp@9.0.1: {}
 
   pathe@2.0.3: {}
 

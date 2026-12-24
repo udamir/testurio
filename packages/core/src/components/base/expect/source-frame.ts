@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
 export interface SourceFrame {
 	file: string;
 	line: number;
@@ -6,10 +10,27 @@ export interface SourceFrame {
 }
 
 const FRAME_PAREN = /^\s*at\s+(.+?)\s+\((.+):(\d+):(\d+)\)\s*$/;
-const FRAME_PLAIN = /^\s*at\s+(.+):(\d+):(\d+)\s*$/;
-const TESTURIO_RX =
-	/(?:[\\/]packages[\\/]core[\\/]src[\\/])|(?:[\\/]node_modules[\\/]testurio[\\/])|(?:[\\/]node_modules[\\/]@testurio[\\/])/;
+const FRAME_PLAIN = /^\s*at\s+(?:async\s+)?(.+):(\d+):(\d+)\s*$/;
+const INSTALLED_RX = /[\\/]node_modules[\\/]@?testurio[\\/]/;
 const NODE_INTERNAL_RX = /^(?:node:|internal[\\/])/;
+const DRIVE_RX = /^file:\/\/\/[a-z]:/i;
+
+/** Folders with the code of this package, as a stack names them: the real ones, also through a link */
+const OWN_FOLDERS = findOwnFolders();
+
+function findOwnFolders(): string[] {
+	// The first frame is this function. That holds for CommonJS, ES modules and code run from its source.
+	const [, own = ""] = new Error().stack?.split("\n") ?? [];
+	const file = parseFrameLine(own)?.file;
+	if (!file) return [];
+	let folder = dirname(file);
+	while (!existsSync(join(folder, "package.json"))) {
+		const parent = dirname(folder);
+		if (parent === folder) return [];
+		folder = parent;
+	}
+	return ["src", "dist"].map((name) => join(folder, name) + sep);
+}
 
 export function captureSourceFrame(skipFn?: (...args: never) => unknown, errStack?: string): SourceFrame | undefined {
 	let stack = errStack;
@@ -31,14 +52,28 @@ export function captureSourceFrame(skipFn?: (...args: never) => unknown, errStac
 
 function parseFrameLine(line: string): SourceFrame | undefined {
 	const m1 = FRAME_PAREN.exec(line);
-	if (m1) return { function: m1[1], file: m1[2], line: Number(m1[3]), column: Number(m1[4]) };
+	if (m1) return { function: m1[1], file: toPath(m1[2]), line: Number(m1[3]), column: Number(m1[4]) };
 	const m2 = FRAME_PLAIN.exec(line);
-	if (m2) return { file: m2[1], line: Number(m2[2]), column: Number(m2[3]) };
+	if (m2) return { file: toPath(m2[1]), line: Number(m2[2]), column: Number(m2[3]) };
 	return undefined;
 }
 
+function toPath(file: string): string {
+	if (!file.startsWith("file://")) return file;
+	try {
+		return fileURLToPath(file, { windows: DRIVE_RX.test(file) });
+	} catch {
+		return file;
+	}
+}
+
 function isInternalFrame(file: string): boolean {
-	return TESTURIO_RX.test(file) || NODE_INTERNAL_RX.test(file) || file === "<anonymous>";
+	return (
+		OWN_FOLDERS.some((folder) => file.startsWith(folder)) ||
+		INSTALLED_RX.test(file) ||
+		NODE_INTERNAL_RX.test(file) ||
+		file === "<anonymous>"
+	);
 }
 
 export function formatSourceFrame(f: SourceFrame): string {
@@ -48,8 +83,8 @@ export function formatSourceFrame(f: SourceFrame): string {
 
 function relativizePath(file: string): string {
 	try {
-		const cwd = process.cwd();
-		if (file.startsWith(`${cwd}/`)) return file.slice(cwd.length + 1);
+		const root = process.cwd() + sep;
+		if (file.startsWith(root)) return file.slice(root.length);
 	} catch {
 		/* fall through */
 	}

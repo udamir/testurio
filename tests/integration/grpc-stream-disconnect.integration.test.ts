@@ -278,7 +278,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			const { error } = await run(grpc.status.ABORTED, "second session");
 
 			expect(error).toBe(
-				"Timeout after 200ms: client: Wait for disconnection. Arrived without a matching hook: end of the connection (1)\n" +
+				'Timeout after 200ms: AsyncClient "client" waited for disconnect.\n  Arrived instead: "end of the connection" (1)\n' +
 					"Errors outside of the steps:\n10 ABORTED: second session"
 			);
 		});
