@@ -3,7 +3,8 @@
  */
 
 import { createServer } from "node:net";
-import { DataSource, scenario, type TestStepStart, testCase, UsageError } from "testurio";
+import { type ComponentAddresses, DataSource, scenario, type TestStepStart, testCase, UsageError } from "testurio";
+import { createError } from "testurio/internal";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { errorOf, expectCleanEnd } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
@@ -191,5 +192,35 @@ describe("failure", () => {
 		expect(failures[3]?.code).toBeUndefined();
 		expect(steps).toHaveLength(4);
 		expectCleanEnd(db, probe);
+	});
+});
+
+describe("start errors of an adapter", () => {
+	const startError = async (error: Error, addresses?: ComponentAddresses) => {
+		const probe = new Probe("probe", { addresses, onStart: () => Promise.reject(error) });
+		const result = await scenario({ name: "s", components: [probe] }).run(
+			testCase("t", (test) => test.use(probe).run("work"))
+		);
+		return errorOf(result, "t");
+	};
+	const details = { address: "broker:9092", reason: "the login was refused" };
+
+	it("keep the address and the reason of the adapter", async () => {
+		const error = createError("ERR_COMPONENT_START", details, { cause: new Error("SASL 58") });
+
+		expect(await startError(error)).toMatch(/^Probe "probe" could not start on broker:9092: the login was refused/);
+	});
+
+	it("prefer the address of the component", async () => {
+		const error = createError("ERR_COMPONENT_START", details, { cause: new Error("SASL 58") });
+		const message = await startError(error, { listen: { host: "127.0.0.1", port: 5000 } });
+
+		expect(message).toMatch(/^Probe "probe" could not start on 127\.0\.0\.1:5000: the login was refused/);
+	});
+
+	it("show a wrong use of the adapter as it is", async () => {
+		const cause = new UsageError("wrong option", { code: "ERR_INVALID_OPTION" });
+
+		expect(await startError(createError("ERR_COMPONENT_START", details, { cause }))).toMatch(/^wrong option/);
 	});
 });
