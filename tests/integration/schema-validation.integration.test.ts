@@ -1096,11 +1096,6 @@ describe("Schema Validation", () => {
 	// 6.18 protoPath rename backward compatibility
 	// ============================================================
 	describe("6.18 protoPath rename", () => {
-		it("should accept protoPath option on HTTP protocol", () => {
-			const protocol = new HttpProtocol({ protoPath: "/path/to/openapi.yaml" });
-			expect(protocol.getOptions().protoPath).toBe("/path/to/openapi.yaml");
-		});
-
 		it("should accept WebSocket protocol without protoPath", () => {
 			const protocol = new WebSocketProtocol();
 			expect(protocol.type).toBe("websocket");

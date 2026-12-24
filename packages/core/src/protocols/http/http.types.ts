@@ -87,11 +87,11 @@ export type ExtractPathParams<T extends string> =
  * @example
  * ```typescript
  * type T = WithFlexibleHeaders<{ headers?: { Authorization: string } }>;
- * //   ^? { headers?: { Authorization: string } & Record<string, string | undefined> }
+ * //   ^? { headers?: { Authorization: string } & HttpHeaders }
  * ```
  */
 export type WithFlexibleHeaders<T> = T extends { headers?: infer H }
-	? Omit<T, "headers"> & { headers?: H & Record<string, string | undefined> }
+	? Omit<T, "headers"> & { headers?: H & HttpHeaders }
 	: T;
 
 /**
@@ -149,9 +149,10 @@ export type TransformHttpService<S> = {
 // =============================================================================
 
 /**
- * HTTP headers type - allows any string key (case-insensitive at runtime)
+ * HTTP headers type - allows any string key (case-insensitive at runtime).
+ * An array is one header line for each value. In received headers only `set-cookie` is an array.
  */
-export type HttpHeaders = Record<string, string | undefined>;
+export type HttpHeaders = Record<string, string | string[] | undefined>;
 
 /**
  * HTTP-specific request options

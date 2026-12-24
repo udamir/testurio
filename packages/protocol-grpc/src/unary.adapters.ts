@@ -5,7 +5,7 @@
  */
 
 import * as grpc from "@grpc/grpc-js";
-import type { ISyncClientAdapter, ISyncServerAdapter } from "testurio";
+import type { ISyncClientAdapter, ISyncServerAdapter, RequestOptions } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
 import type {
@@ -190,7 +190,12 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 		return new GrpcUnaryClientAdapter(client, requestTimeout);
 	}
 
-	async request<TReq = unknown, TRes = unknown>(messageType: string, data: TReq, timeout?: number): Promise<TRes> {
+	async request<TReq = unknown, TRes = unknown>(
+		messageType: string,
+		data: TReq,
+		limits?: RequestOptions | number
+	): Promise<TRes> {
+		const timeout = typeof limits === "number" ? limits : limits?.timeout;
 		// Check if data is wrapped in options format
 		const isOptions = hasPayload(data);
 		const options = isOptions ? (data as GrpcUnaryRequestOptions) : undefined;
