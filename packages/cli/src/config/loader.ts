@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cosmiconfig } from "cosmiconfig";
+import { configError, errorText, inputError } from "../errors.js";
 import { type Config, configSchema, SUPPORTED_EXTENSIONS } from "./schema.js";
 
 const MODULE_NAME = "testurio";
@@ -18,11 +19,16 @@ export async function loadConfig(configPath?: string): Promise<{ config: Config;
 		],
 	});
 
-	const result = configPath ? await explorer.load(path.resolve(configPath)) : await explorer.search();
+	if (configPath && !fs.existsSync(configPath)) throw configError(configPath, "Config file not found");
 
-	if (!result || result.isEmpty) {
-		throw new Error("No config file found. Run `testurio init` to create one, or use `--config` to specify a path.");
-	}
+	const result = await (configPath ? explorer.load(path.resolve(configPath)) : explorer.search()).catch(
+		(error: unknown) => {
+			throw configError(filepathOf(error) ?? configPath ?? process.cwd(), errorText(error), [], error);
+		}
+	);
+
+	if (!result) throw configError(process.cwd(), "No config file found");
+	if (result.isEmpty) throw configError(result.filepath, "The config file is empty");
 
 	const rawConfig = result.config?.default ?? result.config;
 	const configDir = path.dirname(result.filepath);
@@ -34,13 +40,19 @@ export async function loadConfig(configPath?: string): Promise<{ config: Config;
 	const parsed = configSchema.safeParse(expandedConfig);
 
 	if (!parsed.success) {
-		const issues = parsed.error.issues.map((issue) => `  - ${issue.path.join(".")}: ${issue.message}`).join("\n");
-		throw new Error(`Invalid config in ${result.filepath}:\n${issues}`);
+		const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+		throw configError(result.filepath, `Invalid config\n${issues.map((issue) => `  - ${issue}`).join("\n")}`, issues);
 	}
 
 	const config = resolveConfigPaths(parsed.data, configDir);
 
 	return { config, filepath: result.filepath };
+}
+
+/** cosmiconfig puts the path of the file that it could not load on the error. */
+function filepathOf(error: unknown): string | undefined {
+	if (!(error instanceof Error) || !("filepath" in error)) return undefined;
+	return typeof error.filepath === "string" ? error.filepath : undefined;
 }
 
 export function expandDirectorySources(rawConfig: unknown, configDir: string): unknown {
@@ -80,10 +92,7 @@ export function expandDirectorySources(rawConfig: unknown, configDir: string): u
 		const supported = entries.filter((e) => SUPPORTED_EXTENSIONS.includes(path.extname(e).toLowerCase())).sort();
 
 		if (supported.length === 0) {
-			throw new Error(
-				`No supported files found in directory '${input}'.\n` +
-					`  Supported extensions: .yaml, .yml, .json (OpenAPI) or .proto (gRPC)`
-			);
+			throw inputError(input, "No supported files found in the directory");
 		}
 
 		for (const file of supported) {

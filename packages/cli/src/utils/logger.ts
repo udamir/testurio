@@ -33,8 +33,8 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 			}
 		},
 
-		error(message: string) {
-			console.error(pc.red(formatMessage(`error: ${message}`)));
+		error(message: string, code?: string) {
+			console.error(pc.red(formatMessage(`error${code ? ` [${code}]` : ""}: ${message}`)));
 		},
 
 		debug(message: string) {
