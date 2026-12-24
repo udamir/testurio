@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-24
+
+### Added
+
+- **`AsyncClient` tells why a connection ended.** The handlers of `waitDisconnect()` receive a `DisconnectReason` (`code`, `message`, `error`). gRPC streams fill it with their final status; WebSocket and TCP leave it empty. Custom adapters can pass it to the close handler.
+
+- **`AsyncClient.onDisconnect()`** — Non-strict counterpart of `waitDisconnect()`: works whether the connection ends before or after the step.
+
+### Changed
+
+- **A gRPC stream that ends with a status other than `OK` no longer fails a test case that has a disconnect hook.** `waitDisconnect()` without an assertion accepts every ending. Without a hook the test case still fails, and the error names the status.
+
+- **The gRPC stream client adapter reports a failed stream through `onClose(reason)`** and no longer calls `onError`. This matters only for code that uses the adapter without `AsyncClient`.
+
+### Fixed
+
+- **The late ending of a closed connection no longer reaches the hooks of a new connection** or of the next test case.
+
+- **Parallel test cases no longer resolve each other's `onResponse` / `waitResponse` hooks** when they share a `Client`. Hooks from `scenario.init()` still see all responses.
+
+- **Parallel test cases no longer clear or receive each other's unhandled component errors.** Errors without a known test case still fail every test case.
+
 ## [0.7.3] - 2026-06-11
 
 ### Added

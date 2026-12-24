@@ -104,9 +104,11 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			retry?: RetryPolicy<P["$response"]>;
 		};
 
-		// Find matching response hooks (already registered with pending in Phase 1)
+		// Find matching response hooks (already registered with pending in Phase 1).
+		// Scope to the originating test case so parallel test cases sharing this
+		// Client don't resolve each other's onResponse/waitResponse hooks.
 		const preMatchMessage: ResponseMessage = { type: params.messageType, payload: undefined };
-		const matchingHooks = this.findAllMatchingHooks(preMatchMessage);
+		const matchingHooks = this.findAllMatchingHooks(preMatchMessage, step.testCaseId);
 
 		if (params.retry) {
 			// Retry path: per-attempt re-resolution + re-validation (per design §2.2).

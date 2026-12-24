@@ -404,9 +404,11 @@ export class TestScenario {
 		const builder = this.createBuilder();
 		let testCaseComponents: Component[] = [];
 
-		// Clear unhandled errors before test case
+		// Clear this test case's (and scenario-level) unhandled errors before it
+		// runs. Scoped by testCaseId so a parallel test case doesn't wipe another
+		// test case's in-flight errors.
 		for (const component of this.components.values()) {
-			component.clearUnhandledErrors();
+			component.clearUnhandledErrors(testCase.testCaseId);
 		}
 
 		const result = await testCase.execute(builder, {
@@ -423,10 +425,16 @@ export class TestScenario {
 			},
 		});
 
-		// Check for unhandled errors from components (e.g., server-side assertion failures)
+		// Check for unhandled errors from components (e.g., server-side assertion
+		// failures). Collect only this test case's (and scenario-level) errors so
+		// parallel test cases aren't cross-attributed each other's failures.
 		const unhandledErrors: Error[] = [];
 		for (const component of this.components.values()) {
-			unhandledErrors.push(...component.getUnhandledErrors());
+			for (const entry of component.getUnhandledErrorEntries()) {
+				if (entry.testCaseId === undefined || entry.testCaseId === testCase.testCaseId) {
+					unhandledErrors.push(entry.error);
+				}
+			}
 		}
 
 		// If test passed but there are unhandled errors, mark as failed

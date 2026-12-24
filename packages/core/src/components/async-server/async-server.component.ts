@@ -1094,7 +1094,12 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				});
 
 				// Set up backend close handler
-				backendConnection.onClose(() => {
+				backendConnection.onClose((reason) => {
+					// The protocol regards the ending as a failure
+					if (reason?.error) {
+						this.trackUnhandledError(reason.error);
+					}
+
 					// Backend closed - close client connection
 					clientConnection.close().catch(() => {});
 					this._connections.delete(connectionId);

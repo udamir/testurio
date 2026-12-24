@@ -136,8 +136,22 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		return [...this.unhandledErrors];
 	}
 
-	clearUnhandledErrors(): void {
-		this.unhandledErrors = [];
+	/**
+	 * Clear tracked unhandled errors.
+	 *
+	 * @param testCaseId - When provided, only this test case's errors (and
+	 *   scenario-level errors with no `testCaseId`) are cleared; errors owned by
+	 *   other test cases are retained so parallel test cases don't wipe each
+	 *   other's in-flight errors. Omit to clear all (scenario-level semantics).
+	 */
+	clearUnhandledErrors(testCaseId?: string): void {
+		if (testCaseId === undefined) {
+			this.unhandledErrors = [];
+			return;
+		}
+		this.unhandledErrors = this.unhandledErrors.filter(
+			(entry) => entry.testCaseId !== undefined && entry.testCaseId !== testCaseId
+		);
 	}
 
 	// =========================================================================
@@ -231,9 +245,19 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	// Hook Utilities
 	// =========================================================================
 
-	protected findMatchingHook(message: unknown): Hook | null {
+	/**
+	 * Find the first unresolved hook matching `message`.
+	 *
+	 * @param testCaseId - When provided, only hooks owned by this test case
+	 *   (or persistent scenario-level hooks) are considered. Omit for
+	 *   inbound-driven dispatch where the originating test case is unknown.
+	 */
+	protected findMatchingHook(message: unknown, testCaseId?: string): Hook | null {
 		for (const hook of this.hooks) {
 			if (hook.resolved) continue;
+			if (testCaseId !== undefined && !hook.persistent && hook.testCaseId !== testCaseId) {
+				continue;
+			}
 			try {
 				if (hook.isMatch(message)) {
 					return hook;

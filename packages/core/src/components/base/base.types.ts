@@ -113,8 +113,19 @@ export interface Component<TStepBuilder = unknown> {
 	/** Get unhandled errors */
 	getUnhandledErrors(): Error[];
 
-	/** Clear unhandled errors */
-	clearUnhandledErrors(): void;
+	/**
+	 * Get unhandled errors with their originating test case id (if any).
+	 * Used by `TestScenario` to attribute per-test-case errors under parallel
+	 * execution.
+	 */
+	getUnhandledErrorEntries(): ReadonlyArray<{ error: Error; testCaseId?: string }>;
+
+	/**
+	 * Clear unhandled errors. When `testCaseId` is provided, only that test
+	 * case's errors (and scenario-level errors) are cleared; other test cases'
+	 * errors are retained. Omit to clear all.
+	 */
+	clearUnhandledErrors(testCaseId?: string): void;
 }
 
 // =============================================================================

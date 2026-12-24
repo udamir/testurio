@@ -182,7 +182,18 @@ new AsyncClient(name: string, options: AsyncClientOptions)
 | `onEvent(messageType, matcher?)`           | hook   | Non-blocking event handler                                              |
 | `waitEvent(messageType, options?)`         | wait   | Block until event arrives                                               |
 | `disconnect()`                             | action | Close the connection                                                    |
+| `onDisconnect()`                           | hook   | Handle the end of the connection, before or after this step             |
 | `waitDisconnect()`                         | wait   | Block until connection closes                                           |
+
+### DisconnectReason
+
+| Field     | Type     | Description                                                              |
+| --------- | -------- | ------------------------------------------------------------------------ |
+| `code`    | `number` | _(optional)_ Status of the protocol (gRPC: the status code)              |
+| `message` | `string` | _(optional)_ Text that the server sent with it                           |
+| `error`   | `Error`  | _(optional)_ Set when the ending is a failure (gRPC: every status but OK) |
+
+WebSocket and TCP give no reason. See [Expected Disconnects](../guide/components.md#expected-disconnects).
 
 ## AsyncServer
 

@@ -330,6 +330,18 @@ export interface IAsyncServerAdapter {
 }
 
 /**
+ * Why a connection ended, as far as the protocol tells it.
+ */
+export interface DisconnectReason {
+	/** Status or close code of the protocol (gRPC: the status code) */
+	code?: number;
+	/** Text that the peer sent with it */
+	message?: string;
+	/** Set when the protocol regards the ending as a failure (gRPC: every status except OK) */
+	error?: Error;
+}
+
+/**
  * Client adapter for async protocols
  * Used for both:
  * - Client connections (AsyncClient -> server)
@@ -360,8 +372,8 @@ export interface IAsyncClientAdapter<TContext = unknown> {
 	/** Register message handler */
 	onMessage(handler: (message: Message) => void): void;
 
-	/** Register close handler */
-	onClose(handler: () => void): void;
+	/** Register close handler. The reason is optional: not every protocol knows one. */
+	onClose(handler: (reason?: DisconnectReason) => void): void;
 
 	/** Register error handler */
 	onError(handler: (error: Error) => void): void;

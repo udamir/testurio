@@ -22,10 +22,10 @@ interface MockStepBuilder {
  */
 function createMockComponent(
 	name: string,
-	executeStepFn?: (step: Step) => Promise<void> | void
+	executeStepFn?: (step: Step, track: (error: Error, testCaseId?: string) => void) => Promise<void> | void
 ): Component<MockStepBuilder> {
 	const hooks: Step[] = [];
-	const unhandledErrors: Error[] = [];
+	const unhandledErrors: { error: Error; testCaseId?: string }[] = [];
 	let state: "created" | "starting" | "started" | "stopping" | "stopped" | "error" = "created";
 
 	const component = {
@@ -41,16 +41,28 @@ function createMockComponent(
 		}),
 		executeStep: vi.fn(async (step: Step) => {
 			if (executeStepFn) {
-				await executeStepFn(step);
+				await executeStepFn(step, (error: Error, testCaseId?: string) => {
+					unhandledErrors.push({ error, testCaseId });
+				});
 			}
 		}),
 		clearHooks: vi.fn((_testCaseId?: string) => {
 			hooks.length = 0;
 		}),
 		// Error tracking
-		getUnhandledErrors: vi.fn(() => [...unhandledErrors]),
-		clearUnhandledErrors: vi.fn(() => {
+		trackUnhandledError: (error: Error, testCaseId?: string) => {
+			unhandledErrors.push({ error, testCaseId });
+		},
+		getUnhandledErrors: vi.fn(() => unhandledErrors.map((e) => e.error)),
+		getUnhandledErrorEntries: vi.fn(() => [...unhandledErrors]),
+		clearUnhandledErrors: vi.fn((testCaseId?: string) => {
+			if (testCaseId === undefined) {
+				unhandledErrors.length = 0;
+				return;
+			}
+			const kept = unhandledErrors.filter((e) => e.testCaseId !== undefined && e.testCaseId !== testCaseId);
 			unhandledErrors.length = 0;
+			unhandledErrors.push(...kept);
 		}),
 		// Step builder factory
 		createStepBuilder: vi.fn((context: ITestCaseContext) => ({
@@ -64,6 +76,7 @@ function createMockComponent(
 					params: {},
 					handlers: [],
 					mode: "action",
+					testCaseId: context.testCaseId,
 				});
 			},
 			onEvent: (description: string) => {
@@ -75,6 +88,7 @@ function createMockComponent(
 					params: {},
 					handlers: [],
 					mode: "hook",
+					testCaseId: context.testCaseId,
 				});
 			},
 		})),
@@ -196,6 +210,63 @@ describe("TestScenario", () => {
 
 			expect(result.passed).toBe(false);
 			expect(result.failedTests).toBe(1);
+		});
+
+		it("should attribute an unhandled error only to its originating test case under parallel execution", async () => {
+			// A shared component that records a test-case-attributed unhandled error
+			// (mirrors how Subscriber tags adapter errors with the originating TC).
+			const shared = createMockComponent("api", (step, track) => {
+				if (step.description === "boom") {
+					track(new Error("component failure in A"), step.testCaseId);
+				}
+			});
+			const testScenario = new TestScenario({
+				name: "Parallel error attribution",
+				components: [shared],
+			});
+
+			const tcA = testCase("A fails", (test) => {
+				test.use(shared).doAction("boom");
+			});
+			const tcB = testCase("B passes", (test) => {
+				test.use(shared).doAction("noop");
+			});
+
+			// Parallel groups: each argument is its own concurrent group.
+			const result = await testScenario.run(tcA, tcB);
+
+			const a = result.testCases.find((t) => t.name === "A fails");
+			const b = result.testCases.find((t) => t.name === "B passes");
+
+			// A's unhandled error surfaces to A only.
+			expect(a?.passed).toBe(false);
+			expect(a?.error).toContain("component failure in A");
+			// B is not cross-attributed A's error, and A's in-flight error was not
+			// cleared by B's pre-run clear.
+			expect(b?.passed).toBe(true);
+		});
+
+		it("should surface a scenario-level (untagged) unhandled error to every test case", async () => {
+			// An untagged error (testCaseId === undefined) is scenario-level and must
+			// remain visible to all test cases (backward-compatible behavior).
+			const shared = createMockComponent("api", (step, track) => {
+				if (step.description === "boom") {
+					track(new Error("scenario-level failure"));
+				}
+			});
+			const testScenario = new TestScenario({
+				name: "Scenario-level error",
+				components: [shared],
+			});
+
+			const tc = testCase("observes scenario error", (test) => {
+				test.use(shared).doAction("boom");
+			});
+
+			const result = await testScenario.run(tc);
+
+			expect(result.passed).toBe(false);
+			expect(result.testCases[0]?.error).toContain("scenario-level failure");
 		});
 
 		it("should run init handler before tests", async () => {

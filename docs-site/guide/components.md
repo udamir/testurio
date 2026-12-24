@@ -141,6 +141,7 @@ const ws = new AsyncClient('ws-client', {
 | `disconnect()`                     | action | Close the connection                                            |
 | `onEvent(messageType)`             | hook   | Register a non-blocking event handler                           |
 | `waitEvent(messageType, options?)` | wait   | Block until event arrives                                       |
+| `onDisconnect()`                   | hook   | Handle the end of the connection, before or after this step     |
 | `waitDisconnect()`                 | wait   | Block until connection closes                                   |
 
 ```typescript
@@ -183,6 +184,23 @@ ws.connect(() => ({
   query: { version: '2' },
 }));
 ```
+
+### Expected Disconnects
+
+`waitDisconnect()` and `onDisconnect()` receive the reason, so a test can check why the server ended the connection:
+
+```typescript
+import { status } from '@grpc/grpc-js';
+
+stream.connect({ metadata: { 'api-key': 'wrong' } });
+stream.onDisconnect().assert('refused', (reason) => reason.code === status.UNAUTHENTICATED);
+```
+
+- `waitDisconnect()` requires the ending while the step waits.
+- `onDisconnect()` works before or after the ending, but does not fail when the connection stays open. If the connection ends after the step, a failing assertion reports only its name.
+- Without either, a gRPC stream that ends with a status other than `OK` fails the test case.
+
+Use one test case per connection: the first ending resolves all `waitDisconnect()` steps of that client and rejects its `waitEvent()` steps, including later ones.
 
 ### Reconnection
 
