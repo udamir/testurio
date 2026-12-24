@@ -5,6 +5,7 @@
  */
 
 import type { Options } from "amqplib";
+import type { PublishOptions } from "testurio";
 
 /**
  * RabbitMQ adapter configuration
@@ -18,13 +19,15 @@ export interface RabbitMQAdapterConfig {
 	url: string;
 
 	/**
-	 * Exchange name for publishing
-	 * @default "" (default exchange)
+	 * Exchange name. The topic of a message is its routing key.
+	 *
+	 * Without an exchange a topic is the name of a queue. A queue gives each message to one consumer
+	 * only, so patterns and more than one subscriber for a topic need an exchange.
 	 */
 	exchange?: string;
 
 	/**
-	 * Exchange type
+	 * Exchange type. Only with an `exchange`.
 	 * @default "topic"
 	 */
 	exchangeType?: "direct" | "fanout" | "topic" | "headers";
@@ -36,9 +39,9 @@ export interface RabbitMQAdapterConfig {
 	durable?: boolean;
 
 	/**
-	 * Socket options for connection
+	 * Socket options for connection. `timeout` is the limit for connecting in ms, by default 5000.
 	 */
-	socketOptions?: Options.Connect;
+	socketOptions?: Options.Connect & { timeout?: number };
 
 	/**
 	 * Prefetch count for consumers
@@ -47,13 +50,15 @@ export interface RabbitMQAdapterConfig {
 	prefetch?: number;
 
 	/**
-	 * Whether to auto-acknowledge messages
+	 * Whether the broker may forget a message as soon as it is sent. With `false` a message is acknowledged
+	 * after its `onMessage` hooks have run, and rejected without requeue when one of them fails. A message
+	 * for a wait step is acknowledged when it arrives.
 	 * @default true
 	 */
 	autoAck?: boolean;
 
 	/**
-	 * Queue options for consumers
+	 * Options of the queues that testurio creates. An existing queue is used as it is.
 	 */
 	queueOptions?: Options.AssertQueue;
 
@@ -63,6 +68,27 @@ export interface RabbitMQAdapterConfig {
 	 */
 	heartbeat?: number;
 }
+
+/**
+ * Options for publishing a message
+ */
+export interface RabbitMQPublishOptions extends PublishOptions {
+	/**
+	 * Routing key, or name of the queue without an exchange
+	 * @default the topic
+	 */
+	routingKey?: string;
+}
+
+/**
+ * A message of `publishBatch()`
+ */
+export interface RabbitMQBatchMessage<TPayload = unknown> extends RabbitMQPublishOptions {
+	payload: TPayload;
+}
+
+/** AMQP has no message key. This header carries it. */
+export const KEY_HEADER = "x-testurio-key";
 
 /**
  * RabbitMQ message metadata
