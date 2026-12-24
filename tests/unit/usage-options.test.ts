@@ -3,7 +3,17 @@
  */
 
 import { readFileSync } from "node:fs";
-import { TesturioError } from "testurio";
+import {
+	AsyncClient,
+	AsyncServer,
+	Client,
+	DataSource,
+	HttpProtocol,
+	Publisher,
+	Server,
+	Subscriber,
+	TesturioError,
+} from "testurio";
 import {
 	checkAddress,
 	checkDuration,
@@ -17,6 +27,9 @@ import {
 } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { WebSocketProtocol } from "../../packages/protocol-ws/src";
+import { createFakeAdapter } from "../mocks/fakeDSAdapter";
+import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
 const owner = 'Client "api"';
 
@@ -138,5 +151,95 @@ describe("checkTls", () => {
 			code: "ERR_INVALID_TLS",
 			details: { field: "rejectUnauthorized" },
 		});
+	});
+});
+
+describe("Options of a component", () => {
+	const address = { host: "127.0.0.1", port: 1 };
+	const http = new HttpProtocol();
+	const ws = new WebSocketProtocol();
+	const components = [
+		{ type: Client, first: "protocol", valid: { protocol: http, targetAddress: address } },
+		{ type: Server, first: "protocol", valid: { protocol: http, listenAddress: address } },
+		{ type: AsyncClient, first: "protocol", valid: { protocol: ws, targetAddress: address } },
+		{ type: AsyncServer, first: "protocol", valid: { protocol: ws, listenAddress: address } },
+		{ type: Publisher, first: "adapter", valid: { adapter: createFakeMQAdapter() } },
+		{ type: Subscriber, first: "adapter", valid: { adapter: createFakeMQAdapter() } },
+		{ type: DataSource, first: "adapter", valid: { adapter: createFakeAdapter() } },
+	].map((component) => ({ ...component, kind: component.type.name }));
+
+	type Constructor = (typeof components)[number]["type"];
+
+	/** The error of `new type(name, options)` with values that the types refuse */
+	function refusal(type: Constructor, name: unknown, options?: unknown) {
+		const error = failure(() => Reflect.construct(type, [name, options]));
+		expect(error).toMatchObject({ name: "UsageError", code: "ERR_INVALID_OPTION" });
+		return error;
+	}
+
+	describe.each(components)("$kind", ({ type, kind, first, valid }) => {
+		it.each([[undefined], [{}], [null]])("T-USE-25: refuses %s as options", (options) => {
+			const error = refusal(type, "x", options);
+			expect(error.details).toMatchObject({ owner: `${kind} "x"`, path: first });
+		});
+
+		it.each(["", " ", undefined, 5])("T-USE-25: refuses the name %j", (name) => {
+			expect(refusal(type, name, valid).details).toMatchObject({ owner: kind, path: "name" });
+		});
+
+		it("T-USE-25: refuses an unknown option and accepts the valid ones", () => {
+			expect(refusal(type, "x", { ...valid, adress: 1 }).details.path).toBe("adress");
+			expect(() => Reflect.construct(type, ["x", valid])).not.toThrow();
+		});
+	});
+
+	describe.each([
+		{ type: Client, option: "targetAddress", valid: { protocol: http } },
+		{ type: AsyncClient, option: "targetAddress", valid: { protocol: ws } },
+		{ type: Server, option: "listenAddress", valid: { protocol: http } },
+		{ type: AsyncServer, option: "listenAddress", valid: { protocol: ws } },
+		{ type: Server, option: "targetAddress", valid: { protocol: http, listenAddress: address } },
+		{ type: AsyncServer, option: "targetAddress", valid: { protocol: ws, listenAddress: address } },
+	])("$option of $type.name", ({ type, option, valid }) => {
+		it.each([undefined, "8080", "abc", -1, 65536, 1.5, Number.NaN])("T-USE-26: refuses the port %j", (port) => {
+			const error = refusal(type, "x", { ...valid, [option]: { host: "h", port } });
+			expect(error.details.path).toBe(`${option}.port`);
+		});
+
+		it.each(["", "http://x", "x:80"])("T-USE-26: refuses the host %j", (host) => {
+			const error = refusal(type, "x", { ...valid, [option]: { host, port: 80 } });
+			expect(error.details.path).toBe(`${option}.host`);
+			if (host) expect(error.message).toMatch(/Fix: .*host.*port/);
+		});
+	});
+
+	it.each([
+		{ type: Client, option: "targetAddress", protocol: http },
+		{ type: Server, option: "listenAddress", protocol: http },
+		{ type: AsyncClient, option: "targetAddress", protocol: ws },
+		{ type: AsyncServer, option: "listenAddress", protocol: ws },
+	])("T-USE-26: $type.name needs $option", ({ type, option, protocol }) => {
+		expect(refusal(type, "x", { protocol }).details.path).toBe(option);
+	});
+
+	it.each<[string, Constructor, object, string, string]>([
+		["Server with WebSocketProtocol", Server, { protocol: ws }, "protocol", "use AsyncServer"],
+		["Client with WebSocketProtocol", Client, { protocol: ws }, "protocol", "use AsyncClient"],
+		["AsyncServer with HttpProtocol", AsyncServer, { protocol: http }, "protocol", "use Server"],
+		["AsyncClient with HttpProtocol", AsyncClient, { protocol: http }, "protocol", "use Client"],
+		["a class instead of an object", Server, { protocol: HttpProtocol }, "protocol", "new HttpProtocol(...)"],
+		[
+			"DataSource with a queue",
+			DataSource,
+			{ adapter: createFakeMQAdapter() },
+			"adapter",
+			"use Publisher or Subscriber",
+		],
+		["Publisher with a data source", Publisher, { adapter: createFakeAdapter() }, "adapter", "use DataSource"],
+		["Subscriber with a data source", Subscriber, { adapter: createFakeAdapter() }, "adapter", "use DataSource"],
+	])("T-USE-27: refuses %s", (_, type, options, path, hint) => {
+		const error = refusal(type, "x", options);
+		expect(error.details.path).toBe(path);
+		expect(error.message).toContain(hint);
 	});
 });

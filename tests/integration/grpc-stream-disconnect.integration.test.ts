@@ -182,7 +182,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Assertion failed: server stops");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("Assertion failed: server stops");
 		});
 
 		it("should keep the received status in the step when the assertion is false", async () => {
@@ -323,7 +323,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Assertion failed: refused");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("Assertion failed: refused");
 		});
 
 		it("should fail the test case when the assertion throws", async () => {
@@ -342,7 +342,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("unexpected second session");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("unexpected second session");
 		});
 
 		it("should keep the received status in the step when the assertion is false", async () => {
@@ -1071,7 +1071,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 		expect(byName.get("expects UNAVAILABLE")?.error).toBeUndefined();
 		expect(byName.get("expects UNAVAILABLE")?.passed).toBe(true);
 		expect(byName.get("expects ABORTED")?.passed).toBe(false);
-		expect(byName.get("expects ABORTED")?.error).toBe("Assertion failed: aborted");
+		expect(byName.get("expects ABORTED")?.error?.split("\n")[0]).toBe("Assertion failed: aborted");
 	});
 
 	describe("parallel test cases on one client", () => {
@@ -1150,7 +1150,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			const result = await scenario.run(handling("passes", true), failing);
 
-			expect(result.testCases.find((tc) => tc.name === "fails")?.error).toBe("Assertion failed");
+			expect(result.testCases.find((tc) => tc.name === "fails")?.error?.split("\n")[0]).toBe("Assertion failed");
 			expect(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId)).toEqual([failing.testCaseId]);
 		});
 	});

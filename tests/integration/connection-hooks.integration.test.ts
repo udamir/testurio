@@ -531,8 +531,8 @@ describe("Connection Linking", () => {
 				test.use(server).onConnection("client1", {
 					matcher: (ctx) => {
 						// TCP protocol context includes remoteAddress
-						const tcpCtx = ctx as { remoteAddress?: string };
-						return tcpCtx.remoteAddress !== undefined;
+						const tcpCtx = ctx as { remoteAddress?: string } | undefined;
+						return tcpCtx?.remoteAddress !== undefined;
 					},
 				});
 			});

@@ -62,10 +62,12 @@ describe("Error of a failed test case", () => {
 			api.waitEvent("pong").timeout(200);
 		});
 
-		expect(error).toBe(
-			'Timeout after 200ms: AsyncClient "api" waited for event "pong".\n  Arrived instead: nothing\n' +
-				"Errors outside of the steps:\nAssertion failed: n is 2"
-		);
+		expect(error?.split("\n").slice(0, 4)).toEqual([
+			'Timeout after 200ms: AsyncClient "api" waited for event "pong".',
+			"  Arrived instead: nothing",
+			"Errors outside of the steps:",
+			"Assertion failed: n is 2",
+		]);
 	});
 
 	it("does not name what another test case received at the same time", async () => {

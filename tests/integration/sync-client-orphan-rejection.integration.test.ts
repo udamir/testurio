@@ -16,7 +16,7 @@
  * will revisit the broader contract.
  */
 
-import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import { Client, type Component, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
 
@@ -34,6 +34,11 @@ interface OrphanService {
 // =============================================================================
 // Tests
 // =============================================================================
+
+/** Test cases to which the errors outside of the steps belong */
+function errorOwners(client: Pick<Component, "getUnhandledErrorEntries">): Array<string | undefined> {
+	return [...new Set(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId))];
+}
 
 describe("Sync Client — orphan request rejection (task 036)", () => {
 	it("Test A: fire-and-forget request whose rejection arrives during scenario teardown is surfaced via getUnhandledErrors", async () => {
@@ -78,6 +83,7 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		const errors = client.getUnhandledErrors();
 		expect(errors.length).toBeGreaterThanOrEqual(1);
 		expect(errors[0]).toBeInstanceOf(Error);
+		expect(errorOwners(client)).toEqual([tc.testCaseId]);
 	}, 15_000);
 
 	it("Test B: fire-and-forget happy-path request preserves result.passed === true", async () => {
@@ -121,6 +127,8 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		// surfacing teardown rejections as test failures is deferred (see
 		// design.md → "Surfacing teardown rejections as failures").
 		expect(result.passed, result.error).toBe(true);
+		// The rejection may arrive after the end, but it never belongs to somebody else
+		for (const owner of errorOwners(client)) expect(owner).toBe(tc.testCaseId);
 	}, 15_000);
 
 	it("Test C: request WITH onResponse — when the request rejects, the step failure surfaces via rejectHook (no duplicate failure from the fallback .catch)", async () => {
@@ -158,5 +166,6 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		// `.catch` observe the same rejection.
 		expect(result.testCases).toHaveLength(1);
 		expect(result.testCases[0].failedSteps).toBe(1);
+		for (const owner of errorOwners(client)) expect(owner).toBe(tc.testCaseId);
 	}, 15_000);
 });

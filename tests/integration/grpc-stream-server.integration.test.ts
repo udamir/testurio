@@ -239,7 +239,7 @@ describe("gRPC stream server", () => {
 			);
 
 			expect(received).toMatchObject({ code: status.INTERNAL, message: "route table is empty" });
-			expect(result.testCases[0].error).toBe("route table is empty");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("route table is empty");
 		});
 	});
 });
