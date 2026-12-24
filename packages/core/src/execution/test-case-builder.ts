@@ -7,7 +7,11 @@
  */
 
 import type { Component, CreateComponentOptions, ITestCaseContext } from "../components/base";
+import { captureSourceFrame, formatSourceFrame } from "../components/base/expect/source-frame";
 import type { Step } from "../components/base/step.types";
+import { stepOperation } from "../components/base/wait-message";
+import { createError } from "../errors/create-error";
+import { componentHint, duplicateComponent, invalidArgument, isComponent } from "./argument-checks";
 import type { TestPhase } from "./execution.types";
 
 /**
@@ -28,22 +32,29 @@ export class TestCaseBuilder implements ITestCaseContext {
 	private steps: Step[] = [];
 	private currentPhase: TestPhase = "test";
 	private pendingComponents: PendingComponent[] = [];
-	private componentRegistry?: Map<string, Component>;
+	/** Where each step was declared. V8 makes the text of a stack only when it is read. */
+	private readonly declarations = new WeakMap<Step, { stack?: string }>();
+	private firstCleanupStep?: number;
+	/** Gets the error of a step that is declared when the test case runs already */
+	private onLateStep?: (error: Error) => void;
 
 	/**
 	 * Test case ID for hook isolation.
 	 * Set by TestCase.execute() before building steps.
 	 */
 	private _testCaseId?: string;
+	private _testCaseName?: string;
 
+	/** @param components - Components that the test case can see, by name. use() adds to it. */
 	constructor(private components: Map<string, Component>) {}
 
 	/**
 	 * Set the test case ID for hook isolation.
 	 * Called by TestCase.execute() before building steps.
 	 */
-	setTestCaseId(testCaseId: string): void {
+	setTestCaseId(testCaseId: string, testCaseName?: string): void {
 		this._testCaseId = testCaseId;
+		this._testCaseName = testCaseName;
 	}
 
 	/**
@@ -53,18 +64,15 @@ export class TestCaseBuilder implements ITestCaseContext {
 		return this._testCaseId;
 	}
 
+	get testCaseName(): string | undefined {
+		return this._testCaseName;
+	}
+
 	/**
 	 * Get current phase (ITestCaseContext implementation)
 	 */
 	get phase(): string {
 		return this.currentPhase;
-	}
-
-	/**
-	 * Set component registry for dynamic component registration
-	 */
-	setComponentRegistry(registry: Map<string, Component>): void {
-		this.componentRegistry = registry;
 	}
 
 	/**
@@ -81,6 +89,11 @@ export class TestCaseBuilder implements ITestCaseContext {
 		this.pendingComponents = [];
 	}
 
+	/** Components that the steps can use */
+	getComponents(): Component[] {
+		return [...this.components.values()];
+	}
+
 	/**
 	 * Set current phase (for internal use)
 	 */
@@ -95,12 +108,46 @@ export class TestCaseBuilder implements ITestCaseContext {
 		return [...this.steps];
 	}
 
+	/** Index of the first step of after() */
+	get cleanupFrom(): number {
+		return this.firstCleanupStep ?? this.steps.length;
+	}
+
+	/** file:line:column of the call that declared a step */
+	locate(step: Step): string | undefined {
+		const stack = this.declarations.get(step)?.stack;
+		const frame = stack ? captureSourceFrame(undefined, stack) : undefined;
+		return frame && formatSourceFrame(frame);
+	}
+
+	/**
+	 * End the declaration: from now on every new step is an error
+	 * @internal
+	 */
+	seal(onLateStep: (error: Error) => void): void {
+		this.onLateStep = onLateStep;
+	}
+
 	/**
 	 * Register a step (ITestCaseContext implementation)
 	 * Accepts Step object (pure data, no action function)
 	 */
 	registerStep(step: Step): void {
+		this.checkNotSealed(step.type, stepOperation(step) ?? step.description);
+		const declaration: { stack?: string } = {};
+		Error.captureStackTrace(declaration, this.registerStep);
+		this.declarations.set(step, declaration);
+		if (this.currentPhase === "after") this.firstCleanupStep ??= this.steps.length;
 		this.steps.push(step);
+	}
+
+	private checkNotSealed(method: string, operation: string | undefined): void {
+		if (!this.onLateStep) return;
+		const testCase = this._testCaseName ?? `${this.currentPhase}()`;
+		const error = createError("ERR_STEP_ADDED_LATE", { method, operation, testCase });
+		// The handler that called may catch it
+		this.onLateStep(error);
+		throw error;
 	}
 
 	/**
@@ -108,6 +155,7 @@ export class TestCaseBuilder implements ITestCaseContext {
 	 *
 	 * If the component is not already registered, it will be auto-registered
 	 * with testCase scope (automatically cleaned up after the test case completes).
+	 * Its name is known in this test case only.
 	 *
 	 * Works with any Component type - built-in (Client, Server, AsyncClient, AsyncServer)
 	 * or custom components (like DataSource).
@@ -137,11 +185,16 @@ export class TestCaseBuilder implements ITestCaseContext {
 	 * ```
 	 */
 	use<TStepBuilder>(component: Component<TStepBuilder>): TStepBuilder {
+		if (!isComponent(component)) {
+			const owner = this._testCaseName === undefined ? undefined : `test case "${this._testCaseName}"`;
+			throw invalidArgument({ method: "use", owner }, "component", "a component", component, componentHint(component));
+		}
+		this.checkNotSealed("use", component.name);
+
+		const known = this.components.get(component.name);
+		if (known && known !== component) throw duplicateComponent(known, component);
 		// Auto-register component if not already registered (with testCase scope)
-		if (!this.components.has(component.name)) {
-			if (this.componentRegistry) {
-				this.componentRegistry.set(component.name, component);
-			}
+		if (!known) {
 			this.components.set(component.name, component);
 			// Queue for starting with testCase scope (auto-cleanup)
 			this.pendingComponents.push({

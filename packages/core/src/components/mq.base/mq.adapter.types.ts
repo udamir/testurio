@@ -68,7 +68,8 @@ export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessag
 	createSubscriber(codec?: Codec): Promise<IMQSubscriberAdapter<TMessage, P>>;
 
 	/**
-	 * Dispose of adapter resources.
+	 * Dispose of adapter resources. The scenario calls it at the end of a run.
+	 * The adapter must work again after it, because a scenario can run more than once.
 	 */
 	dispose(): Promise<void>;
 }
