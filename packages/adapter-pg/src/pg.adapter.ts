@@ -5,9 +5,57 @@
  * Provides connection pool management and native client access.
  */
 
-import { Pool, type PoolClient } from "pg";
-import type { DataSourceAdapter, DataSourceAdapterEvents, Unsubscribe } from "testurio";
+import { Socket } from "node:net";
+import { Client, Pool, type PoolConfig } from "pg";
+import type { Address, DataSourceAdapter, DataSourceAdapterEvents, Unsubscribe } from "testurio";
+import {
+	checkAdapterOptions,
+	checkBooleanOrObject,
+	checkCount,
+	checkDuration,
+	checkHost,
+	checkPort,
+	checkText,
+	connectionError,
+	createError,
+	withLimit,
+} from "testurio/internal";
 import type { PostgresAdapterConfig } from "./pg.types.js";
+
+const OPTIONS = {
+	host: checkHost,
+	port: checkPort,
+	database: checkText,
+	user: checkText,
+	password: checkText,
+	connectionString: checkText,
+	max: checkCount,
+	min: checkCount,
+	connectionTimeoutMillis: checkDuration,
+	idleTimeoutMillis: checkDuration,
+	ssl: checkBooleanOrObject,
+	statementTimeout: checkDuration,
+	queryTimeout: checkDuration,
+	applicationName: checkText,
+};
+
+const URL_OPTION = {
+	name: "connectionString",
+	/** Also the path of a Unix socket */
+	pattern: /^(?:postgres(?:ql)?:\/\/|socket:|\/)/i,
+	example: "postgres://user:password@localhost:5432/db",
+	alternatives: ["host", "port", "database"],
+};
+
+/** How long a running query may delay dispose() (ms) */
+const CLOSE_LIMIT = 500;
+
+/** A pool with everything that keeps the process alive */
+interface Connection {
+	pool: Pool;
+	clients: Set<Client>;
+	sockets: Set<Socket>;
+}
 
 /**
  * PostgreSQL Adapter Implementation
@@ -38,11 +86,13 @@ export class PostgresAdapter implements DataSourceAdapter<Pool, PostgresAdapterC
 	readonly type = "postgres";
 	readonly config: PostgresAdapterConfig;
 
-	private pool: Pool | null = null;
+	private connection: Connection | null = null;
 	private connected = false;
+	private closing?: Promise<void>;
 	private eventHandlers: Map<keyof DataSourceAdapterEvents, Set<(data: unknown) => void>> = new Map();
 
 	constructor(config: PostgresAdapterConfig) {
+		checkAdapterOptions("PostgresAdapter", config, OPTIONS, URL_OPTION);
 		this.config = config;
 	}
 
@@ -50,84 +100,95 @@ export class PostgresAdapter implements DataSourceAdapter<Pool, PostgresAdapterC
 	 * Initialize the adapter and create the connection pool
 	 */
 	async init(): Promise<void> {
-		if (this.pool) {
-			throw new Error("PostgresAdapter: already initialized");
+		const { config } = this;
+		const poolConfig: PoolConfig = {
+			host: config.host ?? "localhost",
+			port: config.port ?? 5432,
+			database: config.database,
+			user: config.user,
+			password: config.password,
+			connectionString: config.connectionString,
+			max: config.max ?? 10,
+			min: config.min ?? 0,
+			connectionTimeoutMillis: config.connectionTimeoutMillis ?? 5000,
+			idleTimeoutMillis: config.idleTimeoutMillis ?? 10000,
+			statement_timeout: config.statementTimeout,
+			query_timeout: config.queryTimeout,
+			application_name: config.applicationName,
+			ssl: config.ssl,
+			...config.options,
+		};
+		const address = addressOf(poolConfig);
+		if (this.connection) {
+			throw connectionError({ address, cause: undefined, config, reason: "PostgresAdapter is already initialized" });
 		}
 
-		const poolConfig = {
-			host: this.config.host ?? "localhost",
-			port: this.config.port ?? 5432,
-			database: this.config.database,
-			user: this.config.user,
-			password: this.config.password,
-			connectionString: this.config.connectionString,
-			max: this.config.max ?? 10,
-			min: this.config.min ?? 0,
-			connectionTimeoutMillis: this.config.connectionTimeoutMillis ?? 30000,
-			idleTimeoutMillis: this.config.idleTimeoutMillis ?? 10000,
-			statement_timeout: this.config.statementTimeout,
-			query_timeout: this.config.queryTimeout,
-			application_name: this.config.applicationName,
-			ssl: this.config.ssl,
-			...this.config.options,
-		};
+		const connection = this.createPool(poolConfig);
+		this.connection = connection;
+		try {
+			// Verify connection by acquiring and releasing a client
+			const client = await connection.pool.connect();
+			client.release();
+			if (this.connection !== connection) throw new Error("the adapter was disposed during its start");
+		} catch (cause) {
+			if (this.connection === connection) this.connection = null;
+			await close(connection);
+			throw connectionError({ address, cause, config });
+		}
+		this.connected = true;
+		this.emit("connected", undefined);
+	}
 
-		this.pool = new Pool(poolConfig);
-
-		// Set up event handlers
-		this.pool.on("connect", () => {
-			if (!this.connected) {
-				this.connected = true;
-				this.emit("connected", undefined);
-			}
+	private createPool(config: PoolConfig): Connection {
+		const clients = new Set<Client>();
+		const sockets = new Set<Socket>();
+		const pool = new Pool({
+			// pg does not give access to its sockets
+			stream: () => {
+				const socket = new Socket();
+				sockets.add(socket);
+				return socket.once("close", () => sockets.delete(socket));
+			},
+			...config,
 		});
-
-		this.pool.on("error", (error: Error) => {
+		pool.on("connect", (client) => {
+			if (client instanceof Client) clients.add(client);
+		});
+		pool.on("remove", (client) => {
+			if (client instanceof Client) clients.delete(client);
+		});
+		pool.on("error", (error: Error) => {
 			this.emit("error", error);
 		});
-
-		// Verify connection by acquiring and releasing a client
-		let client: PoolClient | null = null;
-		try {
-			client = await this.pool.connect();
-			this.connected = true;
-			this.emit("connected", undefined);
-		} catch (error) {
-			await this.pool.end();
-			this.pool = null;
-			throw error;
-		} finally {
-			if (client) {
-				client.release();
-			}
-		}
+		return { pool, clients, sockets };
 	}
 
 	/**
-	 * Dispose of the adapter and close all connections
+	 * Dispose of the adapter and close all connections. Queries that still run after 500 ms fail.
 	 */
 	async dispose(): Promise<void> {
-		if (!this.pool) {
-			return;
-		}
+		const { connection } = this;
+		if (!connection) return this.closing;
 
-		try {
-			await this.pool.end();
-		} finally {
-			this.pool = null;
-			this.connected = false;
-			this.emit("disconnected", undefined);
-		}
+		this.connection = null;
+		this.connected = false;
+		this.closing = close(connection);
+		await this.closing;
+		this.emit("disconnected", undefined);
 	}
 
 	/**
 	 * Get the native pg Pool
 	 */
 	getClient(): Pool {
-		if (!this.pool || !this.connected) {
-			throw new Error("PostgresAdapter: not connected. Call init() first.");
+		if (!this.connection || !this.connected) {
+			throw createError("ERR_NOT_STARTED", {
+				componentType: "PostgresAdapter",
+				state: "not connected",
+				method: "getClient",
+			});
 		}
-		return this.pool;
+		return this.connection.pool;
 	}
 
 	/**
@@ -164,6 +225,22 @@ export class PostgresAdapter implements DataSourceAdapter<Pool, PostgresAdapterC
 			}
 		}
 	}
+}
+
+/** Never rejects, and takes no longer than the limit, also when the server does not answer */
+async function close({ pool, clients, sockets }: Connection): Promise<void> {
+	const allClosed = [...sockets].map((socket) => new Promise((resolve) => socket.once("close", resolve)));
+	const work = Promise.all([pool.end(), ...allClosed]).then(() => {});
+	await withLimit(work, CLOSE_LIMIT, () => new Error("still in use")).catch(() => {});
+	// A client whose socket is destroyed before it ends reports that as an error that nobody listens to
+	for (const client of clients) client.end().catch(() => {});
+	for (const socket of sockets) socket.destroy();
+}
+
+function addressOf({ connectionString, host, port }: PoolConfig): Address | undefined {
+	if (!connectionString) return { host: host ?? "localhost", port: port ?? 5432 };
+	const url = URL.parse(connectionString);
+	return url?.hostname ? { host: url.hostname, port: Number(url.port) || 5432 } : undefined;
 }
 
 /**

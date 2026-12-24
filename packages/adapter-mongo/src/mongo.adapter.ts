@@ -5,9 +5,67 @@
  * Provides connection management and native client access.
  */
 
-import { type Db, MongoClient } from "mongodb";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { Socket } from "node:net";
+import { type Db, MongoClient, type MongoClientOptions } from "mongodb";
 import type { DataSourceAdapter, DataSourceAdapterEvents, Unsubscribe } from "testurio";
+import {
+	checkAdapterOptions,
+	checkBoolean,
+	checkCount,
+	checkDuration,
+	checkHost,
+	checkPort,
+	checkText,
+	connectionError,
+	createError,
+	withLimit,
+} from "testurio/internal";
 import type { MongoAdapterConfig } from "./mongo.types.js";
+
+const OPTIONS = {
+	uri: checkText,
+	host: checkHost,
+	port: checkPort,
+	database: checkText,
+	username: checkText,
+	password: checkText,
+	authSource: checkText,
+	replicaSet: checkText,
+	maxPoolSize: checkCount,
+	minPoolSize: checkCount,
+	connectTimeoutMS: checkDuration,
+	socketTimeoutMS: checkDuration,
+	serverSelectionTimeoutMS: checkDuration,
+	heartbeatFrequencyMS: checkDuration,
+	tls: checkBoolean,
+	appName: checkText,
+};
+
+const URL_OPTION = {
+	name: "uri",
+	pattern: /^mongodb(?:\+srv)?:\/\//i,
+	example: "mongodb://localhost:27017",
+	alternatives: ["host", "port", "database"],
+};
+
+/** They give way to values in the URI */
+const DEFAULTS = {
+	maxPoolSize: 10,
+	minPoolSize: 0,
+	connectTimeoutMS: 30000,
+	serverSelectionTimeoutMS: 5000,
+	heartbeatFrequencyMS: 10000,
+} satisfies MongoClientOptions;
+
+interface Connection {
+	client: MongoClient;
+	sockets: SocketLog;
+}
+
+/** How long operations that still run may delay dispose() (ms) */
+const CLOSE_LIMIT = 500;
 
 /**
  * MongoDB Adapter Implementation
@@ -35,12 +93,14 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 	readonly type = "mongodb";
 	readonly config: MongoAdapterConfig;
 
-	private client: MongoClient | null = null;
+	private connection: Connection | null = null;
 	private db: Db | null = null;
 	private connected = false;
+	private closing?: Promise<void>;
 	private eventHandlers: Map<keyof DataSourceAdapterEvents, Set<(data: unknown) => void>> = new Map();
 
 	constructor(config: MongoAdapterConfig) {
+		checkAdapterOptions("MongoAdapter", config, OPTIONS, URL_OPTION);
 		this.config = config;
 	}
 
@@ -80,91 +140,72 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 		return uri;
 	}
 
+	private createClient(): MongoClient {
+		const { config } = this;
+		const uri = this.buildUri();
+		const inUri = new Set([...new URLSearchParams(uri.split("?")[1]).keys()].map((name) => name.toLowerCase()));
+		const defaults = Object.entries(DEFAULTS).filter(([name]) => !inUri.has(name.toLowerCase()));
+		const { maxPoolSize, minPoolSize, connectTimeoutMS, socketTimeoutMS, serverSelectionTimeoutMS } = config;
+		const { heartbeatFrequencyMS, tls, appName } = config;
+		const own: MongoClientOptions = {
+			maxPoolSize,
+			minPoolSize,
+			connectTimeoutMS,
+			socketTimeoutMS,
+			serverSelectionTimeoutMS,
+			heartbeatFrequencyMS,
+			tls,
+			appName,
+		};
+		const given = Object.entries(own).filter(([, value]) => value !== undefined);
+		return new MongoClient(uri, { ...Object.fromEntries([...defaults, ...given]), ...config.options });
+	}
+
 	/**
 	 * Initialize the adapter and connect to MongoDB
 	 */
 	async init(): Promise<void> {
-		if (this.client) {
-			throw new Error("MongoAdapter: already initialized");
-		}
-
-		const uri = this.buildUri();
-
-		const clientOptions = {
-			maxPoolSize: this.config.maxPoolSize ?? 10,
-			minPoolSize: this.config.minPoolSize ?? 0,
-			connectTimeoutMS: this.config.connectTimeoutMS ?? 30000,
-			socketTimeoutMS: this.config.socketTimeoutMS,
-			serverSelectionTimeoutMS: this.config.serverSelectionTimeoutMS ?? 30000,
-			heartbeatFrequencyMS: this.config.heartbeatFrequencyMS ?? 10000,
-			tls: this.config.tls,
-			appName: this.config.appName,
-			...this.config.options,
-		};
-
-		this.client = new MongoClient(uri, clientOptions);
-
-		// Set up event handlers
-		this.client.on("connectionPoolCreated", () => {
-			// Connection pool has been created
-		});
-
-		this.client.on("connectionPoolClosed", () => {
-			this.connected = false;
-			this.emit("disconnected", undefined);
-		});
-
-		this.client.on("error", (error: Error) => {
-			this.emit("error", error);
-		});
-
+		const { config } = this;
+		let connection: Connection | undefined;
 		try {
-			await this.client.connect();
-
-			// Get the database reference
-			const dbName = this.config.database ?? "test";
-			this.db = this.client.db(dbName);
-
-			// Verify connection by running a command
-			await this.db.command({ ping: 1 });
-
-			this.connected = true;
-			this.emit("connected", undefined);
-		} catch (error) {
-			if (this.client) {
-				await this.client.close().catch(() => {});
-			}
-			this.client = null;
-			this.db = null;
-			throw error;
+			if (this.connection) throw new Error("MongoAdapter is already initialized");
+			connection = { client: this.createClient(), sockets: new SocketLog() };
+			this.connection = connection;
+			connection.client.on("error", (error: Error) => {
+				this.emit("error", error);
+			});
+			const db = await connect(connection, config.database ?? "test");
+			if (this.connection !== connection) throw new Error("the adapter was disposed during its start");
+			this.db = db;
+		} catch (cause) {
+			if (connection && this.connection === connection) this.connection = null;
+			if (connection) await close(connection);
+			throw connectionError({ address: connection && addressOf(connection.client), cause, config });
 		}
+		this.connected = true;
+		this.emit("connected", undefined);
 	}
 
 	/**
-	 * Dispose of the adapter and close the connection
+	 * Dispose of the adapter and close the connection. Operations that still run fail.
 	 */
 	async dispose(): Promise<void> {
-		if (!this.client) {
-			return;
-		}
+		const { connection } = this;
+		if (!connection) return this.closing;
 
-		try {
-			await this.client.close();
-		} finally {
-			this.client = null;
-			this.db = null;
-			this.connected = false;
-			this.emit("disconnected", undefined);
-		}
+		this.connection = null;
+		this.db = null;
+		this.connected = false;
+		this.closing = close(connection);
+		await this.closing;
+		this.emit("disconnected", undefined);
 	}
 
 	/**
 	 * Get the native MongoDB Db instance
 	 */
 	getClient(): Db {
-		if (!this.db || !this.connected) {
-			throw new Error("MongoAdapter: not connected. Call init() first.");
-		}
+		if (!this.db || !this.connected) throw notConnected("getClient");
 		return this.db;
 	}
 
@@ -173,10 +214,8 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 	 * Useful for operations that need direct client access
 	 */
 	getMongoClient(): MongoClient {
-		if (!this.client || !this.connected) {
-			throw new Error("MongoAdapter: not connected. Call init() first.");
-		}
-		return this.client;
+		if (!this.connection || !this.connected) throw notConnected("getMongoClient");
+		return this.connection.client;
 	}
 
 	/**
@@ -213,6 +252,66 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 			}
 		}
 	}
+}
+
+function notConnected(method: string): Error {
+	return createError("ERR_NOT_STARTED", { componentType: "MongoAdapter", state: "not connected", method });
+}
+
+/**
+ * Notes the sockets that the driver opens in connect(), in close() and for its monitoring. It gives no access to
+ * them, and does not close one that waits for the first answer of a server that says nothing.
+ */
+class SocketLog {
+	private readonly scope = new AsyncLocalStorage<true>();
+	private readonly sockets = new Set<Socket>();
+
+	constructor() {
+		subscribe("net.client.socket", this.note);
+	}
+
+	run<T>(work: () => T): T {
+		return this.scope.run(true, work);
+	}
+
+	destroy(): void {
+		unsubscribe("net.client.socket", this.note);
+		for (const socket of this.sockets) socket.destroy();
+	}
+
+	private readonly note = (message: unknown): void => {
+		const socket: unknown = Reflect.get(Object(message), "socket");
+		if (!this.scope.getStore() || !(socket instanceof Socket)) return;
+		this.sockets.add(socket);
+		socket.once("close", () => this.sockets.delete(socket));
+	};
+}
+
+/** The driver limits only the search for a server, not the first commands to it */
+async function connect({ client, sockets }: Connection, database: string): Promise<Db> {
+	const db = client.db(database);
+	const work = sockets.run(() => client.connect()).then(() => db.command({ ping: 1 }));
+	const limit = client.options.serverSelectionTimeoutMS;
+	// The error of the driver itself says more
+	await withLimit(work, limit && limit + 500, () => new Error(`no answer within ${limit} ms`));
+	return db;
+}
+
+/** Never rejects, and takes no longer than the limit, also when the server does not answer */
+async function close({ client, sockets }: Connection): Promise<void> {
+	// The driver forgets its topology only when the server has answered to the end of the sessions
+	const topology: unknown = Reflect.get(client, "topology");
+	const work = sockets.run(() => client.close());
+	await withLimit(work, CLOSE_LIMIT, () => new Error("still in use")).catch(() => {});
+	for (const method of ["closeCheckedOutConnections", "close"]) {
+		const run: unknown = topology instanceof Object && Reflect.get(topology, method);
+		if (typeof run === "function") run.call(topology);
+	}
+	sockets.destroy();
+}
+
+function addressOf({ options }: MongoClient): string {
+	return options.srvHost ?? options.hosts.join(", ");
 }
 
 /**
