@@ -85,14 +85,13 @@ describe("the signal of exec()", () => {
 });
 
 describe("MongoAdapter", () => {
-	const selectionTimeout = async (config: ConstructorParameters<typeof MongoAdapter>[0]) => {
+	const clientOptions = (config: ConstructorParameters<typeof MongoAdapter>[0]) => {
 		const adapter = new MongoAdapter(config);
 		// The driver connects with its first command, not when it is created
-		return Reflect.get(
-			Reflect.get(Object(Reflect.apply(Reflect.get(adapter, "createClient"), adapter, [])), "options"),
-			"serverSelectionTimeoutMS"
-		);
+		return Reflect.get(Object(Reflect.apply(Reflect.get(adapter, "createClient"), adapter, [])), "options");
 	};
+	const selectionTimeout = async (config: ConstructorParameters<typeof MongoAdapter>[0]) =>
+		clientOptions(config).serverSelectionTimeoutMS;
 
 	it("T-DS-06: looks 5000 ms for a server unless the user gives another time", async () => {
 		const uri = "mongodb://localhost:27017";
@@ -101,6 +100,32 @@ describe("MongoAdapter", () => {
 		expect(await selectionTimeout({ uri, serverSelectionTimeoutMS: 700 })).toBe(700);
 		expect(await selectionTimeout({ uri: `${uri}/?serverSelectionTimeoutMS=800` })).toBe(800);
 		expect(await selectionTimeout({ uri, options: { serverSelectionTimeoutMS: 900 } })).toBe(900);
+	});
+
+	it.each([
+		["host", { host: "h", database: "shop" }, "shop"],
+		["a URI", { uri: "mongodb://h/shop" }, "shop"],
+		["a URI without a database", { uri: "mongodb://h" }, "admin"],
+		["a URI with another login", { uri: "mongodb://a:b@h/shop" }, "shop"],
+		["a URI and authSource", { uri: "mongodb://h/shop", authSource: "users" }, "users"],
+	])("uses username and password next to %s", (_, config, source) => {
+		const options = clientOptions({ ...config, username: "u@x", password: "p:/w", replicaSet: "rs" });
+
+		expect(options.credentials).toMatchObject({ username: "u@x", password: "p:/w", source });
+		expect(options.replicaSet).toBe("rs");
+	});
+
+	it("keeps the login of the URI when only authSource is given", () => {
+		const { credentials } = clientOptions({ uri: "mongodb://a:b@h/shop", authSource: "users" });
+
+		expect(credentials).toMatchObject({ username: "a", password: "b", source: "users" });
+	});
+
+	it("refuses a password without a username", () => {
+		const error = thrown(() => new MongoAdapter({ uri: "mongodb://a@h", password: "s3cret" }));
+
+		expect(error).toMatchObject({ code: "ERR_INVALID_OPTION", details: { owner: "MongoAdapter", path: "username" } });
+		expect(error.message).not.toContain("s3cret");
 	});
 });
 

@@ -22,7 +22,7 @@ export interface MongoAdapterConfig {
 	username?: string;
 	/** Authentication password */
 	password?: string;
-	/** Authentication source database (default: "admin") */
+	/** Authentication source database (default: the database of the address, or "admin") */
 	authSource?: string;
 	/** Replica set name */
 	replicaSet?: string;

@@ -20,6 +20,7 @@ import {
 	checkText,
 	connectionError,
 	createError,
+	invalidOption,
 	withLimit,
 } from "testurio/internal";
 import type { MongoAdapterConfig } from "./mongo.types.js";
@@ -101,6 +102,9 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 
 	constructor(config: MongoAdapterConfig) {
 		checkAdapterOptions("MongoAdapter", config, OPTIONS, URL_OPTION);
+		if (config.password !== undefined && config.username === undefined) {
+			throw invalidOption("MongoAdapter", "username", "a text, because password is given", undefined);
+		}
 		this.config = config;
 	}
 
@@ -112,32 +116,8 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 			return this.config.uri;
 		}
 
-		const host = this.config.host ?? "localhost";
-		const port = this.config.port ?? 27017;
-		let uri = "mongodb://";
-
-		if (this.config.username && this.config.password) {
-			uri += `${encodeURIComponent(this.config.username)}:${encodeURIComponent(this.config.password)}@`;
-		}
-
-		uri += `${host}:${port}`;
-
-		if (this.config.database) {
-			uri += `/${this.config.database}`;
-		}
-
-		const params: string[] = [];
-		if (this.config.authSource) {
-			params.push(`authSource=${this.config.authSource}`);
-		}
-		if (this.config.replicaSet) {
-			params.push(`replicaSet=${this.config.replicaSet}`);
-		}
-		if (params.length > 0) {
-			uri += `?${params.join("&")}`;
-		}
-
-		return uri;
+		const { host = "localhost", port = 27017, database = "" } = this.config;
+		return `mongodb://${host}:${port}/${encodeURIComponent(database)}`;
 	}
 
 	private createClient(): MongoClient {
@@ -146,7 +126,7 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 		const inUri = new Set([...new URLSearchParams(uri.split("?")[1]).keys()].map((name) => name.toLowerCase()));
 		const defaults = Object.entries(DEFAULTS).filter(([name]) => !inUri.has(name.toLowerCase()));
 		const { maxPoolSize, minPoolSize, connectTimeoutMS, socketTimeoutMS, serverSelectionTimeoutMS } = config;
-		const { heartbeatFrequencyMS, tls, appName } = config;
+		const { heartbeatFrequencyMS, tls, appName, username, password, authSource, replicaSet } = config;
 		const own: MongoClientOptions = {
 			maxPoolSize,
 			minPoolSize,
@@ -156,6 +136,9 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 			heartbeatFrequencyMS,
 			tls,
 			appName,
+			auth: username === undefined ? undefined : { username, password },
+			authSource,
+			replicaSet,
 		};
 		const given = Object.entries(own).filter(([, value]) => value !== undefined);
 		return new MongoClient(uri, { ...Object.fromEntries([...defaults, ...given]), ...config.options });
@@ -174,7 +157,7 @@ export class MongoAdapter implements DataSourceAdapter<Db, MongoAdapterConfig> {
 			connection.client.on("error", (error: Error) => {
 				this.emit("error", error);
 			});
-			const db = await connect(connection, config.database ?? "test");
+			const db = await connect(connection, config.database);
 			if (this.connection !== connection) throw new Error("the adapter was disposed during its start");
 			this.db = db;
 		} catch (cause) {
@@ -288,7 +271,8 @@ class SocketLog {
 }
 
 /** The driver limits only the search for a server, not the first commands to it */
-async function connect({ client, sockets }: Connection, database: string): Promise<Db> {
+async function connect({ client, sockets }: Connection, database: string | undefined): Promise<Db> {
+	// Without a name the driver takes the database of the URI
 	const db = client.db(database);
 	const work = sockets.run(() => client.connect()).then(() => db.command({ ping: 1 }));
 	const limit = client.options.serverSelectionTimeoutMS;
