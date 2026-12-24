@@ -17,15 +17,17 @@ export interface PayloadCheck {
 	schema: SchemaLike | undefined;
 	/** Names that have a schema, for the message when there is none */
 	known: readonly string[];
+	/** Who asked for the check. Default: "Validation", the validate() of a hook */
+	kind?: string;
 }
 
-export function validatePayload(value: unknown, { place, schema, known }: PayloadCheck): unknown {
+export function validatePayload(value: unknown, { place, schema, known, kind = "Validation" }: PayloadCheck): unknown {
 	if (!schema) throw createError("ERR_NO_SCHEMA", { ...place, known: known.length > 0 ? [...known] : "none" });
 	try {
 		return schema.parse(value);
 	} catch (cause) {
 		if (cause instanceof ValidationError) throw cause;
-		const details = { ...place, kind: "Validation", issues: describeIssues(cause), actual: describeValue(value) };
+		const details = { ...place, kind, issues: describeIssues(cause), actual: describeValue(value) };
 		throw createError("ERR_VALIDATION", details, { cause });
 	}
 }

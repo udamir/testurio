@@ -9,8 +9,18 @@
  * - All logic is in the Component
  */
 
+import type { UsageError } from "../../errors/testurio-error";
 import type { SchemaLike } from "../../validation";
+import { type ArgumentCheck, argumentsOf } from "../base/arguments";
 import { type DescribedArguments, PayloadHookBuilder, type ProxyArguments } from "../base/hook-builder";
+
+/** The method only makes sense for a proxy */
+export function needsTarget(check: ArgumentCheck): UsageError {
+	return check.invalid("targetAddress", "set in the options of the server", undefined, NEEDS_TARGET);
+}
+
+const NEEDS_TARGET = "it needs targetAddress, the address of the backend to which the proxy sends requests.";
+
 /**
  * Sync Server Hook Builder
  *
@@ -41,6 +51,8 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	 * @returns this for chaining
 	 */
 	proxy(...args: ProxyArguments<(payload: TPayload) => TPayload | Promise<TPayload>>): this {
+		const { component } = this.step;
+		if ("isProxy" in component && !component.isProxy) throw needsTarget(argumentsOf(this.step, "proxy"));
 		return this.addProxy(args);
 	}
 
@@ -69,7 +81,7 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	validate<TOutput>(schema: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse>;
 	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse> {
 		const stepParams = this.step.params as Record<string, unknown>;
-		return this.addValidation(schema, stepParams.messageType, "request");
+		return this.addValidation(schema, stepParams.messageType, this.step.type === "onResponse" ? "response" : "request");
 	}
 
 	/**
@@ -84,8 +96,7 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 
 	/**
 	 * Drop the message (stop propagation).
-	 * In mock mode: returns null to protocol (404/no response)
-	 * In proxy mode: doesn't forward to target
+	 * The client gets no answer: HTTP closes its connection. A proxy sends nothing to the target.
 	 */
 	drop(): this {
 		return this.addHandler({

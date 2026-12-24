@@ -188,6 +188,12 @@ export interface Component<TStepBuilder = unknown> {
 	 */
 	describeWait?(step: Step, steps: readonly Step[]): ErrorDetails | undefined;
 
+	/**
+	 * Requests that are still in work, for the message of a timeout: `3 requests in work`
+	 * @internal
+	 */
+	describeLoad?(): string | undefined;
+
 	/** Findings about a test case that do not fail it */
 	getWarnings?(testCaseId: string): readonly TestWarning[];
 }

@@ -10,7 +10,7 @@
  * - Strict mode: Returns typed request/response from service definition
  */
 
-import type { IsSyncLooseMode, ProtocolService } from "../../protocols/base";
+import type { IsSyncLooseMode, ProtocolRequestOptions, ProtocolService } from "../../protocols/base";
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
@@ -74,3 +74,22 @@ export type ExtractServerResponse<A, K> =
 					? R
 					: ProtocolService<A>[K]
 			: ProtocolRawResponse<A>;
+
+/** Which requests a hook takes, besides its operation */
+export interface ServerHookMatcher<TRequest> {
+	/** Return true to take the request. It must not be async. */
+	matcher?: (request: TRequest) => boolean;
+}
+
+/**
+ * Further arguments of the hooks of a server. Method and path of HTTP can only be missing when the
+ * protocol has a schema, which holds them at runtime.
+ *
+ * @template A - Protocol type
+ * @template K - Operation/method key
+ */
+export type ServerHookArguments<A, K> = A extends { readonly $route: infer R }
+	? Partial<R> extends R
+		? [options?: R & ServerHookMatcher<ExtractServerRequest<A, K>>]
+		: [options: R & ServerHookMatcher<ExtractServerRequest<A, K>>]
+	: [options?: ProtocolRequestOptions<A> & ServerHookMatcher<ExtractServerRequest<A, K>>];

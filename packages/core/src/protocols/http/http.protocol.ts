@@ -13,6 +13,7 @@ import { describeValue } from "../../errors/shorten";
 import type { InferSyncService, SyncSchemaInput } from "../../validation/validation.types";
 import type {
 	ClientProtocolConfig,
+	InvalidPart,
 	ISyncClientAdapter,
 	ISyncProtocol,
 	ISyncServerAdapter,
@@ -22,7 +23,8 @@ import type {
 import { BaseSyncProtocol, DEFAULT_TIMEOUTS } from "../base";
 import { HttpClientAdapter, HttpServerAdapter } from "./http.adapters";
 import type { DefaultHttpOperations, HttpRequest, HttpResponse, TransformHttpService } from "./http.types";
-import { createRouteMatcher, routeOfSchema } from "./routes";
+import { checkAnswer, checkRequest, requestForSchema } from "./message-checks";
+import { createRouteMatcher, type Route, routeOfSchema } from "./routes";
 
 /**
  * HTTP protocol options
@@ -84,6 +86,9 @@ export class HttpProtocol<S = never>
 	implements ISyncProtocol<ResolveHttpType<S>, HttpRequest, HttpResponse>
 {
 	readonly type = "http";
+	readonly needsRoute = true;
+	/** Phantom type of the route of a server hook: a schema can hold it, a service type is not there at runtime */
+	declare readonly $route: [S] extends [never] ? Route : S extends SyncSchemaInput ? Partial<Route> : Route;
 	override readonly schema?: SyncSchemaInput;
 
 	constructor(private options: HttpProtocolOptions<S> = {} as HttpProtocolOptions<S>) {
@@ -131,5 +136,17 @@ export class HttpProtocol<S = never>
 		const { method = known.method, path = known.path } = payload ?? {};
 		if (method === undefined || path === undefined) return messageType;
 		return createRouteMatcher(messageType, { method, path });
+	}
+
+	checkRequest(request: unknown): InvalidPart | undefined {
+		return checkRequest(request);
+	}
+
+	checkAnswer(answer: unknown): InvalidPart | undefined {
+		return checkAnswer(answer);
+	}
+
+	requestForSchema(operation: string, request: unknown): unknown {
+		return requestForSchema(this.schema?.[operation]?.request, request);
 	}
 }

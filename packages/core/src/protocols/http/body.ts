@@ -4,7 +4,6 @@
 
 import { isUtf8 } from "node:buffer";
 import { Readable } from "node:stream";
-import { buffer } from "node:stream/consumers";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 import { createError } from "../../errors/create-error";
@@ -27,7 +26,11 @@ const decoder = new TextDecoder();
 
 /** Read a body to its end. It rejects when the connection breaks before. */
 export async function readBody(body: WireBody | undefined): Promise<Uint8Array | undefined> {
-	return body instanceof Readable ? buffer(body) : body;
+	if (!(body instanceof Readable)) return body;
+	// buffer() of node:stream/consumers takes a detour through a Blob, which costs a third of a small request
+	const parts: Uint8Array[] = [];
+	for await (const part of body) parts.push(part);
+	return Buffer.concat(parts);
 }
 
 function encodings(contentEncoding = ""): string[] {

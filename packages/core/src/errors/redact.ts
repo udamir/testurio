@@ -18,12 +18,16 @@ const QUOTED = new RegExp(
 const HEADER = /\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*:\s*)(?!["'\\*])[^\r\n"']+/gi;
 const PLAIN = new RegExp(`((?:^|[^\\w-])(?:${SECRET_WORD})\\s*[=:]\\s*)(?!\\\\?["']|\\*{3})[^\\s&,;"'}\\])]+`, "gi");
 
+/** Every pattern above needs one of these. Most texts have none, and the search for one is fast in large ones. */
+const MAY_HAVE_SECRET = /pass|secret|token|key|authorization|cookie|:\/\//i;
+
 /** Hide secrets in a text. `known` are secrets of the component that a driver may repeat in its texts. */
 export function redactText(text: string, known: readonly string[] = []): string {
 	let result = text;
 	for (const secret of known) {
 		if (secret) result = result.replaceAll(secret, HIDDEN);
 	}
+	if (!MAY_HAVE_SECRET.test(result)) return result;
 	return result
 		.replace(PEM_KEY, HIDDEN)
 		.replace(URL_PASSWORD, `$1:${HIDDEN}@`)

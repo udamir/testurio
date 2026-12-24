@@ -55,7 +55,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	readonly role?: ComponentRole;
 
 	/** Test cases that have started and whose hooks are not cleared yet */
-	private readonly runningTestCases = new Set<string>();
+	protected readonly runningTestCases = new Set<string>();
 	/** Handlers that have not ended yet, by test case. These promises never reject. */
 	private readonly running = new Map<string | undefined, Set<Promise<unknown>>>();
 
@@ -335,7 +335,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	}
 
 	/** Let the test case wait for this work at its end */
-	private trackRunning<T>(testCaseId: string | undefined, work: Promise<T>): Promise<T> {
+	protected trackRunning<T>(testCaseId: string | undefined, work: Promise<T>): Promise<T> {
 		const all = this.running.get(testCaseId) ?? new Set();
 		this.running.set(testCaseId, all);
 		const settled: Promise<unknown> = work
@@ -352,8 +352,17 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		return [...(this.running.get(testCaseId) ?? [])];
 	}
 
-	/** Handlers that work the same in every component. Those of one component come first in its `executeHandler()`. */
-	protected async executeCommonHandler(handler: Handler, step: Step, payload: unknown): Promise<unknown> {
+	/**
+	 * Handlers that work the same in every component. Those of one component come first in its `executeHandler()`.
+	 *
+	 * @param signal - Ends a delay, when nobody waits for the message any more
+	 */
+	protected async executeCommonHandler(
+		handler: Handler,
+		step: Step,
+		payload: unknown,
+		signal?: AbortSignal
+	): Promise<unknown> {
 		const params = handler.params as Record<string, unknown>;
 
 		switch (handler.type) {
@@ -368,7 +377,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 
 			case "delay": {
 				const ms = params.ms as number | (() => number);
-				await sleep(typeof ms === "function" ? await this.callUser(step, "delay", ms) : ms);
+				await sleep(typeof ms === "function" ? await this.callUser(step, "delay", ms) : ms, signal);
 				return undefined;
 			}
 
@@ -745,7 +754,7 @@ function canDecide({ step }: Hook, proxy: boolean): boolean {
 }
 
 /** The messages that a mock without a matcher answers; undefined for every other step */
-function answerKey(step: Step): string | undefined {
+export function answerKey(step: Step): string | undefined {
 	if (!step.handlers.some(({ type }) => ANSWERS.has(type))) return undefined;
 	const operation = stepOperation(step);
 	const { matcher, traceId, linkId, options } = step.params as Record<string, unknown>;

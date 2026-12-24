@@ -37,6 +37,11 @@ export interface ScenarioParts {
 	reporters: readonly TestReporter[];
 }
 
+function checkProxyLoop(components: Iterable<Component>): void {
+	const loop = findProxyLoop(components);
+	if (loop) throw loop;
+}
+
 export class ScenarioRun {
 	private readonly startTime = Date.now();
 	private readonly warnings: TestWarning[] = [];
@@ -124,13 +129,15 @@ export class ScenarioRun {
 			await this.initRun.registerHooks();
 			this.throwStepError(this.initRun);
 		}
-		const loop = findProxyLoop(this.components.values());
-		if (loop) throw loop;
+		checkProxyLoop(this.components.values());
 
-		this.isStarted = true;
 		const errors = await this.pool.start(this.components.values());
-		if (errors.length === 0) return;
-		this.isStarted = false;
+		if (errors.length === 0) {
+			// Now the addresses are known that a function chooses
+			checkProxyLoop(this.components.values());
+			this.isStarted = true;
+			return;
+		}
 		for (const error of errors.slice(1)) this.fail(error);
 		throw errors[0];
 	}
@@ -247,11 +254,11 @@ export class ScenarioRun {
 			scenario: this.parts.scenario,
 			common,
 			onBeforeExecute: async () => {
-				const loop = findProxyLoop(builder.getComponents());
-				if (loop) throw loop;
+				checkProxyLoop(builder.getComponents());
 				const pending = builder.getPendingComponents().map(({ component }) => component);
 				builder.clearPendingComponents();
 				await lease.start(pending);
+				checkProxyLoop(builder.getComponents());
 			},
 			onAfterExecute: () => lease.end(),
 			onStepStart: (step) => this.reporters.send("onStepStart", { ...step, ...ref() }),
