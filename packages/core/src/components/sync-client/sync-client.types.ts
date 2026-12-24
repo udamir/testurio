@@ -10,7 +10,7 @@
  * - Strict mode: Returns typed request/response from service definition
  */
 
-import type { IsSyncLooseMode, ProtocolService } from "../../protocols/base";
+import type { IsSyncLooseMode, ProtocolService, WithStatus } from "../../protocols/base";
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
@@ -79,11 +79,13 @@ export type ExtractRequestData<A, K> =
  * type StrictRes = ExtractClientResponse<HttpProtocol<MyApi>, "getUsers">; // { code: 200; body: User[] }
  * ```
  */
-export type ExtractClientResponse<A, K> =
+export type ExtractClientResponse<A, K> = WithStatus<
+	A,
 	IsSyncLooseMode<ProtocolService<A>> extends true
 		? ProtocolRawResponse<A>
 		: K extends keyof ProtocolService<A>
 			? ProtocolService<A>[K] extends { response: infer R }
 				? R
 				: ProtocolService<A>[K]
-			: ProtocolRawResponse<A>;
+			: ProtocolRawResponse<A>
+>;

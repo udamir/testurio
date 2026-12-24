@@ -144,6 +144,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		const prepare = async (): Promise<P["$request"]> => {
 			const request = await this.resolve(step, data);
 			this.checkRequest(request);
+			this.checkOutgoing(step.testCaseId, { operation: messageType, direction: "request", message: request });
 			// Of a retry only the last attempt is of interest
 			stampMetadata(step, { request });
 			if (this._validation?.validateRequests !== false) this.autoValidate(messageType, "request", request);
@@ -215,8 +216,15 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		try {
 			const response = await this.awaitHook(hook, timeout, context);
 			stampMetadata(step, { response });
-			if (this._validation?.validateResponses !== false) this.autoValidate(messageType, "response", response);
-			await this.executeHandlers(step, response);
+			const failure = this.protocol.describeFailure?.(response);
+			if (failure === undefined && this._validation?.validateResponses !== false) {
+				this.autoValidate(messageType, "response", response);
+			}
+			await this.executeHandlers(step, response).catch((error) => {
+				// A handler that expects success often fails for a reason that says nothing
+				const isUnclear = failure !== undefined && error instanceof TesturioError && error.code === "ERR_HANDLER_THREW";
+				throw isUnclear ? error.withPlace({ answer: failure }) : error;
+			});
 		} finally {
 			if (!hook.persistent) this.removeHook(hook.id);
 		}

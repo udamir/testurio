@@ -216,6 +216,17 @@ export type AsyncMessages<T = object> = {
 // Base Protocol Interface
 // =============================================================================
 
+/** Whose message it is: client and server have their own ones */
+export type MessageDirection = "request" | "response" | "clientMessage" | "serverMessage";
+
+/** Fields of a message that are not in its definition */
+export interface UnknownFields {
+	/** Name of the definition */
+	message: string;
+	/** Paths of the fields */
+	fields: string[];
+}
+
 /**
  * Base protocol interface - common for sync and async protocols
  *
@@ -235,6 +246,14 @@ export interface IBaseProtocol<M = unknown, TServerAdapter = unknown, TClientAda
 
 	/** Runtime validation schema (optional) */
 	readonly schema?: SyncSchemaInput | AsyncSchemaInput;
+
+	/**
+	 * Check a message of the user before it is sent, when only the protocol knows its form. It throws for
+	 * one that cannot be sent as it is, and returns the fields that would be lost.
+	 *
+	 * @param operation - Operation or message type
+	 */
+	checkMessage?(operation: string, direction: MessageDirection, message: unknown): UnknownFields | undefined;
 
 	/** Create and start a server (component owns the returned adapter) */
 	createServer(config: ServerProtocolConfig): Promise<TServerAdapter>;
@@ -302,6 +321,9 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 	/** Find what is wrong with the answer of a mock, so that its test case fails before anything is sent */
 	checkAnswer?(answer: unknown): InvalidPart | undefined;
 
+	/** Text of an answer that the protocol regards as a failure, such as `5 NOT_FOUND`: no schema describes it */
+	describeFailure?(response: unknown): string | undefined;
+
 	/** The form in which the schema of an operation describes a request. Default: the request itself */
 	requestForSchema?(operation: string, request: unknown): unknown;
 }
@@ -317,6 +339,18 @@ export interface InvalidPart {
 	/** Original error, for example of the encoding */
 	cause?: unknown;
 }
+
+/**
+ * Fields that a protocol adds to every response, whatever its service definition says. gRPC has the
+ * phantom type `$statusFields` for them: the status, metadata and trailers.
+ */
+export type StatusFields<A> = A extends { readonly $statusFields: infer F } ? F : unknown;
+
+/** A response with the fields of its protocol. One of which nothing is known stays so. */
+export type WithStatus<A, TResponse> = unknown extends TResponse ? TResponse : TResponse & StatusFields<A>;
+
+/** Answer of a mock that is a failure for the protocol. gRPC has the phantom type `$failedAnswer` for it. */
+export type FailedAnswer<A> = A extends { readonly $failedAnswer: infer F } ? F : never;
 
 /** What becomes of a request */
 export type RequestOutcome<TRes = unknown> =
@@ -488,6 +522,9 @@ export interface IAsyncClientAdapter<TContext = unknown> {
 	/** Send message to the other end */
 	send(message: Message): Promise<void>;
 
+	/** After the own close() the other end still sends messages, because close() ended only the own side */
+	readonly isReceiving?: boolean;
+
 	/**
 	 * Parameters with which a proxy opens its own connection to the target for this one
 	 * (gRPC: the metadata of the client). Omit it when there is nothing to pass on.
@@ -511,6 +548,9 @@ export interface IAsyncClientAdapter<TContext = unknown> {
 
 	/** Register error handler */
 	onError(handler: (error: Error) => void): void;
+
+	/** Register the handler for an end that sends nothing more, but still takes messages (gRPC: half close) */
+	onEnd?(handler: () => void): void;
 }
 
 // =============================================================================

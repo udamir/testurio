@@ -6,6 +6,7 @@
 export * from "./codecs/codec.utils";
 export { noteDeclaration, runAssertion } from "./components/base/assertion-runner";
 export { checkBooleanOrObject } from "./components/base/component-options";
+export { formatAddress } from "./components/base/component-roles";
 export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
 export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/safe-stringify";
 export { HookIndex, typedMatcher } from "./components/base/hook-index";

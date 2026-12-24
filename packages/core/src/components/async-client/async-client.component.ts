@@ -232,7 +232,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	getWarnings(testCaseId: string): readonly TestWarning[] {
-		return this._unexpected.warnings(testCaseId, this.place());
+		return [...this._unexpected.warnings(testCaseId, this.place()), ...super.getWarnings(testCaseId)];
 	}
 
 	/** @internal */
@@ -316,6 +316,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		const payload = await this.resolve(step, params.payload);
 		stampMetadata(step, { message: payload });
+		const operation = params.messageType;
+		this.checkOutgoing(step.testCaseId, { operation, direction: "clientMessage", message: payload });
 
 		// Auto-validate outgoing message
 		if (this._validation?.validateMessages !== false) {
@@ -330,7 +332,13 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			payload,
 		};
 
-		await adapter.send(message);
+		try {
+			await adapter.send(message);
+		} catch (error) {
+			throw error instanceof TesturioError
+				? error.withPlace({ ...this.place(), method: step.type, operation: params.messageType })
+				: error;
+		}
 	}
 
 	private async executeWaitEvent(step: Step, context?: StepContext): Promise<void> {
@@ -625,7 +633,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	/** Also while a connection is about to end: its last events and its end are still to come */
 	private get isInUse(): boolean {
-		return this._connection !== undefined || this._connecting !== undefined;
+		const isReceiving = this._closedByTest?.connection.adapter.isReceiving === true;
+		return this._connection !== undefined || this._connecting !== undefined || isReceiving;
 	}
 
 	private refuseSecondConnection(): void {
@@ -698,6 +707,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	protected async doStop(): Promise<void> {
 		await this.closeConnection();
+		// One that waits for the last messages of the other side
+		if (this._closedByTest?.connection.adapter.isReceiving) await this._closedByTest.connection.adapter.close();
 		await this.clearHooks();
 	}
 }
