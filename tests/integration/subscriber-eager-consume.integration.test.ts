@@ -124,9 +124,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Eager Consume", () => {
 		}
 	});
 
-	// Expected failure, defect F-06: a message goes to the first matching hook only,
-	// so the `onMessage` hook takes it and `waitMessage` times out.
-	it.fails("Test C: autoSubscribe true with a no-op onMessage hook auto-subscribes the topic", async () => {
+	it("Test C: autoSubscribe true with a no-op onMessage hook auto-subscribes the topic", async () => {
 		const kafka = getKafkaConfig();
 		const adapter = new KafkaAdapter({
 			brokers: kafka.brokers,
