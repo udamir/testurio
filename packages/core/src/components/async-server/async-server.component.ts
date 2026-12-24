@@ -57,10 +57,20 @@ interface ConnectionPair {
 	events: Set<Promise<void>>;
 }
 
+/**
+ * Where a proxy connects to: one address, or a choice for each client connection.
+ * The function receives the protocol context of the connection (as the matcher of
+ * onConnection() does; undefined for WebSocket and TCP). A `DisconnectReason` instead of an address refuses the connection.
+ */
+export type ProxyTarget = Address | ((context: unknown) => ProxyRoute | Promise<ProxyRoute>);
+
+export type ProxyRoute = Address | DisconnectReason;
+
 export interface AsyncServerOptions<P extends IAsyncProtocol = IAsyncProtocol> {
 	protocol: P;
 	listenAddress: Address;
-	targetAddress?: Address;
+	/** Set for a proxy: the address of the backend, or a function that chooses it */
+	targetAddress?: ProxyTarget;
 	tls?: TlsConfig;
 	/** Control auto-validation behavior */
 	validation?: AsyncValidationOptions;
@@ -71,7 +81,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	AsyncServerStepBuilder<P>
 > {
 	private readonly _listenAddress: Address;
-	private readonly _targetAddress?: Address;
+	private readonly _targetAddress?: ProxyTarget;
 	private _settledEndings: string[] = [];
 	private readonly _tls?: TlsConfig;
 	private readonly _schema?: AsyncSchemaInput;
@@ -1073,9 +1083,11 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	 * Establish backend connection for proxy mode.
 	 * Uses the same connectionId as the client connection.
 	 */
-	private establishBackendConnection(clientConnection: IAsyncClientAdapter, targetAddress: Address): void {
+	private establishBackendConnection(clientConnection: IAsyncClientAdapter, target: ProxyTarget): void {
 		const connectionId = clientConnection.id;
 		const ready = createDeferred<void>();
+		// Told by the catch below also when no message of the client waits for the backend
+		ready.promise.catch(() => {});
 
 		// Create connection pair with pending ready state
 		const pair: ConnectionPair = {
@@ -1087,14 +1099,15 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		this._connectionPairs.set(connectionId, pair);
 
 		// Start backend connection (async)
-		this.protocol
-			.createClient({
-				targetAddress,
-				tls: this._tls,
-				connectionId: connectionId, // Use same ID for consistent chain
-				connectParams: clientConnection.forwardParams,
-			})
+		this.connectToTarget(clientConnection, target)
 			.then((backendConnection) => {
+				if (!backendConnection) return;
+
+				// The client left in the meantime
+				if (!this._connectionPairs.has(connectionId)) {
+					backendConnection.close().catch(() => {});
+					return;
+				}
 				pair.backend = backendConnection;
 
 				// Set up backend message handler
@@ -1167,6 +1180,28 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	clearUnhandledErrors(testCaseId?: string): void {
 		super.clearUnhandledErrors(testCaseId);
 		this._settledEndings = [];
+	}
+
+	/** Open the proxy's own connection; undefined when the route refuses the client. */
+	private async connectToTarget(
+		clientConnection: IAsyncClientAdapter,
+		target: ProxyTarget
+	): Promise<IAsyncClientAdapter | undefined> {
+		const route = typeof target === "function" ? await target(clientConnection.context) : target;
+
+		if (!("host" in route)) {
+			this._connectionPairs.delete(clientConnection.id);
+			this.noteSettledEnding(route);
+			await clientConnection.close(route);
+			return undefined;
+		}
+
+		return this.protocol.createClient({
+			targetAddress: route,
+			tls: this._tls,
+			connectionId: clientConnection.id, // Use same ID for consistent chain
+			connectParams: clientConnection.forwardParams,
+		});
 	}
 
 	protected async doStop(): Promise<void> {

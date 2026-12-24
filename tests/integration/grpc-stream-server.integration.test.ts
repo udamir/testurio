@@ -6,7 +6,7 @@
 
 import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
 import { GrpcStreamProtocol } from "@testurio/protocol-grpc";
-import type { Address, AsyncServerOptions } from "testurio";
+import type { Address, AsyncServerOptions, DisconnectReason } from "testurio";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { status } from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
@@ -125,5 +125,77 @@ describe("gRPC stream server", () => {
 		);
 
 		expect(result.passed, result.testCases[0].error).toBe(true);
+	});
+
+	describe("proxy with a route per connection", () => {
+		it("connects each client to its own backend and refuses the others", async () => {
+			const [address1, address2, proxyAddress] = [newAddress(), newAddress(), newAddress()];
+			const backends = [createServer("backend-1", address1), createServer("backend-2", address2)];
+			const routes = new Map([
+				["c-1", address1],
+				["c-2", address2],
+			]);
+			const proxy = createServer("proxy", proxyAddress, {
+				targetAddress: async (context) => {
+					const { metadata } = context as GrpcConnectionContext;
+					return routes.get(metadata["client-id"]) ?? { code: status.UNAVAILABLE, message: "no route" };
+				},
+			});
+			const clients = ["c-1", "c-2", "c-3"].map((id) => createClient(id, proxyAddress));
+			const scenario = new TestScenario({ name: "Routes", components: [...backends, proxy, ...clients] });
+
+			const result = await scenario.run(
+				testCase("two routes, one refusal", (test) => {
+					test.use(proxy);
+					backends.forEach((backend, index) => {
+						test
+							.use(backend)
+							.onMessage("ping")
+							.mockEvent("pong", () => pong(`backend-${index + 1}`));
+					});
+					const streams = clients.map((client) => test.use(client));
+					streams.forEach((stream, index) => {
+						stream.connect({ metadata: { "client-id": clients[index].name } });
+						stream.sendMessage("ping", ping("1"));
+					});
+					streams[0].waitEvent("pong", { matcher: ({ request_id }) => request_id === "backend-1" });
+					streams[1].waitEvent("pong", { matcher: ({ request_id }) => request_id === "backend-2" });
+					streams[2].waitDisconnect({
+						matcher: ({ code, message }) => code === status.UNAVAILABLE && message === "no route",
+					});
+				})
+			);
+
+			expect(result.passed, result.testCases[0].error).toBe(true);
+		});
+
+		it("ends the stream with INTERNAL and fails the test case when the function throws", async () => {
+			const address = newAddress();
+			const proxy = createServer("proxy", address, {
+				targetAddress: () => {
+					throw new Error("route table is empty");
+				},
+			});
+			const client = createClient("client", address);
+			const scenario = new TestScenario({ name: "Broken route", components: [proxy, client] });
+			let received: DisconnectReason | undefined;
+
+			const result = await scenario.run(
+				testCase("no route can be found", (test) => {
+					const stream = test.use(client);
+					stream.connect();
+					stream
+						.waitDisconnect({ matcher: () => true })
+						.timeout(1000)
+						.assert((reason) => {
+							received = reason;
+							return true;
+						});
+				})
+			);
+
+			expect(received).toMatchObject({ code: status.INTERNAL, message: "route table is empty" });
+			expect(result.testCases[0].error).toBe("route table is empty");
+		});
 	});
 });

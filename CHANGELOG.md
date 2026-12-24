@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`AsyncServer.disconnect(linkId, { code, message })`** ends a connection with a chosen reason. The gRPC stream protocol sends it as the status; WebSocket and TCP ignore it. Adapters receive it as an optional argument of `close()`; existing adapters stay valid.
 
+- **`targetAddress` of an `AsyncServer` can be a function**: it chooses the backend for each client connection from the context of the protocol (gRPC: the metadata; WebSocket and TCP have none yet), or refuses the client with a reason. A proxy can thus play a router or load balancer.
+
 ### Changed
 
 - **Clearer errors.** A wait step that runs out of time names the component, the step and the messages that arrived without a matching hook in its test case. The error of a failed test case also contains the errors outside of its steps, for example the failed assertion of a mock that therefore did not answer; when only such errors exist, all of them are told instead of the first.

@@ -233,3 +233,21 @@ const tc = testCase('intercept backend events', (test) => {
 ```
 
 Use `onEvent` when timing doesn't matter, and `waitEvent` when you want to enforce that the proxy is actively waiting before the event arrives.
+
+## Choosing the Backend per Connection
+
+`targetAddress` of an `AsyncServer` can be a function. It receives the protocol context of the client connection and returns the address of the backend, or a reason to refuse the client:
+
+```typescript
+const router = new AsyncServer('router', {
+  protocol: new GrpcStreamProtocol({ protoPath, serviceName, methodName }),
+  listenAddress: { host: 'localhost', port: 50050 },
+  targetAddress: async (context) => {
+    const { metadata } = context as GrpcConnectionContext;
+    const address = await lookup(metadata['client-id']);
+    return address ?? { code: status.UNAVAILABLE, message: 'no backend for this client' };
+  },
+});
+```
+
+Only gRPC streams have a context so far: for WebSocket and TCP the function receives `undefined`, so it can choose for example by time or in turn, but not by client. A function that throws fails the test case; a gRPC client then sees `INTERNAL`.

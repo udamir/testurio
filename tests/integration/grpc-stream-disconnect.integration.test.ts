@@ -7,6 +7,7 @@
  * Port allocation: the server binds to port 0, the system chooses a free port; the proxies use 28100-28199.
  */
 
+import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
 import { GrpcStreamProtocol, loadGrpcSchema } from "@testurio/protocol-grpc";
 import type { DisconnectReason, TestCaseBuilder } from "testurio";
 import { AsyncClient, AsyncServer, DataSource, generateId, TestScenario, testCase } from "testurio";
@@ -929,6 +930,36 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.testCases[0].error).toContain("needs a proxy");
+		});
+
+		it("should fail when the proxy refuses a client and another program sees the same ending from the backend", async () => {
+			const port = await startServer(endAfterMessage(grpc.status.UNAVAILABLE, "no route"));
+			const proxy = new AsyncServer("proxy", {
+				protocol: new GrpcStreamProtocol<StreamService>({
+					protoPath: TEST_PROTO,
+					serviceName: STREAM_SERVICE,
+					methodName: STREAM_METHOD,
+				}),
+				listenAddress: { host: "127.0.0.1", port: 28113 },
+				targetAddress: (context) =>
+					(context as GrpcConnectionContext).metadata["client-id"]
+						? { code: grpc.status.UNAVAILABLE, message: "no route" }
+						: { host: "127.0.0.1", port },
+			});
+			const client = createClient(28113);
+			const scenario = new TestScenario({ name: "Refused route", components: [proxy, client] });
+
+			const result = await scenario.run(
+				testCase("the proxy ends one stream, the backend the other", (test) => {
+					const stream = test.use(client);
+					stream.connect({ metadata: { "client-id": "c-1" } });
+					stream.waitDisconnect({ matcher: ({ code }) => code === grpc.status.UNAVAILABLE }).timeout(2000);
+					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
+					program.exec("run the program", () => runPlainClient(28113));
+				})
+			);
+
+			expect(result.testCases[0].error).toBe("14 UNAVAILABLE: no route");
 		});
 
 		it("should open the backend stream with the metadata of the client, also binary and repeated values", async () => {

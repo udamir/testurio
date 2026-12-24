@@ -95,6 +95,8 @@ export class GrpcStreamServerConnectionAdapter implements IAsyncClientAdapter<Gr
 
 	private setupEventHandlers(): void {
 		this.call.on("data", (data: unknown) => {
+			// Sent by the client before it saw the status
+			if (this.closing) return;
 			const messageType = extractMessageType(data, this.methodName);
 			const traceId = generateId(messageType);
 
