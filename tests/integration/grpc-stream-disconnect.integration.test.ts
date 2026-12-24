@@ -11,10 +11,11 @@ import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
 import { GrpcStreamProtocol, loadGrpcSchema } from "@testurio/protocol-grpc";
 import type { DisconnectReason } from "testurio";
 import { AsyncClient, AsyncServer, DataSource, TestScenario, testCase } from "testurio";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
 import { getFreePort } from "../helpers/free-port";
 import { pause } from "../helpers/pause";
+import { act } from "../helpers/run-case";
 import { withoutPlace } from "../helpers/without-place";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
@@ -798,7 +799,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 					const stream = test.use(client);
 					stream.connect();
 					stream.sendMessage("ping", PING);
-					pause(test, AFTER_ENDING_MS);
+					act(test, () => vi.waitFor(() => expect(client.getUnhandledErrors()).toHaveLength(1), { timeout: 5000 }));
 				})
 			);
 

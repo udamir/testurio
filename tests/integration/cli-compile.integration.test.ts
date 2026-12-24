@@ -32,6 +32,9 @@ const SPECIFICATIONS = [
 	"fixtures/no-operation-ids.yaml",
 	"fixtures/petstore-split/openapi.yaml",
 	"fixtures/petstore.yaml",
+	"proto/grpc-greeter-v1.proto",
+	"proto/grpc-greeter-v2.proto",
+	"proto/grpc-shapes.proto",
 	"proto/test-service.proto",
 ];
 
@@ -44,6 +47,8 @@ const NOT_GENERATED = [
 	"fixtures/openapi-invalid/missing-description.yaml",
 	"fixtures/openapi-invalid/multi-error.yaml",
 	"fixtures/petstore-split/models.yaml",
+	"fixtures/proto/broken.proto",
+	"fixtures/proto/missing-import.proto",
 	"proto/mq-events.proto",
 ];
 

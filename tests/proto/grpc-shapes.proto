@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package shapes.v1;
+
+message Text {
+  string text = 1;
+}
+
+// Fields with the names that testurio uses around a message
+message Envelope {
+  string type = 1;
+  Text payload = 2;
+  map<string, string> metadata = 3;
+}
+
+message Item {
+  int32 value = 1;
+}
+
+message Total {
+  int32 count = 1;
+  int32 sum = 2;
+}
+
+message Tree {
+  string name = 1;
+  Tree parent = 2;
+  repeated Tree children = 3;
+  int64 size = 4;
+}
+
+// One nested object, but no oneof
+message Nested {
+  string id = 1;
+  Text inner = 2;
+}
+
+message Choice {
+  string id = 1;
+  oneof first {
+    Text a = 2;
+    Text b = 3;
+  }
+  oneof second {
+    Text c = 4;
+    string d = 5;
+  }
+}
+
+service Shapes {
+  rpc Echo(Envelope) returns (Envelope);
+  rpc Grow(Tree) returns (Tree);
+
+  rpc EchoAll(stream Envelope) returns (stream Envelope);
+  rpc Count(Item) returns (stream Item);
+  rpc Sum(stream Item) returns (Total);
+
+  rpc EchoNested(stream Nested) returns (stream Nested);
+  rpc EchoChoice(stream Choice) returns (stream Choice);
+}
