@@ -83,6 +83,8 @@ The user-declared `Registry` is not validated against the actual `.proto` source
 
 ## Error behaviour
 
+The constructor throws a `CodecError` with the code `ERR_CODEC_BINDING` when a binding, a type name or a `.proto` file is wrong. The message names the index of the binding.
+
 `ProtobufCodec` throws `CodecError` when no entry matches the dispatch key. The error message lists every configured entry's matcher + target type. If a predicate threw during the scan, the last error is attached to `.cause`.
 
 ```text

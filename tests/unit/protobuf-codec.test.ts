@@ -340,4 +340,40 @@ describe("ProtobufCodec", () => {
 			expect(Array.from(decoded.payload as Uint8Array)).toEqual([1, 2, 3, 4, 5]);
 		});
 	});
+
+	describe("bindings of the constructor", () => {
+		it.each([/^a/g, /^a/y, /^a/])("T-MQ-33: %s matches every message and stays as it is", (match) => {
+			match.lastIndex = 1;
+			const codec = new ProtobufCodec({ proto: PROTO_PATH, bindings: [{ match, type: "testurio.mq.OrderEvent" }] });
+			for (let message = 0; message < 4; message++) {
+				const bytes = codec.encode({ orderId: `${message}` }, "a.b");
+				expect(codec.decode<OrderEvent>(bytes, "a.b").orderId).toBe(`${message}`);
+			}
+			expect(() => codec.encode({}, "b.a")).toThrow(CodecError);
+			expect(match.lastIndex).toBe(1);
+		});
+
+		const good = { match: "orders.v1", type: "testurio.mq.OrderEvent" };
+		it.each([
+			["no options", undefined, "options must be an object"],
+			["no bindings", { proto: PROTO_PATH }, "bindings must be a list with at least one entry, received undefined"],
+			["an empty list", { proto: PROTO_PATH, bindings: [] }, "bindings must be a list with at least one entry"],
+			["no proto", { bindings: [good] }, "proto must be a path or a list of paths, received undefined"],
+			["a missing file", { proto: "/no/such.proto", bindings: [good] }, "/no/such.proto"],
+			[
+				"a wrong type name",
+				{ proto: PROTO_PATH, bindings: [good, { match: "a", type: "testurio.mq.Nope" }] },
+				'binding 1: the proto files have no message type "testurio.mq.Nope"',
+			],
+			["no type", { proto: PROTO_PATH, bindings: [good, { match: "a" }] }, "binding 1: type must be"],
+			["no match", { proto: PROTO_PATH, bindings: [{ type: good.type }] }, "binding 0: match must be"],
+			["match 5", { proto: PROTO_PATH, bindings: [good, { ...good, match: 5 }] }, "binding 1: match must be"],
+			["null as binding", { proto: PROTO_PATH, bindings: [null] }, "binding 0: must be an object"],
+		])("T-USE-38: refuses %s", (_name, options, reason) => {
+			const create = () => Reflect.construct(ProtobufCodec, [options]);
+			expect(create).toThrow(expect.objectContaining({ name: "CodecError", code: "ERR_CODEC_BINDING" }));
+			expect(create).toThrow(reason);
+			expect(create).toThrow(/^ProtobufCodec: /);
+		});
+	});
 });
