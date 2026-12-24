@@ -411,9 +411,13 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	/** For example a message that cannot be decoded. Its type is not known, so no wait step can be told. */
 	private handleConnectionError(error: Error): void {
-		this.trackUnhandledError(error instanceof TesturioError ? error.withPlace(this.place()) : error);
+		this.trackUnhandledError(this.placed(error));
 		const unreadable = unreadableMessage(error);
 		if (unreadable) this.noteUnmatched(unreadable);
+	}
+
+	private placed(error: Error): Error {
+		return error instanceof TesturioError ? error.withPlace(this.place()) : error;
 	}
 
 	/** The wait step for this event fails at once; without one the error belongs to all test cases */
@@ -510,7 +514,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			this.noteUnmatched("end of the connection");
 		}
 		if (reason.error && !closedByTest) {
-			this.trackUnexpectedEnding(reason.error, disconnectHooks);
+			this.trackUnexpectedEnding(this.placed(reason.error), disconnectHooks);
 			if (disconnectHooks.length > 0) {
 				this._expectedEndings.push(endingKey(connection.address, reason));
 			}
@@ -523,14 +527,15 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		for (const hook of hooks) {
 			// One that has its event only runs its handlers
 			if (this._waitingHooks.has(hook.id) && !hook.taken) {
-				this.rejectHook(hook, this.connectionClosed(hook.step, reason));
+				this.rejectHook(hook, this.connectionClosed(hook.step, reason, connection.address));
 			}
 		}
 	}
 
-	private connectionClosed(step: Step, reason: DisconnectReason): Error {
+	private connectionClosed(step: Step, reason: DisconnectReason, target: Address): Error {
 		const { awaited, arrived } = this.describeWait(step) ?? {};
-		const details = { ...this.place(), awaited, reason: describeEnding(reason), arrived };
+		const address = formatAddress(target);
+		const details = { ...this.place(), address, awaited, reason: describeEnding(reason), arrived };
 		return createError("ERR_CONNECTION_CLOSED", details, { cause: reason.error });
 	}
 
