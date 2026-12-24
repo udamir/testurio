@@ -5,35 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.1] - 2026-12-24
 
 ### Added
 
-- **`AsyncClient.waitDisconnect({ matcher })`** requires an ending with a given reason in any order, as `waitEvent()` does with a matcher: an ending before the step started is accepted, another ending is not.
+- **`AsyncClient.waitDisconnect({ matcher })`** waits for an ending with a given reason, before or after the step started.
 
-- **`AsyncServer.onBackendDisconnect({ matcher? })`** expects that the backend of a proxy ends connections with an error, whoever the client is.
+- **`AsyncServer.disconnect(linkId, { code, message })`** ends a connection with a chosen reason. gRPC streams send it as the status; WebSocket and TCP ignore it.
 
-- **`AsyncServer.disconnect(linkId, { code, message })`** ends a connection with a chosen reason. The gRPC stream protocol sends it as the status; WebSocket and TCP ignore it. Adapters receive it as an optional argument of `close()`; existing adapters stay valid.
+- **`targetAddress` of an `AsyncServer` can be a function** that chooses the backend for each client connection, or refuses the client with a reason. For gRPC streams it receives the metadata of the client.
 
-- **`targetAddress` of an `AsyncServer` can be a function**: it chooses the backend for each client connection from the context of the protocol (gRPC: the metadata; WebSocket and TCP have none yet), or refuses the client with a reason. A proxy can thus play a router or load balancer.
+- **`AsyncServer.onBackendDisconnect({ matcher? })`** expects that the backend of a proxy ends connections with an error.
 
 ### Changed
 
-- **Clearer errors.** A wait step that runs out of time names the component, the step and the messages that arrived without a matching hook in its test case. The error of a failed test case also contains the errors outside of its steps, for example the failed assertion of a mock that therefore did not answer; when only such errors exist, all of them are told instead of the first.
+- **A gRPC stream proxy passes on the metadata of the client and the final status of the backend**, instead of no metadata and `OK`.
 
-- **A proxy (`AsyncServer` with `targetAddress`) is transparent for the metadata and the final status of a gRPC stream.** It opens the backend stream with the metadata of the client, also binary and repeated values, and ends the stream of the client with the status of the backend instead of `OK`.
+- **A failed ending of the backend no longer fails a test case when it is expected**: by a disconnect hook of the `AsyncClient` behind the proxy, or by `onBackendDisconnect()`.
 
-- **A failed ending of the backend no longer fails a test case when a disconnect hook of the `AsyncClient` behind the proxy expects it.** It still fails the test case when there is no such hook, and when the client is another program. For another program, `onBackendDisconnect()` of the proxy expects the ending.
+- **Clearer errors.** A wait step that runs out of time names the component, the step and the messages that arrived without a matching hook. A failed test case also reports the errors outside of its steps, for example the failed assertion of a mock.
 
 ### Fixed
 
-- **The steps of `testCase().after()` run also when an earlier step failed.** They were skipped, so a failed test case never cleaned up. Every after step is tried, also when another one fails; the error of the test case stays the first one.
+- **The steps of `testCase().after()` run also when an earlier step failed.** They were skipped, so a failed test case never cleaned up.
 
-- **`onConnection()` and `waitConnection()` of a gRPC stream server pass the metadata of the call to the matcher**, as documented (`{ metadata }`). The matcher always got `undefined`, so it never matched and the connection was not linked.
+- **`onConnection()` and `waitConnection()` of a gRPC stream server pass `{ metadata }` to the matcher**, as documented. It always got `undefined`.
 
-- **A proxy ends the connection of the client only after the events before the ending were passed on**, also when a hook takes time for them.
+- **`waitEvent()` works after a reconnect in the same test case.** The end of a connection removed the waits of all later steps.
 
-- **`waitEvent()` works after a reconnect in the same test case.** The end of a connection rejected and removed the waits of all later steps, so a test that restarts its program failed with `No hook found for waitEvent`. Now only a wait that runs at that moment fails, or one that starts before the next `connect()`.
+- **A proxy ends the connection of the client only after the events before the ending were passed on.**
 
 ## [0.8.0] - 2026-12-24
 
