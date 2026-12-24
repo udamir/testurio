@@ -149,6 +149,14 @@ const result = await scenario.run(testCase1);
 const result = await scenario.run(testCase1, testCase2, testCase3);
 ```
 
+### Parallel Execution and Isolation
+
+`run(tcA, tcB)` runs the test cases **in parallel** against the same components; `run([tcA, tcB])` runs them one after another.
+
+- **`Client`:** `onResponse` / `waitResponse` see only the responses to requests of their own test case. Hooks from `scenario.init()` see all.
+- **Unhandled errors** count only for the test case that raised them, if it is known.
+- **`Server`, `AsyncServer`, `AsyncClient`** cannot tell which test case an incoming message belongs to. Parallel test cases that need different behavior for the same message need their own component instance or address.
+
 ## Result Types
 
 ```typescript

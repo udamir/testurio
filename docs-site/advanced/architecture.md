@@ -141,6 +141,8 @@ Components own their adapters and manage start/stop. `TestScenario` calls `start
 
 Each component has its own `HookRegistry`. Hooks are scoped by `testCaseId`, ensuring test cases don't interfere with each other.
 
+In parallel runs, a `Client` resolves only the response hooks of its own test case, and errors are assigned to the test case that raised them. Components that receive messages from the network cannot do this — see [Parallel Execution and Isolation](../guide/test-lifecycle.md#parallel-execution-and-isolation).
+
 ### 4. Server as Proxy
 
 When `Server` or `AsyncServer` has both `listenAddress` and `targetAddress`, it automatically acts as a proxy — forwarding messages to the target while allowing hook interception.

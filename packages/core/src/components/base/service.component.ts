@@ -24,9 +24,19 @@ export abstract class ServiceComponent<
 	// Hook Utilities
 	// =========================================================================
 
-	protected findAllMatchingHooks(message: unknown): Hook[] {
+	/**
+	 * Find all hooks matching `message`.
+	 *
+	 * @param testCaseId - When provided, only hooks owned by this test case
+	 *   (or persistent scenario-level hooks) are considered. Omit for
+	 *   inbound-driven dispatch where the originating test case is unknown.
+	 */
+	protected findAllMatchingHooks(message: unknown, testCaseId?: string): Hook[] {
 		const matching: Hook[] = [];
 		for (const hook of this.hooks) {
+			if (testCaseId !== undefined && !hook.persistent && hook.testCaseId !== testCaseId) {
+				continue;
+			}
 			try {
 				if (hook.isMatch(message)) {
 					matching.push(hook);
