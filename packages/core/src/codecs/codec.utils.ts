@@ -44,7 +44,8 @@ export async function decodeMessage(codec: Codec, wire: string | Uint8Array, use
 	throw createError("ERR_MESSAGE_ENVELOPE", { codec: codec.name, actual: describeValue(value) });
 }
 
-function isMessage(value: unknown): value is Message {
+/** Whether a decoded value has the shape of a message */
+export function isMessage(value: unknown): value is Message {
 	return typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
 }
 

@@ -617,7 +617,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	}
 
 	private waitTimeout(hook: Hook, timeout: number, steps?: readonly Step[]): Error {
-		const details = { ...this.place(), timeout, ...describeWait(hook, this.arrived.get(hook.testCaseId), steps) };
+		const details = { ...this.place(), timeout, ...this.describeWait(hook.step, steps) };
 		const cause = hook.matcherError && this.describeMatcherError(hook.step, hook.matcherError);
 		return createError("ERR_WAIT_TIMEOUT", details, { cause });
 	}
@@ -656,7 +656,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	}
 
 	/** @internal */
-	describeWait(step: Step, steps: readonly Step[]): ErrorDetails | undefined {
+	describeWait(step: Step, steps: readonly Step[] = []): ErrorDetails | undefined {
 		const hook = this.findHookByStepId(step.id);
 		return hook && describeWait(hook, this.arrived.get(hook.testCaseId), steps);
 	}
@@ -664,6 +664,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	/** A wait step has got its message, no other one will reach it */
 	private noteTaken(hook: Hook): void {
 		hook.taken = true;
+		hook.takenAt ??= performance.now();
 		const type = stepOperation(hook.step);
 		if (type !== undefined) this.arrived.get(hook.testCaseId)?.noteTaken(type, hook.step);
 	}
