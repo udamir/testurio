@@ -26,18 +26,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The pnpm version comes from "packageManager" in package.json
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
+          cache: pnpm
 
       - name: Install dependencies
-        working-directory: docs-site
-        run: npm install
+        run: pnpm install --frozen-lockfile --filter testurio-docs
 
       - name: Build with VitePress
-        working-directory: docs-site
-        run: npm run build
+        run: pnpm docs:build
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
