@@ -3,7 +3,7 @@
  *
  * Provides gRPC protocol implementations for testurio:
  * - GrpcUnaryProtocol: Synchronous request/response (unary calls)
- * - GrpcStreamProtocol: Asynchronous bidirectional streaming
+ * - GrpcStreamProtocol: Streams of all three shapes
  *
  * @example
  * ```typescript
@@ -12,8 +12,8 @@
  * // Unary protocol for request/response
  * const unaryProtocol = new GrpcUnaryProtocol({ protoPath: 'service.proto' });
  *
- * // Stream protocol for bidirectional streaming
- * const streamProtocol = new GrpcStreamProtocol({ protoPath: 'stream.proto' });
+ * // Stream protocol for client, server and bidirectional streams
+ * const streamProtocol = new GrpcStreamProtocol({ protoPath: 'stream.proto', methodName: 'Chat' });
  * ```
  */
 

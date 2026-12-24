@@ -5,157 +5,154 @@
  */
 
 import * as grpc from "@grpc/grpc-js";
-import type { ISyncClientAdapter, ISyncServerAdapter, RequestOptions, RequestOutcome } from "testurio";
-import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
-import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
-import { shutdownServer } from "./shutdown";
 import type {
-	GrpcClientMethods,
-	GrpcOperationRequest,
-	GrpcOperationResponse,
-	GrpcUnaryClientMethod,
-	GrpcUnaryRequestOptions,
-} from "./types";
-import { hasGrpcStatus, hasPayload } from "./types";
+	Address,
+	ClientProtocolConfig,
+	ISyncClientAdapter,
+	ISyncServerAdapter,
+	RequestContext,
+	RequestOptions,
+	RequestOutcome,
+	RequestResult,
+	ServerProtocolConfig,
+} from "testurio";
+import { createError, formatAddress } from "testurio/internal";
+import { createClientCredentials, targetNameOptions } from "./credentials";
+import { describeStatus, isErrorStatus, toAnswer, toRequest } from "./message-checks";
+import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
+import { type GrpcSchema, isStream, refuseStream } from "./schema-loader";
+import { type RunningServer, shutdownServer, startServer } from "./server";
+import type { GrpcAnswer, GrpcOperationRequest, GrpcOperationResponse } from "./types";
 
 // =============================================================================
 // Server Adapter
 // =============================================================================
 
-/** null for a request that no hook answered or that a hook dropped. The bare response is the older form. */
-function responseOf(
-	result: RequestOutcome<GrpcOperationResponse> | GrpcOperationResponse | null
-): GrpcOperationResponse | null {
-	if (!result || !("kind" in result)) return result;
-	return result.kind === "answer" ? result.response : null;
+type RequestHandler = (
+	operation: string,
+	request: GrpcOperationRequest,
+	context: RequestContext
+) => Promise<RequestOutcome<GrpcAnswer> | GrpcAnswer | null>;
+
+/** What a handler of @grpc/grpc-js passes to its callback */
+interface UnaryReply {
+	metadata?: GrpcAnswer["metadata"];
+	error?: Partial<grpc.StatusObject>;
+	payload?: unknown;
+	trailers?: grpc.Metadata;
+}
+
+/** null for a request that no hook wanted, and the bare answer, are the older forms */
+function toOutcome(result: RequestOutcome<GrpcAnswer> | GrpcAnswer | null | undefined): RequestOutcome<GrpcAnswer> {
+	if (!result) return { kind: "unhandled" };
+	return "kind" in result ? result : { kind: "answer", response: result };
 }
 
 /**
  * gRPC Unary Server Adapter
  *
- * Wraps grpc.Server instance for unary request/response calls.
+ * Owns a running server, itself owned by the component
  */
 export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
-	private server: grpc.Server;
-	private requestHandler?: (
-		messageType: string,
-		request: GrpcOperationRequest
-	) => Promise<RequestOutcome<GrpcOperationResponse> | GrpcOperationResponse | null>;
+	private running?: RunningServer;
+	private requestHandler?: RequestHandler;
 
-	constructor(server: grpc.Server) {
-		this.server = server;
-	}
+	private constructor() {}
 
 	/**
 	 * Create and start gRPC unary server adapter
 	 */
 	static async create(
-		host: string,
-		port: number,
-		serviceDefinitions: Map<string, grpc.ServiceDefinition>,
-		tls?: TlsConfig
+		config: ServerProtocolConfig,
+		{ schema, channelOptions }: { schema: GrpcSchema; channelOptions?: grpc.ChannelOptions }
 	): Promise<GrpcUnaryServerAdapter> {
-		return new Promise((resolve, reject) => {
-			const server = new grpc.Server();
-			const adapter = new GrpcUnaryServerAdapter(server);
-
-			// Add service implementations
-			const addedServices = new Set<grpc.ServiceDefinition>();
-			for (const [_serviceName, serviceDefinition] of serviceDefinitions) {
-				if (addedServices.has(serviceDefinition)) continue;
-				addedServices.add(serviceDefinition);
-
-				const implementation = adapter.createServiceImplementation(serviceDefinition);
-				server.addService(serviceDefinition, implementation);
-			}
-
-			const credentials = createServerCredentials(tls);
-
-			server.bindAsync(`${host}:${port}`, credentials, (err, _port) => {
-				if (err) {
-					reject(err);
-					return;
-				}
-				resolve(adapter);
-			});
+		const adapter = new GrpcUnaryServerAdapter();
+		adapter.running = await startServer(config, {
+			services: schema.services.values(),
+			channelOptions,
+			handlerOf: (name, method) => (isStream(method) ? undefined : adapter.handlerOf(name)),
 		});
+		return adapter;
 	}
 
-	private createServiceImplementation(serviceDefinition: grpc.ServiceDefinition): grpc.UntypedServiceImplementation {
-		const implementation: grpc.UntypedServiceImplementation = {};
-
-		for (const [methodName, methodDefinition] of Object.entries(serviceDefinition)) {
-			if (!methodDefinition.requestStream && !methodDefinition.responseStream) {
-				implementation[methodName] = this.createUnaryHandler(methodName);
-			}
-		}
-
-		return implementation;
+	get address(): Address | undefined {
+		return this.running?.address;
 	}
 
-	private createUnaryHandler(methodName: string): grpc.handleUnaryCall<unknown, unknown> {
+	private handlerOf(operation: string): grpc.handleUnaryCall<unknown, unknown> {
 		return async (call, callback) => {
-			const rawPayload = call.request;
-			const metadata = extractGrpcMetadata(call.metadata);
-			const wrappedRequest: GrpcOperationRequest = { payload: rawPayload, metadata };
-
-			if (this.requestHandler) {
-				try {
-					const result = responseOf(await this.requestHandler(methodName, wrappedRequest));
-
-					if (result === null) {
-						callback({
-							code: grpc.status.CANCELLED,
-							message: "Request dropped",
-						});
-						return;
-					}
-
-					// Check for gRPC error status using type guard
-					if (hasGrpcStatus(result)) {
-						if (result.grpcStatus !== 0) {
-							callback({
-								code: result.grpcStatus,
-								message: result.grpcMessage || "Error",
-							});
-							return;
-						}
-					}
-
-					// Extract payload from response using type guard
-					const responsePayload = hasPayload(result) ? result.payload : result;
-					callback(null, responsePayload);
-					return;
-				} catch (error) {
-					callback({
-						code: grpc.status.INTERNAL,
-						message: error instanceof Error ? error.message : "Unknown error",
-					});
-					return;
-				}
-			}
-
-			callback({
-				code: grpc.status.UNIMPLEMENTED,
-				message: `No handler for method: ${methodName}`,
-			});
+			const { metadata, error, payload, trailers } = await this.reply(operation, call);
+			if (call.cancelled) return;
+			if (metadata) call.sendMetadata(createGrpcMetadata(metadata));
+			if (error) callback(error);
+			else callback(null, payload, trailers);
 		};
 	}
 
+	private async reply(operation: string, call: grpc.ServerUnaryCall<unknown, unknown>): Promise<UnaryReply> {
+		const left = new AbortController();
+		call.on("cancelled", () => left.abort());
+		const request = { payload: call.request, metadata: extractGrpcMetadata(call.metadata) };
+		const context = { signal: left.signal, unhandled: "UNIMPLEMENTED" };
+		try {
+			const outcome = toOutcome(await this.requestHandler?.(operation, request, context));
+			if (outcome.kind === "drop") {
+				return { error: { code: grpc.status.CANCELLED, details: "The request was dropped" } };
+			}
+			if (outcome.kind === "unhandled") {
+				return { error: { code: grpc.status.UNIMPLEMENTED, details: `No mock for ${operation}` } };
+			}
+			const { code, details = "", metadata, trailers, payload } = toAnswer(operation, outcome.response);
+			const last = createGrpcMetadata(trailers);
+			if (isErrorStatus(outcome.response)) return { metadata, error: { code, details, metadata: last } };
+			return { metadata, payload, trailers: last };
+		} catch (error) {
+			// The component has recorded the error for its test case
+			return { error: { code: statusOf(error), details: error instanceof Error ? error.message : String(error) } };
+		}
+	}
+
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (messageType: string, request: TReq) => Promise<RequestOutcome<TRes> | TRes | null>
+		handler: (
+			messageType: string,
+			request: TReq,
+			context?: RequestContext
+		) => Promise<RequestOutcome<TRes> | TRes | null>
 	): void {
-		this.requestHandler = handler as typeof this.requestHandler;
+		this.requestHandler = handler as RequestHandler;
 	}
 
 	async stop(): Promise<void> {
-		await shutdownServer(this.server);
+		if (this.running) await shutdownServer(this.running.server);
 	}
+}
+
+/** INTERNAL, or what a proxy tells about its backend */
+function statusOf(error: unknown): grpc.status {
+	if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ERR_UPSTREAM") {
+		return grpc.status.INTERNAL;
+	}
+	const { status } = "details" in error ? Object(error.details) : {};
+	return typeof status === "number" ? status : grpc.status.UNAVAILABLE;
 }
 
 // =============================================================================
 // Client Adapter
 // =============================================================================
+
+export interface GrpcUnaryClientOptions {
+	schema: GrpcSchema;
+	service: grpc.ServiceDefinition;
+	channelOptions?: grpc.ChannelOptions;
+	/** Limit for a response in ms; none when it is 0 or missing */
+	timeout?: number;
+}
+
+interface Received {
+	response: GrpcOperationResponse & { code: number };
+	/** The other side has sent something: otherwise the status comes from the own channel */
+	hasAnswered: boolean;
+}
 
 /**
  * gRPC Unary Client Adapter
@@ -163,85 +160,106 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
  * Client-side adapter for gRPC unary request/response calls.
  */
 export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
-	private client: grpc.Client;
-	private defaultTimeout?: number;
+	private readonly calls = new Set<grpc.ClientUnaryCall>();
+	private isClosed = false;
 
-	constructor(client: grpc.Client, defaultTimeout?: number) {
-		this.client = client;
-		this.defaultTimeout = defaultTimeout;
-	}
+	private constructor(
+		private readonly client: grpc.Client,
+		private readonly address: string,
+		private readonly options: GrpcUnaryClientOptions
+	) {}
 
 	/**
-	 * Create gRPC unary client adapter
-	 *
-	 * @param host - Target host
-	 * @param port - Target port
-	 * @param ServiceClient - gRPC service client constructor
-	 * @param tls - TLS configuration
-	 * @param requestTimeout - Default request timeout in ms
+	 * Create gRPC unary client adapter. It connects with the first request.
 	 */
 	static async create(
-		host: string,
-		port: number,
-		ServiceClient: grpc.ServiceClientConstructor,
-		tls?: TlsConfig,
-		requestTimeout?: number
+		{ targetAddress, tls }: ClientProtocolConfig,
+		options: GrpcUnaryClientOptions
 	): Promise<GrpcUnaryClientAdapter> {
-		const credentials = createClientCredentials(tls);
-		const client = new ServiceClient(`${host}:${port}`, credentials);
-		return new GrpcUnaryClientAdapter(client, requestTimeout);
+		const address = formatAddress(targetAddress) ?? "";
+		const channelOptions = { ...targetNameOptions(tls), ...options.channelOptions };
+		const client = new grpc.Client(address, createClientCredentials(tls), channelOptions);
+		return new GrpcUnaryClientAdapter(client, address, options);
 	}
 
+	/** Every status is an answer; only OK is `ok: true` */
 	async request<TReq = unknown, TRes = unknown>(
-		messageType: string,
+		operation: string,
 		data: TReq,
-		limits?: RequestOptions | number
+		options: RequestOptions | number = {}
 	): Promise<TRes> {
-		const timeout = typeof limits === "number" ? limits : limits?.timeout;
-		// Check if data is wrapped in options format
-		const isOptions = hasPayload(data);
-		const options = isOptions ? (data as GrpcUnaryRequestOptions) : undefined;
-		const payload = isOptions ? options?.payload : data;
+		const { timeout, signal, received } = typeof options === "number" ? { timeout: options } : options;
+		const { schema, service } = this.options;
+		const method = schema.method(service, operation, refuseStream);
+		const request = toRequest(operation, data);
+		const limit = request.timeout ?? timeout ?? this.options.timeout;
+		signal?.throwIfAborted();
 
-		const grpcMetadata = createGrpcMetadata(options?.metadata);
+		const started = performance.now();
+		const { response, hasAnswered } = await this.call(method, request, { limit, signal });
+		const { code } = response;
+		const place = { operation, address: this.address };
+		const reason = describeStatus(response);
+		const isOwnStatus = !hasAnswered && reason !== undefined;
 
-		// Access client methods via typed interface
-		const clientMethods = this.client as unknown as GrpcClientMethods;
-		const method = clientMethods[messageType];
-
-		if (typeof method !== "function") {
-			throw new Error(`Method ${messageType} not found on client`);
+		if (this.isClosed) throw createError("ERR_REQUEST_FAILED", { ...place, reason: "client stopped", code });
+		signal?.throwIfAborted();
+		// Its answer does not matter any more, also when it has sent the same status
+		const isLate = code === grpc.status.DEADLINE_EXCEEDED && !!limit && performance.now() - started >= limit;
+		if (received !== undefined && (isOwnStatus || isLate)) {
+			throw createError("ERR_UPSTREAM", { ...place, reason, code, status: code });
 		}
+		if (isLate) throw createError("ERR_REQUEST_TIMEOUT", { ...place, timeout: limit });
+		const result: RequestResult = reason === undefined ? { ok: true, response } : { ok: false, response, reason, code };
+		return result as TRes;
+	}
 
-		// Cast to unary method type
-		const unaryMethod = method as GrpcUnaryClientMethod;
-
-		// Calculate deadline from timeout
-		const requestTimeout = options?.timeout ?? timeout ?? this.defaultTimeout;
-		const callOptions =
-			requestTimeout && requestTimeout > 0 ? { deadline: new Date(Date.now() + requestTimeout) } : undefined;
-
-		return new Promise((resolve, reject) => {
-			// Use .call() to preserve the this binding to the client
-			// Always pass call options (empty object if no timeout) to avoid TypeScript overload issues
-			unaryMethod.call(this.client, payload, grpcMetadata, callOptions ?? {}, (err, response) => {
-				if (err) {
-					const error = new Error(err.message) as Error & {
-						code?: number;
-						details?: string;
-					};
-					error.code = err.code;
-					error.details = err.details;
-					reject(error);
-				} else {
-					const wrappedResponse = { payload: response } as TRes;
-					resolve(wrappedResponse);
+	private call(
+		{ path, requestSerialize, responseDeserialize }: grpc.MethodDefinition<unknown, unknown>,
+		{ payload, metadata }: { payload?: unknown; metadata?: Readonly<Record<string, unknown>> },
+		{ limit, signal }: { limit?: number; signal?: AbortSignal }
+	): Promise<Received> {
+		return new Promise((resolve) => {
+			let headers: grpc.Metadata | undefined;
+			let failure: grpc.ServiceError | null = null;
+			let message: unknown;
+			const call = this.client.makeUnaryRequest(
+				path,
+				requestSerialize,
+				responseDeserialize,
+				payload,
+				createGrpcMetadata(metadata),
+				limit ? { deadline: Date.now() + limit } : {},
+				(error, value) => {
+					failure = error;
+					message = value;
 				}
+			);
+			const cancel = () => call.cancel();
+			this.calls.add(call);
+			signal?.addEventListener("abort", cancel, { once: true });
+			call.on("metadata", (received) => {
+				headers = received;
+			});
+			// Follows the callback, and has the trailers also for OK
+			call.on("status", (status) => {
+				this.calls.delete(call);
+				signal?.removeEventListener("abort", cancel);
+				const { code, details } = failure ?? status;
+				const trailers = extractGrpcMetadata(status.metadata);
+				const response = { code, details, metadata: headers ? extractGrpcMetadata(headers) : {}, trailers };
+				const hasAnswered = headers !== undefined || Object.keys(status.metadata.toJSON()).length > 0;
+				resolve({
+					response: (failure ? response : { ...response, payload: message }) as Received["response"],
+					hasAnswered,
+				});
 			});
 		});
 	}
 
 	async close(): Promise<void> {
+		this.isClosed = true;
+		for (const call of this.calls) call.cancel();
 		this.client.close();
 	}
 }
