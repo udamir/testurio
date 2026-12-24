@@ -80,7 +80,7 @@ const STOP_LIMIT = 10;
 const DIRECTIONS = {
 	message: { steps: new Set(["onMessage", "waitMessage"]), schema: "clientMessage" },
 	event: { steps: new Set(["onEvent", "waitEvent"]), schema: "serverMessage" },
-};
+} as const;
 type Direction = keyof typeof DIRECTIONS;
 
 /** Proxies that run in this process, to find a ring that a function has closed */
@@ -284,7 +284,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	getWarnings(testCaseId: string): readonly TestWarning[] {
-		return [...this._unexpected.warnings(testCaseId, this.place()), ...(this._warnings.get(testCaseId) ?? [])];
+		const unexpected = this._unexpected.warnings(testCaseId, this.place());
+		return [...unexpected, ...(this._warnings.get(testCaseId) ?? []), ...super.getWarnings(testCaseId)];
 	}
 
 	/** @internal */
@@ -393,7 +394,13 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		const message = await this.resolveEvent(step, params.eventType, params.payload);
 		const connection = await this.linkedConnection(step, params.linkId);
 		if (!connection.isOpen) throw this.notConnected(step, connection);
-		await connection.adapter.send(message);
+		try {
+			await connection.adapter.send(message);
+		} catch (error) {
+			throw error instanceof TesturioError
+				? error.withPlace({ ...this.place(), method: step.type, operation: params.eventType })
+				: error;
+		}
 	}
 
 	private async executeBroadcast(step: Step): Promise<void> {
@@ -416,6 +423,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private async resolveEvent(step: Step, type: string, value: ValueOrFactory<unknown>): Promise<Message> {
 		const payload = await this.resolve(step, value);
 		stampMetadata(step, { message: payload });
+		this.checkOutgoing(step.testCaseId, { operation: type, direction: "serverMessage", message: payload });
 		if (this._validation?.validateEvents !== false) this.autoValidate(type, "serverMessage", payload);
 		return { type, payload };
 	}
@@ -489,6 +497,10 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			connection.messages.add(() => this.handleConnectionClosed(connection, reason));
 		});
 		adapter.onError((error) => this.handleConnectionError(error));
+		adapter.onEnd?.(() => {
+			// Behind its messages. The events of the backend may still come.
+			connection.messages.add(async () => (await connection.backend)?.close());
+		});
 
 		if (this._targetAddress) connection.backend = this.connectBackend(connection, this._targetAddress);
 	}
@@ -617,6 +629,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		// In proxy mode, close backend connection
 		connection.backend.then((backend) => backend?.close()).catch(() => {});
+		// A client that only sends nothing more waits for the end of this side. In a proxy the backend decides it.
+		if (!this.isProxy && connection.adapter.isConnected) connection.adapter.close().catch(() => {});
 		connection.done.resolve();
 	}
 
@@ -689,7 +703,12 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		try {
 			const work = this.runHooks(dispatch, payload, { context, runWait: true });
 			const result = await untilAborted(work, end);
-			return result && messageOf(value, result);
+			const sent = result && messageOf(value, result);
+			if (sent && sent !== value && this.isProxy) {
+				const { schema } = DIRECTIONS[direction];
+				this.checkOutgoing(first.testCaseId, { operation: type, direction: schema, message: sent.payload });
+			}
+			return sent;
 		} catch (error) {
 			const { deciding } = dispatch;
 			if (end?.aborted || !deciding) return undefined;
@@ -810,6 +829,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				const eventType = params.eventType as string;
 				const eventHandler = params.handler as (p: unknown) => unknown | Promise<unknown>;
 				const eventPayload = await this.callUser(step, "mockEvent", () => eventHandler(payload));
+				const event = { operation: eventType, direction: "serverMessage", message: eventPayload } as const;
+				this.checkOutgoing(step.testCaseId, event);
 
 				// Auto-validate outgoing mock event
 				if (this._validation?.validateEvents !== false) {

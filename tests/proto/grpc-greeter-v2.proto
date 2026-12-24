@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package greeter.v2;
+
+message Hello {
+  string text = 1;
+}
+
+service Greeter {
+  rpc Greet(Hello) returns (Hello);
+}

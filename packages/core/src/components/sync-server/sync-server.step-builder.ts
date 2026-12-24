@@ -9,7 +9,7 @@ import { BaseStepBuilder } from "../base/step-builder";
 import type { ServerHookParams } from "./request-matcher";
 import type { Server } from "./sync-server.component";
 import { needsTarget, SyncServerHookBuilder } from "./sync-server.hook-builder";
-import type { ExtractServerRequest, ExtractServerResponse, ServerHookArguments } from "./sync-server.types";
+import type { ExtractServerRequest, MockAnswer, ProxyResponse, ServerHookArguments } from "./sync-server.types";
 
 export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> extends BaseStepBuilder {
 	constructor(
@@ -29,7 +29,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	onRequest<K extends SyncOperationId<P>>(
 		messageType: K,
 		...[options]: ServerHookArguments<P, K>
-	): SyncServerHookBuilder<ExtractServerRequest<P, K>, ExtractServerResponse<P, K>> {
+	): SyncServerHookBuilder<ExtractServerRequest<P, K>, MockAnswer<P, K>> {
 		const params = this.hookParams("onRequest", messageType, options);
 		return this.registerStep(
 			{
@@ -39,7 +39,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 				handlers: [],
 				mode: "hook",
 			},
-			SyncServerHookBuilder<ExtractServerRequest<P, K>, ExtractServerResponse<P, K>>
+			SyncServerHookBuilder<ExtractServerRequest<P, K>, MockAnswer<P, K>>
 		);
 	}
 
@@ -50,7 +50,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	waitRequest<K extends SyncOperationId<P>>(
 		messageType: K,
 		...[options]: ServerHookArguments<P, K>
-	): SyncServerHookBuilder<ExtractServerRequest<P, K>, ExtractServerResponse<P, K>> {
+	): SyncServerHookBuilder<ExtractServerRequest<P, K>, MockAnswer<P, K>> {
 		const params = this.hookParams("waitRequest", messageType, options);
 		return this.registerStep(
 			{
@@ -60,7 +60,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 				handlers: [],
 				mode: "wait",
 			},
-			SyncServerHookBuilder<ExtractServerRequest<P, K>, ExtractServerResponse<P, K>>
+			SyncServerHookBuilder<ExtractServerRequest<P, K>, MockAnswer<P, K>>
 		);
 	}
 
@@ -72,7 +72,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	onResponse<K extends SyncOperationId<P>>(
 		messageType: K,
 		...[options]: ServerHookArguments<P, K>
-	): SyncServerHookBuilder<ExtractServerResponse<P, K>, ExtractServerResponse<P, K>> {
+	): SyncServerHookBuilder<ProxyResponse<P, K>, MockAnswer<P, K>> {
 		const params = this.hookParams("onResponse", messageType, options);
 		return this.registerStep(
 			{
@@ -82,7 +82,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 				handlers: [],
 				mode: "hook",
 			},
-			SyncServerHookBuilder<ExtractServerResponse<P, K>, ExtractServerResponse<P, K>>
+			SyncServerHookBuilder<ProxyResponse<P, K>, MockAnswer<P, K>>
 		);
 	}
 

@@ -19,8 +19,8 @@
  * ```typescript
  * interface MyGrpcService {
  *   GetUser: {
- *     request: { user_id: number };
- *     response: { name: string; email: string };
+ *     request: { payload: { user_id: number } };
+ *     response: { payload: { name: string; email: string } };
  *   };
  * }
  *
@@ -35,7 +35,17 @@
  */
 
 import type * as grpc from "@grpc/grpc-js";
-import type { AsyncSchemaInput, Message, SyncRequestOptions, SyncSchemaInput } from "testurio";
+import type { AsyncSchemaInput, SyncRequestOptions, SyncSchemaInput } from "testurio";
+
+// =============================================================================
+// Metadata
+// =============================================================================
+
+/**
+ * Metadata of a call: one value, or a list for a name with several. Names that end with `-bin` have
+ * a `Buffer`, all others a text.
+ */
+export type GrpcMetadataObject = Record<string, grpc.MetadataValue | grpc.MetadataValue[]>;
 
 // =============================================================================
 // Protocol Options
@@ -49,10 +59,12 @@ export interface GrpcUnaryProtocolOptions<S = never> {
 	protoPath?: string | string[];
 	/** Typed schema for validation and type inference */
 	schema?: S extends SyncSchemaInput ? S : SyncSchemaInput;
-	/** Service name to use for client calls */
+	/** Service of the client calls, with or without its package. Default: the first service of the files */
 	serviceName?: string;
-	/** Request timeout in milliseconds */
+	/** Limit for the response of a call in milliseconds. Default: none, the steps have limits of their own */
 	timeout?: number;
+	/** Options of the channel for @grpc/grpc-js, for clients and servers */
+	channelOptions?: grpc.ChannelOptions;
 }
 
 /**
@@ -63,12 +75,14 @@ export interface GrpcStreamProtocolOptions<S = never> {
 	protoPath?: string | string[];
 	/** Typed schema for validation and type inference */
 	schema?: S extends AsyncSchemaInput ? S : AsyncSchemaInput;
-	/** Service name to use for client calls */
+	/** Service of the client calls, with or without its package. Default: the first service of the files */
 	serviceName?: string;
-	/** Method name for streaming */
+	/** Method that a client calls. A server serves all streams of its files. */
 	methodName?: string;
-	/** Request timeout in milliseconds */
+	/** Limit for opening a stream in milliseconds. Default: 5000 */
 	timeout?: number;
+	/** Options of the channel for @grpc/grpc-js, for clients and servers */
+	channelOptions?: grpc.ChannelOptions;
 }
 
 /**
@@ -78,7 +92,7 @@ export interface GrpcUnaryRequestOptions {
 	/** Request payload */
 	payload?: unknown;
 	/** gRPC metadata */
-	metadata?: Record<string, string>;
+	metadata?: GrpcMetadataObject;
 	/** Request timeout in milliseconds */
 	timeout?: number;
 }
@@ -93,6 +107,29 @@ export interface GrpcUnaryRequestOptions {
 export interface GrpcOperationRequest {
 	payload: unknown;
 	metadata?: GrpcMetadata;
+	/** Limit for the response in milliseconds, instead of that of the protocol */
+	timeout?: number;
+}
+
+/** What a client gets besides the message */
+export interface GrpcStatusFields {
+	/** Status of the call: 0 is OK. Every other one has no payload. */
+	code?: number;
+	/** Text of the status */
+	details?: string;
+	/** Metadata that the server sent before its answer */
+	metadata?: GrpcMetadata;
+	/** Metadata that came with the status */
+	trailers?: GrpcMetadata;
+}
+
+/** What a mock returns to end a call with a status other than OK */
+export interface GrpcErrorAnswer {
+	code: number;
+	details?: string;
+	metadata?: GrpcMetadata;
+	trailers?: GrpcMetadata;
+	payload?: undefined;
 }
 
 /**
@@ -101,6 +138,17 @@ export interface GrpcOperationRequest {
 export interface GrpcOperationResponse {
 	payload: unknown;
 	metadata?: GrpcMetadata;
+	/** Metadata that is sent after the payload, together with the status */
+	trailers?: GrpcMetadata;
+}
+
+/** An answer of a mock, or that of a backend as a proxy sends it on */
+export interface GrpcAnswer {
+	payload?: unknown;
+	metadata?: GrpcMetadata;
+	trailers?: GrpcMetadata;
+	code?: number;
+	details?: string;
 }
 
 /**
@@ -119,29 +167,14 @@ export type GrpcOperations<T = Record<string, unknown>> = {
 };
 
 // =============================================================================
-// Internal Types
-// =============================================================================
-
-/**
- * Pending message resolver for streaming
- */
-export interface PendingMessage {
-	resolve: (message: Message) => void;
-	reject: (error: Error) => void;
-	messageType: string | string[];
-	matcher?: string | ((payload: unknown) => boolean);
-	timeout: NodeJS.Timeout;
-}
-
-// =============================================================================
 // gRPC Service Definitions
 // =============================================================================
 
 /**
  * gRPC Metadata type for request/response headers
  */
-export type GrpcMetadata<T = object> = {
-	[K in keyof T]?: string | string[];
+export type GrpcMetadata<T = GrpcMetadataObject> = {
+	[K in keyof T]?: grpc.MetadataValue | grpc.MetadataValue[];
 };
 
 /**
@@ -199,32 +232,8 @@ export interface GrpcStreamServiceDefinition {
 }
 
 // =============================================================================
-// gRPC Request/Response Types
+// gRPC Request Options
 // =============================================================================
-
-/**
- * gRPC request type
- */
-export interface GrpcRequest<TPayload = unknown> {
-	/** gRPC method name */
-	method?: string;
-	/** Request payload */
-	payload?: TPayload;
-	/** Request metadata */
-	metadata?: Record<string, string>;
-}
-
-/**
- * gRPC response type
- */
-export interface GrpcResponse<TPayload = unknown> {
-	/** gRPC status code */
-	status: number;
-	/** Response payload */
-	payload?: TPayload;
-	/** Response metadata */
-	metadata?: Record<string, string>;
-}
 
 /**
  * gRPC request options
@@ -233,48 +242,7 @@ export interface GrpcRequestOptions extends SyncRequestOptions {
 	/** gRPC method name */
 	method?: string;
 	/** Request metadata */
-	metadata?: Record<string, string>;
-}
-
-// =============================================================================
-// gRPC Client Method Types (for type-safe client access)
-// =============================================================================
-
-/**
- * gRPC call options for setting deadline, etc.
- */
-export interface GrpcCallOptions {
-	deadline?: Date | number;
-}
-
-/**
- * gRPC unary method signature on client (with options overload)
- */
-export type GrpcUnaryClientMethod = {
-	(
-		request: unknown,
-		metadata: grpc.Metadata,
-		callback: (err: grpc.ServiceError | null, response: unknown) => void
-	): grpc.ClientUnaryCall;
-	(
-		request: unknown,
-		metadata: grpc.Metadata,
-		options: GrpcCallOptions,
-		callback: (err: grpc.ServiceError | null, response: unknown) => void
-	): grpc.ClientUnaryCall;
-};
-
-/**
- * gRPC bidirectional stream method signature on client
- */
-export type GrpcStreamClientMethod = (metadata?: grpc.Metadata) => grpc.ClientDuplexStream<unknown, unknown>;
-
-/**
- * gRPC client with typed method access
- * Used to avoid double cast (as unknown as Record<...>)
- */
-export interface GrpcClientMethods {
-	[methodName: string]: GrpcUnaryClientMethod | GrpcStreamClientMethod | undefined;
+	metadata?: GrpcMetadataObject;
 }
 
 // =============================================================================
@@ -373,7 +341,7 @@ export interface GrpcStreamMessagesConstraint {
  * ```typescript
  * // Strict mode - specific keys only, no index signature required
  * interface MyGrpcService {
- *   GetUser: { request: { id: number }; response: { name: string } };
+ *   GetUser: { request: { payload: { id: number } }; response: { payload: { name: string } } };
  * }
  * type Strict = GrpcUnaryOperations<MyGrpcService>; // { GetUser: GrpcUnaryOperation }
  *
@@ -496,7 +464,7 @@ export type ExtractGrpcStreamResponse<S, K> =
  */
 export interface GrpcConnectionContext {
 	/** Metadata of the call; the names are in lower case */
-	metadata: Record<string, string>;
+	metadata: GrpcMetadataObject;
 }
 
 /**
@@ -505,7 +473,7 @@ export interface GrpcConnectionContext {
  */
 export interface GrpcStreamConnectParams {
 	/** gRPC metadata for auth and routing; a `Buffer` for names that end with `-bin` */
-	metadata?: Record<string, grpc.MetadataValue | grpc.MetadataValue[]>;
+	metadata?: GrpcMetadataObject;
 }
 
 // =============================================================================
@@ -517,7 +485,7 @@ export interface GrpcStreamConnectParams {
  */
 export interface GrpcStreamOptions {
 	/** Initial metadata to send with stream */
-	metadata?: Record<string, string>;
+	metadata?: GrpcMetadataObject;
 }
 
 /**
@@ -548,55 +516,4 @@ export interface GrpcStreamProtocolTypes<M = DefaultGrpcStreamMessages> {
 	readonly serverMessages: M extends { serverMessages: infer S } ? S : Record<string, unknown>;
 	/** Marker for loose mode detection */
 	readonly isLooseMode: IsGrpcStreamLooseMode<M>;
-}
-
-// =============================================================================
-// Type Guards
-// =============================================================================
-
-/**
- * Type guard for gRPC service client constructor detection
- *
- * @param value - Value to check
- * @returns true if value is a ServiceClientConstructor
- */
-export function isServiceClient(value: unknown): value is grpc.ServiceClientConstructor {
-	return (
-		typeof value === "function" && "service" in value && typeof (value as Record<string, unknown>).service === "object"
-	);
-}
-
-/**
- * Type guard for gRPC namespace (package) detection
- *
- * @param value - Value to check
- * @returns true if value is a GrpcObject namespace
- */
-export function isGrpcNamespace(value: unknown): value is grpc.GrpcObject {
-	return typeof value === "object" && value !== null && !("service" in value);
-}
-
-/**
- * Type guard for response with grpcStatus field
- *
- * @param value - Value to check
- * @returns true if value has grpcStatus property
- */
-export function hasGrpcStatus(value: unknown): value is { grpcStatus: number; grpcMessage?: string } {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		"grpcStatus" in value &&
-		typeof (value as Record<string, unknown>).grpcStatus === "number"
-	);
-}
-
-/**
- * Type guard for response/request with payload field
- *
- * @param value - Value to check
- * @returns true if value has payload property
- */
-export function hasPayload<T = unknown>(value: unknown): value is { payload: T } {
-	return typeof value === "object" && value !== null && "payload" in value;
 }

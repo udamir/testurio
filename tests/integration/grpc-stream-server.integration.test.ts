@@ -182,7 +182,7 @@ describe("gRPC stream server", () => {
 			const proxy = createServer("proxy", proxyAddress, {
 				targetAddress: async (context) => {
 					const { metadata } = context as GrpcConnectionContext;
-					return routes.get(metadata["client-id"]) ?? { code: status.UNAVAILABLE, message: "no route" };
+					return routes.get(String(metadata["client-id"])) ?? { code: status.UNAVAILABLE, message: "no route" };
 				},
 			});
 			const clients = ["c-1", "c-2", "c-3"].map((id) => createClient(id, proxyAddress));

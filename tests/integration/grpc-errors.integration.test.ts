@@ -31,12 +31,13 @@ interface TestService {
 describe("gRPC Error Scenarios Integration Tests", () => {
 	describe("Connection Errors", () => {
 		it("should handle connection refused error", async () => {
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new GrpcUnaryProtocol<TestService>({
 					protoPath: TEST_PROTO,
 					serviceName: TEST_SERVICE,
 				}),
-				targetAddress: { host: "127.0.0.1", port: await getFreePort() },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -51,24 +52,21 @@ describe("gRPC Error Scenarios Integration Tests", () => {
 				api.onResponse("GetUser").timeout(2000);
 			});
 
-			try {
-				const result = await scenario.run(tc);
-				expect(result.passed).toBe(false);
-			} catch (error) {
-				// Connection refused is expected
-				expect(error).toBeDefined();
-			}
+			const { failure, error } = (await scenario.run(tc)).testCases[0];
+			expect(failure).toMatchObject({ code: "ERR_REQUEST_FAILED", error: { details: { code: 14 } } });
+			expect(error).toContain(`127.0.0.1:${port}`);
 		});
 
 		it("should fail gracefully when server is unavailable", async () => {
 			// This test verifies that the framework handles connection errors properly
 			// by catching them and reporting test failure rather than crashing
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new GrpcUnaryProtocol<TestService>({
 					protoPath: TEST_PROTO,
 					serviceName: TEST_SERVICE,
 				}),
-				targetAddress: { host: "127.0.0.1", port: await getFreePort() },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -83,15 +81,9 @@ describe("gRPC Error Scenarios Integration Tests", () => {
 				api.onResponse("GetUser").timeout(2000);
 			});
 
-			// Should either throw or return failed result
-			try {
-				const result = await scenario.run(tc);
-				// If it returns, should be failed
-				expect(result.passed).toBe(false);
-			} catch {
-				// If it throws, that's also acceptable error handling
-				expect(true).toBe(true);
-			}
+			const { failure, error } = (await scenario.run(tc)).testCases[0];
+			expect(failure).toMatchObject({ code: "ERR_REQUEST_FAILED", error: { details: { code: 14 } } });
+			expect(error).toContain(`127.0.0.1:${port}`);
 		});
 	});
 });

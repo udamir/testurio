@@ -10,7 +10,13 @@
  * - Strict mode: Returns typed request/response from service definition
  */
 
-import type { IsSyncLooseMode, ProtocolRequestOptions, ProtocolService } from "../../protocols/base";
+import type {
+	FailedAnswer,
+	IsSyncLooseMode,
+	ProtocolRequestOptions,
+	ProtocolService,
+	WithStatus,
+} from "../../protocols/base";
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
@@ -74,6 +80,12 @@ export type ExtractServerResponse<A, K> =
 					? R
 					: ProtocolService<A>[K]
 			: ProtocolRawResponse<A>;
+
+/** The response of a backend, for the hooks of a proxy */
+export type ProxyResponse<A, K> = WithStatus<A, ExtractServerResponse<A, K>>;
+
+/** What a mock may return */
+export type MockAnswer<A, K> = ProxyResponse<A, K> | FailedAnswer<A>;
 
 /** Which requests a hook takes, besides its operation */
 export interface ServerHookMatcher<TRequest> {

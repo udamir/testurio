@@ -267,7 +267,11 @@ export const ERRORS = {
 	},
 	ERR_HANDLER_THREW: {
 		type: "TesturioError",
-		text: ["{reason}", '  Thrown by: {function} of {componentType} "{component}" ({errorName})'],
+		text: [
+			"{reason}",
+			'  Thrown by: {function} of {componentType} "{component}" ({errorName})',
+			"  The answer was: {answer}",
+		],
 	},
 	ERR_MATCHER_THREW: {
 		type: "TesturioError",
@@ -348,10 +352,7 @@ export const ERRORS = {
 	},
 	ERR_GRPC_MESSAGE: {
 		type: "UsageError",
-		text: [
-			'{componentType} "{component}": "{operation}" needs { payload, metadata? }, received an object with the keys {keys}.',
-			"  Fix: write { payload: { ... } }.",
-		],
+		text: ['{componentType} "{component}": "{operation}" needs {expected}, received {received}.', "  Fix: {hint}"],
 	},
 	ERR_PUBLISH: {
 		type: "TransportError",

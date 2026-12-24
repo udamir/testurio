@@ -19,7 +19,7 @@
  * @example Strict mode
  * ```typescript
  * interface GreeterService {
- *   SayHello: { request: { name: string }; response: { message: string } };
+ *   SayHello: { request: { payload: { name: string } }; response: { payload: { message: string } } };
  * }
  * const protocol = new GrpcUnaryProtocol<GreeterService>({
  *   protoPath: './greeter.proto',
@@ -28,27 +28,40 @@
  * ```
  */
 
-import type * as grpc from "@grpc/grpc-js";
 import type {
 	ClientProtocolConfig,
 	InferSyncService,
+	InvalidPart,
 	ISyncClientAdapter,
 	ISyncProtocol,
 	ISyncServerAdapter,
+	MessageDirection,
 	SchemaDefinition,
 	ServerProtocolConfig,
 	SyncSchemaInput,
+	UnknownFields,
 } from "testurio";
 import { BaseSyncProtocol } from "testurio";
-import { GrpcBaseProtocol } from "./grpc-base";
+import { checkOptions, checkSchemaMap, type OptionRules } from "testurio/internal";
+import { checkAnswer, checkFields, checkRequest, describeStatus, toAnswer, toRequest } from "./message-checks";
+import { COMMON_RULES } from "./options";
+import { refuseStream, SchemaRegistry } from "./schema-loader";
 import type {
 	DefaultGrpcUnaryOperations,
+	GrpcErrorAnswer,
 	GrpcOperationRequest,
 	GrpcOperationResponse,
+	GrpcStatusFields,
 	GrpcUnaryOperations,
 	GrpcUnaryProtocolOptions,
 } from "./types";
 import { GrpcUnaryClientAdapter, GrpcUnaryServerAdapter } from "./unary.adapters";
+
+const OWNER = "GrpcUnaryProtocol";
+const OPTION_RULES: OptionRules = {
+	...COMMON_RULES,
+	schema: (owner, path, value) => checkSchemaMap(owner, path, value, "sync"),
+};
 
 /**
  * Resolve gRPC unary protocol type from generic parameter.
@@ -77,7 +90,7 @@ type ResolveGrpcUnaryType<S> = [S] extends [never]
  * @example Strict mode (specific operations)
  * ```typescript
  * interface MyService {
- *   GetUser: { request: { id: number }; response: { name: string } };
+ *   GetUser: { request: { payload: { id: number } }; response: { payload: { name: string } } };
  * }
  * const protocol = new GrpcUnaryProtocol<MyService>({ protoPath: './service.proto' });
  * ```
@@ -88,62 +101,35 @@ export class GrpcUnaryProtocol<S = never>
 {
 	readonly type = "grpc-unary";
 	override readonly schema?: SyncSchemaInput;
+	/** Phantom types of what every response has besides its message, and of a mock that ends a call with a status */
+	declare readonly $statusFields: GrpcStatusFields;
+	declare readonly $failedAnswer: GrpcErrorAnswer;
 
-	/** Protocol options */
-	private protocolOptions: GrpcUnaryProtocolOptions<S>;
+	private readonly registry: SchemaRegistry;
 
-	/** Base protocol for shared functionality */
-	private base: GrpcBaseProtocol;
-
-	constructor(options: GrpcUnaryProtocolOptions<S> = {} as GrpcUnaryProtocolOptions<S>) {
+	constructor(private readonly options: GrpcUnaryProtocolOptions<S> = {} as GrpcUnaryProtocolOptions<S>) {
 		super();
-		this.protocolOptions = options;
+		checkOptions(OWNER, options, OPTION_RULES);
 		this.schema = options.schema as SyncSchemaInput | undefined;
-		this.base = new (class extends GrpcBaseProtocol {})();
+		this.registry = new SchemaRegistry(OWNER, options.protoPath);
 	}
 
 	/**
-	 * Load Protobuf schema from .proto files
+	 * Load other .proto files than those of the options
 	 */
 	async loadSchema(schemaPath: string | string[]): Promise<SchemaDefinition> {
-		const result = await this.base.loadSchema(schemaPath);
-		return result;
+		return this.registry.replace(schemaPath);
 	}
-
-	/**
-	 * Get service client constructor by name
-	 */
-	getServiceClient(serviceName: string): grpc.ServiceClientConstructor | undefined {
-		return this.base.getServiceClient(serviceName);
-	}
-
-	/**
-	 * Get service definitions from loaded schema
-	 */
-	private getServiceDefinitions(): Map<string, grpc.ServiceDefinition> {
-		return this.base.schema?.services ?? new Map();
-	}
-
-	// =========================================================================
-	// v3 API: Stateless factory methods (component owns adapters)
-	// =========================================================================
 
 	/**
 	 * Create and start gRPC server adapter (v3 API)
 	 * Component owns the returned adapter
 	 */
 	async createServer(config: ServerProtocolConfig): Promise<ISyncServerAdapter> {
-		// Auto-load schema from options if not already loaded
-		if (!this.base.getServiceClient("") && this.protocolOptions.protoPath) {
-			await this.loadSchema(this.protocolOptions.protoPath);
-		}
-
-		return GrpcUnaryServerAdapter.create(
-			config.listenAddress.host,
-			config.listenAddress.port,
-			this.getServiceDefinitions(),
-			config.tls
-		);
+		const { serviceName, channelOptions } = this.options;
+		const schema = await this.registry.load();
+		if (serviceName !== undefined) schema.service(serviceName);
+		return GrpcUnaryServerAdapter.create(config, { schema, channelOptions });
 	}
 
 	/**
@@ -151,39 +137,37 @@ export class GrpcUnaryProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createClient(config: ClientProtocolConfig): Promise<ISyncClientAdapter> {
-		// Auto-load schema from options if not already loaded
-		if (!this.base.getServiceClient("") && this.protocolOptions.protoPath) {
-			await this.loadSchema(this.protocolOptions.protoPath);
-		}
+		const { serviceName, channelOptions } = this.options;
+		const schema = await this.registry.load();
+		const service = schema.service(serviceName);
+		const timeout = config.timeouts?.requestTimeout ?? this.options.timeout;
+		return GrpcUnaryClientAdapter.create(config, { schema, service, channelOptions, timeout });
+	}
 
-		// Get the service client constructor
-		const serviceName = this.protocolOptions.serviceName;
-		let ServiceClient: grpc.ServiceClientConstructor | undefined;
+	checkRequest(request: unknown): InvalidPart | undefined {
+		return checkRequest(request);
+	}
 
-		if (serviceName) {
-			ServiceClient = this.getServiceClient(serviceName);
-		} else {
-			// Get first available service
-			for (const [name] of this.getServiceDefinitions()) {
-				ServiceClient = this.getServiceClient(name);
-				if (ServiceClient) break;
-			}
-		}
+	checkAnswer(answer: unknown): InvalidPart | undefined {
+		return checkAnswer(answer);
+	}
 
-		if (!ServiceClient) {
-			throw new Error(`Service ${serviceName || "any"} not found. Make sure to load schema first.`);
-		}
+	/** Requests and answers are `{ payload }`, and the payload has the fields of the .proto files */
+	checkMessage(operation: string, direction: MessageDirection, message: unknown): UnknownFields | undefined {
+		const isRequest = direction === "request";
+		const { schema } = this.registry;
+		const { serviceName } = this.options;
+		// A client knows its service, a server only the names of the methods
+		const method = isRequest
+			? schema?.method(schema.service(serviceName), operation, refuseStream)
+			: schema?.findMethod(operation, serviceName);
+		const { payload } = isRequest ? toRequest(operation, message) : toAnswer(operation, message);
+		if (!schema || payload === undefined) return undefined;
+		return checkFields(schema, method, { operation, side: isRequest ? "request" : "response", message: payload });
+	}
 
-		// Request timeout: config overrides protocol options
-		const requestTimeout = config.timeouts?.requestTimeout ?? this.protocolOptions.timeout;
-
-		return GrpcUnaryClientAdapter.create(
-			config.targetAddress.host,
-			config.targetAddress.port,
-			ServiceClient,
-			config.tls,
-			requestTimeout
-		);
+	describeFailure(response: unknown): string | undefined {
+		return describeStatus(response);
 	}
 }
 

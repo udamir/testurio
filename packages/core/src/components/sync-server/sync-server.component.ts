@@ -160,7 +160,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	}
 
 	getWarnings(testCaseId: string): readonly TestWarning[] {
-		return this.findings.warnings(testCaseId);
+		return [...this.findings.warnings(testCaseId), ...super.getWarnings(testCaseId)];
 	}
 
 	/** @internal */
@@ -290,7 +290,10 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		let received: P["$response"];
 		try {
 			const message = result.decision === "forward" ? result.message : request;
-			if (deciding && message !== request) this.checkChange(deciding.step, this.protocol.checkRequest?.(message));
+			if (deciding && message !== request) {
+				this.checkChange(deciding.step, this.protocol.checkRequest?.(message));
+				this.checkOutgoing(deciding.testCaseId, { operation: type, direction: "request", message });
+			}
 			received = await this.forward(type, message, { received: request, signal: context.signal });
 		} catch (error) {
 			// Nobody waits for the answer any more, which also ends the request to the backend
@@ -310,17 +313,18 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			case "drop":
 				return { kind: "drop" };
 			case "forward":
-				this.checkReturned(responses.deciding, returned.message);
+				this.checkReturned(responses.deciding, type, returned.message);
 				return { kind: "answer", response: returned.message, received };
 			default:
 				return { kind: "answer", response: received, received };
 		}
 	}
 
-	private checkReturned(deciding: Hook | undefined, response: unknown): void {
+	private checkReturned(deciding: Hook | undefined, operation: string, response: unknown): void {
 		if (!deciding) return;
 		try {
 			this.checkChange(deciding.step, this.protocol.checkAnswer?.(response));
+			this.checkOutgoing(deciding.testCaseId, { operation, direction: "response", message: response });
 		} catch (error) {
 			this.trackUnhandledError(toError(error), deciding.testCaseId);
 			throw error;
@@ -360,8 +364,11 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 				const response = await this.callUser(step, "mockResponse", () => answer(payload));
 				const invalid = this.protocol.checkAnswer?.(response);
 				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
-				if (this._validation?.validateResponses !== false) {
-					this.autoValidate(stepOperation(step) ?? "", "response", response);
+				const operation = stepOperation(step) ?? "";
+				this.checkOutgoing(step.testCaseId, { operation, direction: "response", message: response });
+				const isFailure = this.protocol.describeFailure?.(response) !== undefined;
+				if (!isFailure && this._validation?.validateResponses !== false) {
+					this.autoValidate(operation, "response", response);
 				}
 				return response;
 			}
