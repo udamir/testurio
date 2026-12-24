@@ -81,6 +81,9 @@ export interface Hook {
 	/** A wait step whose message has arrived, while its handlers may still run */
 	taken?: boolean;
 
+	/** When it arrived, on the clock of performance.now() */
+	takenAt?: number;
+
 	/** First error that the matcher threw. The hook counts as not matching then. */
 	matcherError?: { error: unknown; reason: string; message: unknown };
 }

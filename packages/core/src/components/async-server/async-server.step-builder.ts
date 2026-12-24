@@ -127,7 +127,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 *
 	 * @example
 	 * ```typescript
-	 * srv.onConnection().link("client1");
+	 * srv.onConnection("client1");
 	 * srv.onDisconnect("client1", () => {
 	 *   console.log("client1 disconnected");
 	 * });
@@ -137,9 +137,13 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		const check = this.argumentsOf("onDisconnect");
 		check.name("linkId", linkId);
 		check.callback("handler", handler);
-		// Register the disconnect handler with the component
-		const component = this.component as AsyncServer<P>;
-		component.registerDisconnectHandler(linkId, handler, this.testCaseId);
+		this.registerStep({
+			type: "onDisconnect",
+			description: `Handle disconnect ${linkId}`,
+			params: { linkId },
+			handlers: [{ type: "onDisconnect", params: { handler } }],
+			mode: "hook",
+		});
 	}
 
 	/**
@@ -158,7 +162,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * ```
 	 */
 	onBackendDisconnect(options?: { matcher?: (reason: DisconnectReason) => boolean }): void {
-		this.argumentsOf("onBackendDisconnect").hookOptions(options);
+		const check = this.argumentsOf("onBackendDisconnect");
+		check.hookOptions(options);
+		if (!(this.component as AsyncServer<P>).isProxy) {
+			throw check.invalid("targetAddress", "set for the server", undefined, "this step needs a proxy.");
+		}
 		this.registerStep({
 			type: "onBackendDisconnect",
 			description: "Expect the backend to end connections",

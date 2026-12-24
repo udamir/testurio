@@ -54,16 +54,22 @@ export function stepOperation({ params }: Step): string | undefined {
 	return typeof name === "string" ? name : undefined;
 }
 
+/** What a step is about: its message, or the link of a connection */
+function stepSubject(step: Step): string | undefined {
+	const linkId = Object(step.params).linkId as unknown;
+	return stepOperation(step) ?? (typeof linkId === "string" ? linkId : undefined);
+}
+
 /** waitEvent("pong") */
 export function stepLabel(step: Step): string {
-	const operation = stepOperation(step);
+	const operation = stepSubject(step);
 	return `${step.type}(${operation === undefined ? "" : `"${operation}"`})`;
 }
 
 /** event "pong" */
-function describeAwaited(step: Step): string {
+export function describeAwaited(step: Step): string {
 	const [, noun = step.type] = /^(?:wait|on)([A-Z]\w*)$/.exec(step.type) ?? [];
-	const operation = stepOperation(step);
+	const operation = stepSubject(step);
 	return noun.charAt(0).toLowerCase() + noun.slice(1) + (operation === undefined ? "" : ` "${operation}"`);
 }
 
@@ -99,10 +105,23 @@ export function describeWait(hook: Hook, log: ArrivalLog | undefined, steps: rea
 	return details;
 }
 
+/** Steps that cause what a wait for a connection waits for */
+const CAUSES: Record<string, string> = { waitConnection: "connect", waitDisconnect: "disconnect" };
+
 function findLaterCause(step: Step, type: string | undefined, steps: readonly Step[]): Step | undefined {
 	const position = steps.indexOf(step);
-	if (type === undefined || position < 0) return undefined;
-	return steps.slice(position + 1).find((later) => later.mode === "action" && stepOperation(later) === type);
+	if (position < 0) return undefined;
+	const cause = CAUSES[step.type];
+	// The message itself, or one that a mock answers with it
+	const types = new Set(type === undefined ? [] : [type]);
+	for (const other of steps) {
+		const answers = other.handlers.some(({ params }) => type !== undefined && Object(params).eventType === type);
+		const operation = answers ? stepOperation(other) : undefined;
+		if (operation !== undefined) types.add(operation);
+	}
+	return steps
+		.slice(position + 1)
+		.find((later) => later.mode === "action" && (later.type === cause || types.has(stepOperation(later) ?? "")));
 }
 
 /** Messages of the awaited type come first, with the value that was not accepted */

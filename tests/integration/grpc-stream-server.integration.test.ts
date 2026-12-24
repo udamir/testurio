@@ -144,7 +144,7 @@ describe("gRPC stream server", () => {
 			})
 		);
 
-		expect(result.testCases[0].error).toMatch(/Connection closed while waiting for event .*10 ABORTED: second session/);
+		expect(result.testCases[0].error).toMatch(/is not connected, waitEvent\("pong"\) .*10 ABORTED: second session/);
 		expect(Date.now() - started).toBeLessThan(2000);
 	});
 
@@ -239,7 +239,8 @@ describe("gRPC stream server", () => {
 			);
 
 			expect(received).toMatchObject({ code: status.INTERNAL, message: "route table is empty" });
-			expect(result.testCases[0].error?.split("\n")[0]).toBe("route table is empty");
+			expect(result.testCases[0].failure?.code).toBe("ERR_UPSTREAM");
+			expect(result.testCases[0].error).toContain("route table is empty");
 		});
 	});
 });

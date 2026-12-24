@@ -224,7 +224,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			expect(result.passed).toBe(false);
 			expect(result.testCases[0].error).toContain("Strict ordering violation");
-			expect(result.testCases[0].error).toContain("Use onDisconnect()");
+			expect(result.testCases[0].error).toContain("use onDisconnect()");
 		});
 
 		it("should receive UNAVAILABLE when the server cannot be reached", async () => {
@@ -379,7 +379,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(withoutPlace(result.testCases[0].error)).toBe("Stream is not connected");
+			expect(result.testCases[0].failure?.code).toBe("ERR_NOT_CONNECTED");
+			expect(result.testCases[0].error).toContain("10 ABORTED: second session");
 		});
 
 		it("should not fail when the stream does not end", async () => {
@@ -515,7 +516,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			expect(result.passed).toBe(false);
 			expect(withoutPlace(result.testCases[0].error)).toMatch(
-				/^Connection closed while waiting for event \(step: .+\): 14 UNAVAILABLE: worker stops$/
+				/^Connection closed while waiting for event "pong" on AsyncClient "client": 14 UNAVAILABLE: worker stops\n/
 			);
 		});
 	});

@@ -14,6 +14,6 @@ export async function resolveTarget({ kind, name }: Owner, target: TargetAddress
 	if (typeof target !== "function") return target;
 	const place = { component: name, componentType: kind, function: "targetAddress" };
 	const address = await callUser(target, place);
-	checkAddress(componentRef(kind, name), "targetAddress", address);
+	checkAddress(componentRef(kind, name), "targetAddress()", address);
 	return address;
 }
