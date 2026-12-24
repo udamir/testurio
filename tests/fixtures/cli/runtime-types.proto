@@ -1,0 +1,45 @@
+syntax = "proto3";
+package runtime;
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+enum Color { COLOR_UNSPECIFIED = 0; COLOR_RED = 1; }
+message Part { string name = 1; }
+
+message Everything {
+  int64 signed = 1;
+  uint64 unsigned = 2;
+  fixed64 fixed = 3;
+  sint64 zigzag = 4;
+  int32 small = 5;
+  double ratio = 6;
+  bool flag = 7;
+  bytes data = 8;
+  Color color = 9;
+  repeated Color colors = 10;
+  google.protobuf.Timestamp at = 11;
+  google.protobuf.Duration took = 12;
+  google.protobuf.Struct meta = 13;
+  google.protobuf.StringValue note = 14;
+  google.protobuf.Int64Value big = 15;
+  google.protobuf.BytesValue raw = 16;
+  google.protobuf.Any any = 17;
+  Part part = 18;
+  optional string nickname = 19;
+  optional Part spare = 20;
+  oneof choice { string text = 21; Part piece = 22; }
+  repeated int64 longs = 23;
+  map<string, int64> counters = 24;
+  map<int32, string> by_int = 25;
+  map<int64, string> by_long = 26;
+  map<bool, string> by_flag = 27;
+}
+
+service Runtime {
+  rpc Echo (Everything) returns (Everything);
+  rpc Touch (google.protobuf.Empty) returns (google.protobuf.Empty);
+}

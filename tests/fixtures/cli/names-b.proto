@@ -1,0 +1,5 @@
+syntax = "proto3";
+package b;
+
+message User { int32 age = 1; }
+service Accounts { rpc Find (User) returns (User); }
