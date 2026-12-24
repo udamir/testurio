@@ -165,9 +165,12 @@ export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, 
 		} catch (error) {
 			this.brokerCheck = undefined;
 			const address = this.config.brokers.join(", ");
-			// The scenario builds its text from the cause
-			const cause = new Error(`no connection to a broker at ${address}: ${textOf(error)}`, { cause: error });
-			throw createError(code, { reason: cause.message }, { cause });
+			const reason = textOf(error);
+			const details =
+				code === "ERR_COMPONENT_START"
+					? { address, reason }
+					: { reason: `no connection to a broker at ${address}: ${reason}` };
+			throw createError(code, details, { cause: error });
 		}
 	}
 

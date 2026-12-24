@@ -163,7 +163,7 @@ export class ComponentPool {
 		// An adapter does not know its component and who else uses the address
 		const isOfAdapter =
 			thrown instanceof TesturioError && thrown.code === "ERR_COMPONENT_START" && !thrown.details.component;
-		const { address, reason } = isOfAdapter ? thrown.details : {};
+		const { address, reason, hint } = isOfAdapter ? thrown.details : {};
 		const cause = isOfAdapter ? (thrown.cause ?? thrown) : thrown;
 		if (cause instanceof TesturioError) return addPlace(cause, { component: name, componentType: kind });
 		const { listen, target } = component.getAddresses?.() ?? {};
@@ -175,7 +175,7 @@ export class ComponentPool {
 				componentType: kind,
 				address: formatAddress(listen ?? target) ?? address,
 				reason: reason ?? asReason(error),
-				hint: error.message.includes("EADDRINUSE") ? this.portHint(component) : undefined,
+				hint: error.message.includes("EADDRINUSE") ? this.portHint(component) : hint,
 			},
 			{ cause }
 		);

@@ -218,6 +218,12 @@ describe("start errors of an adapter", () => {
 		expect(message).toMatch(/^Probe "probe" could not start on 127\.0\.0\.1:5000: the login was refused/);
 	});
 
+	it("keep the hint of the adapter", async () => {
+		const error = createError("ERR_COMPONENT_START", { ...details, hint: "start the broker." });
+
+		expect(await startError(error)).toContain("Fix: start the broker.");
+	});
+
 	it("show a wrong use of the adapter as it is", async () => {
 		const cause = new UsageError("wrong option", { code: "ERR_INVALID_OPTION" });
 

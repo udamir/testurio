@@ -117,7 +117,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const seen: unknown[][] = [[], []];
 			for (const messages of seen) {
 				const subscriber = await adapter.createSubscriber();
-				subscriber.onMessage((_, { payload }) => messages.push(payload));
+				subscriber.onMessage(async (_, { payload }) => messages.push(payload) > 0);
 				await subscriber.subscribe(topic);
 			}
 

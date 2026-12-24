@@ -99,7 +99,10 @@ describe.skipIf(!isKafkaAvailable())("Kafka Per-TC Auto-Generated Consumer Group
 				await subscriber.subscribe(topic);
 				const publisher = await adapter.createPublisher();
 				await new Promise<void>((resolve, reject) => {
-					subscriber.onMessage(() => resolve());
+					subscriber.onMessage(async () => {
+						resolve();
+						return true;
+					});
 					publisher.publish(topic, {}).catch(reject);
 				});
 				await subscriber.close();

@@ -5,6 +5,7 @@
 import {
 	checkBoolean,
 	checkDuration,
+	checkObject,
 	checkOptions,
 	invalidOption,
 	isObject,
@@ -15,10 +16,6 @@ import {
 const OWNER = "KafkaAdapter";
 const ADDRESS = "a host with its port and without protocol";
 const LOG_LEVELS = [0, 1, 2, 4, 5];
-
-const checkObject: OptionCheck = (owner, path, value) => {
-	if (!isObject(value)) throw invalidOption(owner, path, "an object", value);
-};
 
 const checkName: OptionCheck = (owner, path, value) => {
 	if (typeof value !== "string" || value === "") throw invalidOption(owner, path, "a text", value);

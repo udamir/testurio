@@ -282,6 +282,19 @@ describe("A shared group", () => {
 	});
 });
 
+describe("groupId of subscribe()", () => {
+	it("is refused unless it is the one of the adapter", async () => {
+		const { subscriber } = subscriberOf([new FakeConsumer()]);
+
+		await expect(subscriber.subscribe("a", { groupId: "other" })).rejects.toMatchObject({
+			code: "ERR_INVALID_OPTION",
+			message: expect.stringContaining("defaultSubscribeParams.groupId"),
+		});
+		await subscriber.subscribe("a", { groupId: "g" });
+		expect(subscriber.getSubscribedTopics()).toEqual(["a"]);
+	});
+});
+
 describe("close()", () => {
 	it("is no lost connection, and works once", async () => {
 		const consumer = new FakeConsumer();

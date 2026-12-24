@@ -6,7 +6,7 @@
 
 import type { Consumer, ConsumerConfig, EachMessagePayload, Kafka } from "kafkajs";
 import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import { createError } from "testurio/internal";
+import { createError, invalidOption } from "testurio/internal";
 import { ConsumerJoinTimeoutError } from "./kafka.errors";
 import { ConsumerGroup, type GroupMember } from "./kafka.group";
 import { noteStarts, TopicCreation } from "./kafka.topics";
@@ -96,6 +96,11 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 	 * of a group. A later call with another value gives a warning.
 	 */
 	async subscribe(topic: string | string[], params?: Partial<KafkaSubscribeParams>): Promise<void> {
+		const { groupId } = this.options;
+		if (params?.groupId !== undefined && params.groupId !== groupId) {
+			const hint = "set defaultSubscribeParams.groupId of the adapter.";
+			throw invalidOption("subscribe()", "groupId", `nothing, or "${groupId}"`, params.groupId, hint);
+		}
 		const names = [...new Set([topic].flat())];
 		await this.group.changes.run(() => this.addTopics(names, params));
 	}

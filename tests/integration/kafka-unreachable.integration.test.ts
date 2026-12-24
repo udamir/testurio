@@ -30,7 +30,7 @@ describe("Kafka on a closed port", () => {
 		);
 
 		expect(performance.now() - start).toBeLessThan(5000);
-		expect(publishing.error ?? errorOf(publishing)).toContain(`Publisher "pub" could not start`);
+		expect(publishing.error ?? errorOf(publishing)).toContain(`Publisher "pub" could not start on ${broker}: `);
 		expect(subscribing.testCases[0].failure).toMatchObject({ code: "ERR_SUBSCRIBE" });
 		expect(errorOf(subscribing)).toContain('Subscriber "sub" could not subscribe to a');
 		for (const text of [JSON.stringify(publishing), JSON.stringify(subscribing)]) {

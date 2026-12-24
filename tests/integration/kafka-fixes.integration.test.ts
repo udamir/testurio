@@ -22,7 +22,7 @@ function kafkaAdapter(options: Partial<KafkaAdapterConfig> = {}): KafkaAdapter {
 /** Payloads by topic */
 function collect(subscriber: IMQSubscriberAdapter<QueueMessage, unknown>) {
 	const seen: unknown[] = [];
-	subscriber.onMessage((_, { payload }) => seen.push(payload));
+	subscriber.onMessage(async (_, { payload }) => seen.push(payload) > 0);
 	return seen;
 }
 
