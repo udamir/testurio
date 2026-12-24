@@ -14,5 +14,6 @@ export type {
 	DataSourceAdapter,
 	DataSourceAdapterEvents,
 	DataSourceOptions,
+	ExecContext,
 	Unsubscribe,
 } from "./datasource.types";

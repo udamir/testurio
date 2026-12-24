@@ -10,7 +10,16 @@ import type { ClickHouseClient } from "@clickhouse/client";
 import type { ClickHouseCommandParams, ClickHouseInsertParams, ClickHouseQueryParams } from "./clickhouse.types.js";
 
 export class ClickHouseClientWrapper {
-	constructor(private readonly client: ClickHouseClient) {}
+	/** @param closed - Aborted when the connection is closed: the client itself still sends what waits for a free connection */
+	constructor(
+		private readonly client: ClickHouseClient,
+		private readonly closed?: AbortSignal
+	) {}
+
+	/** Ends a request with the query of the user or with the connection */
+	private signalWith(signal?: AbortSignal): AbortSignal | undefined {
+		return this.closed && signal ? AbortSignal.any([this.closed, signal]) : (signal ?? this.closed);
+	}
 
 	/**
 	 * Execute a SELECT/SHOW query and return parsed rows.
@@ -21,7 +30,7 @@ export class ClickHouseClientWrapper {
 			query: params.query,
 			format: params.format ?? "JSONEachRow",
 			query_params: params.query_params,
-			abort_signal: params.abort_signal,
+			abort_signal: this.signalWith(params.abort_signal),
 			clickhouse_settings: params.clickhouse_settings,
 		});
 		return rs.json<T>();
@@ -34,6 +43,7 @@ export class ClickHouseClientWrapper {
 			values: params.values,
 			format: params.format ?? "JSONEachRow",
 			query_params: params.query_params,
+			abort_signal: this.signalWith(),
 			clickhouse_settings: params.clickhouse_settings,
 		});
 	}
@@ -43,7 +53,7 @@ export class ClickHouseClientWrapper {
 		await this.client.command({
 			query: params.query,
 			query_params: params.query_params,
-			abort_signal: params.abort_signal,
+			abort_signal: this.signalWith(params.abort_signal),
 			clickhouse_settings: params.clickhouse_settings,
 		});
 	}

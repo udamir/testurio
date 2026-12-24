@@ -35,8 +35,8 @@ export class DataSourceHookBuilder<T = unknown> extends PayloadHookBuilder<T> {
 	 * budget raises `RetryTimeoutError` — distinct types for the two cases.
 	 *
 	 * **Cancellation note:** the in-flight SDK call when the deadline fires is
-	 * abandoned, not cancelled. Cooperative cancellation via `AbortSignal`
-	 * threading through the `exec` callback is planned in a follow-up task.
+	 * abandoned. Pass the `signal` that the `exec` callback gets to the driver
+	 * to cancel it as well.
 	 *
 	 * Updates `step.params.timeout` (not a handler).
 	 *
@@ -65,6 +65,9 @@ export class DataSourceHookBuilder<T = unknown> extends PayloadHookBuilder<T> {
 	 * `.timeout(ms)` and `.retry({ timeout })` are set, whichever elapses
 	 * first wins.
 	 *
+	 * A predicate that is a type guard takes its type out of the result: after
+	 * `.retry((row) => row === null)` no handler sees null.
+	 *
 	 * @example
 	 *   // Poll until a row appears (defaults: 5s timeout, 1s interval).
 	 *   ds.exec("wait for row", (c) => c.query(...).then((r) => r.rows))
@@ -76,10 +79,14 @@ export class DataSourceHookBuilder<T = unknown> extends PayloadHookBuilder<T> {
 	 *     .timeout(1500)
 	 *     .retry((rows) => rows.length === 0, { interval: 100 });
 	 */
+	retry<S extends T>(
+		predicate: (result: T) => result is S,
+		timeoutOrOptions?: number | RetryOptions
+	): DataSourceHookBuilder<Exclude<T, S>>;
 	retry(predicate: RetryPredicate<T>): this;
 	retry(predicate: RetryPredicate<T>, timeoutMs: number): this;
 	retry(predicate: RetryPredicate<T>, options: RetryOptions): this;
-	retry(predicate: RetryPredicate<T>, timeoutOrOptions?: number | RetryOptions): this {
+	retry(predicate: RetryPredicate<T>, timeoutOrOptions?: number | RetryOptions): unknown {
 		return this.setRetry(predicate, timeoutOrOptions);
 	}
 }

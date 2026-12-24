@@ -45,13 +45,15 @@ export interface DataSourceAdapter<TClient, TConfig = unknown> {
 
 	/**
 	 * Initialize the adapter and establish connection
-	 * Called by DataSource.start()
+	 * Called by DataSource.start(), once for all components with this adapter. When it fails, nothing may
+	 * stay open and it can be called again.
 	 */
 	init(): Promise<void>;
 
 	/**
 	 * Dispose of the adapter and close connection
-	 * Called by DataSource.stop(). init() must work again after it, because a scenario can run more than once.
+	 * Called by DataSource.stop(), also after a failed init(). init() must work again after it, because a
+	 * scenario can run more than once.
 	 */
 	dispose(): Promise<void>;
 
@@ -73,6 +75,12 @@ export interface DataSourceAdapter<TClient, TConfig = unknown> {
 		event: K,
 		handler: (data: DataSourceAdapterEvents[K]) => void
 	): Unsubscribe;
+}
+
+/** Second argument of the callback of exec() */
+export interface ExecContext {
+	/** Aborted at the timeout of the step and when the step or the test case ends. Give it to the driver to stop a query. */
+	signal: AbortSignal;
 }
 
 // =============================================================================

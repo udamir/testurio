@@ -20,13 +20,13 @@ export interface PostgresAdapterConfig {
 	user?: string;
 	/** Database password */
 	password?: string;
-	/** Connection string (alternative to individual options) */
+	/** Connection string, for example postgres://user:password@localhost:5432/db (instead of host and port) */
 	connectionString?: string;
 	/** Maximum number of clients in the pool (default: 10) */
 	max?: number;
 	/** Minimum number of idle clients (default: 0) */
 	min?: number;
-	/** Connection timeout in milliseconds (default: 30000) */
+	/** Connection timeout in milliseconds (default: 5000) */
 	connectionTimeoutMillis?: number;
 	/** Idle timeout in milliseconds (default: 10000) */
 	idleTimeoutMillis?: number;

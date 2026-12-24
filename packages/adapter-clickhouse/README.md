@@ -67,7 +67,7 @@ await scenario.run(tc);
 
 | Option               | Type                                       | Default         | Description                                                              |
 | -------------------- | ------------------------------------------ | --------------- | ------------------------------------------------------------------------ |
-| `url`                | `string`                                   | —               | Full ClickHouse HTTP URL. Takes precedence over `host`/`port`.           |
+| `url`                | `string`                                   | —               | Full ClickHouse HTTP URL, instead of `host` and `port`.                   |
 | `host`               | `string`                                   | `"localhost"`   | Host (used when `url` is not set).                                       |
 | `port`               | `number`                                   | `8123`          | HTTP port (used when `url` is not set).                                  |
 | `tls`                | `boolean`                                  | `false`         | Use `https://` when building URL from `host`/`port`.                     |
