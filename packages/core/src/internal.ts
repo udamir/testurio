@@ -6,11 +6,12 @@
 export * from "./codecs/codec.utils";
 export { noteDeclaration, runAssertion } from "./components/base/assertion-runner";
 export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
+export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/safe-stringify";
 export { HookIndex, typedMatcher } from "./components/base/hook-index";
 export { ArrivalLog, stepLabel, stepOperation } from "./components/base/wait-message";
 export { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./errors/catalogue";
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
-export { redactText, redactValue } from "./errors/redact";
+export { isSecretField, redactText, redactValue } from "./errors/redact";
 export { describeValue, shorten, shortList } from "./errors/shorten";

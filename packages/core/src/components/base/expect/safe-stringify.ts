@@ -2,6 +2,8 @@ export interface SafeStringifyOpts {
 	maxBytes: number;
 	/** Fields whose value is printed as "***" */
 	hide?: (holder: object, name: string) => boolean;
+	/** Called for every string value before it is printed */
+	redact?: (text: string) => string;
 }
 
 /** Levels of nested values that are printed */
@@ -13,7 +15,8 @@ const MAX_ENTRIES = 50;
 const FULL = Symbol("full");
 
 /**
- * JSON-like text of any value, cut at `maxBytes` with a note about it.
+ * JSON text of any value, cut at `maxBytes` with a note about it. Without a cut it can be parsed,
+ * unless the value is undefined itself.
  *
  * Reads only as much of the value as it prints and never throws. An object that is used twice is
  * printed twice; only a cycle gives "[Circular]".
@@ -87,10 +90,15 @@ class Printer {
 	}
 
 	private scalar(value: unknown): string {
-		if (typeof value === "string") return JSON.stringify(value.slice(0, this.opts.maxBytes + 1));
+		if (typeof value === "string") {
+			const text = value.slice(0, this.opts.maxBytes + 1);
+			return JSON.stringify(this.opts.redact?.(text) ?? text);
+		}
 		if (typeof value === "bigint") return `"${value}n"`;
 		if (typeof value === "function") return `"[Function${value.name ? `: ${value.name}` : ""}]"`;
-		return typeof value === "symbol" ? String(value) : (JSON.stringify(value) ?? "undefined");
+		if (typeof value === "symbol") return JSON.stringify(String(value));
+		// undefined comes from toJSON() only
+		return JSON.stringify(value) ?? "null";
 	}
 
 	private write(text: string): void {

@@ -162,6 +162,41 @@ describe("results", () => {
 		expect(reporters[1].getOutput()).not.toContain("\n");
 	});
 
+	it("T-RPT-03: JsonReporter writes what JSON does not know in every place", () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const none = { toJSON: () => undefined };
+		const values = [
+			Symbol("s"),
+			() => 1,
+			function named() {},
+			undefined,
+			NaN,
+			none,
+			[none],
+			{ toJSON: () => Symbol("j") },
+		];
+		const result: TestResult = {
+			passed: true,
+			duration: 0,
+			startTime: 0,
+			endTime: 0,
+			testCases: [],
+			passedTests: 0,
+			failedTests: 0,
+			totalTests: 0,
+			warnings: [],
+			metadata: { values, symbol: Symbol("x"), missing: undefined, none, map: new Map([[Symbol("k"), undefined]]) },
+		};
+		const reporter = new JsonReporter({ prettyPrint: false });
+		reporter.onComplete(result);
+
+		expect(JSON.parse(reporter.getOutput()).metadata).toEqual({
+			values: ["Symbol(s)", "[Function]", "[Function: named]", null, null, null, [null], "Symbol(j)"],
+			none: null,
+			map: { __type: "Map", entries: [["Symbol(k)", null]] },
+		});
+	});
+
 	it("T-RPT-04: a failed start is reported for every test case", async () => {
 		const calls: string[] = [];
 		const broken = new Probe("srv", { onStart: () => Promise.reject(new Error("no license")) });
