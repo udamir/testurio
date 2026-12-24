@@ -27,6 +27,8 @@ export class TestCase {
 	private beforeBuilder?: (test: TestCaseBuilder) => void;
 	private afterBuilder?: (test: TestCaseBuilder) => void;
 	private _metadata: TestCaseMetadata = {};
+	/** Index of the first after() step in the built steps */
+	private cleanupFrom = 0;
 
 	constructor(name: string, builder: (test: TestCaseBuilder) => void, metadata?: TestCaseMetadata) {
 		this.name = name;
@@ -136,7 +138,7 @@ export class TestCase {
 	}
 
 	/**
-	 * Define after hook (cleanup)
+	 * Define after hook (cleanup). Its steps run also when an earlier step failed.
 	 */
 	after(handler: (test: TestCaseBuilder) => void): this {
 		this.afterBuilder = handler;
@@ -147,8 +149,6 @@ export class TestCase {
 	 * Build all steps using the provided builder
 	 */
 	buildSteps(builder: TestCaseBuilder): Step[] {
-		const steps: Step[] = [];
-
 		// Build before steps
 		if (this.beforeBuilder) {
 			builder.setPhase("before");
@@ -162,15 +162,14 @@ export class TestCase {
 		}
 
 		// Build after steps
+		this.cleanupFrom = builder.getSteps().length;
 		if (this.afterBuilder) {
 			builder.setPhase("after");
 			this.afterBuilder(builder);
 		}
 
 		// Get all steps (pure data, no action functions)
-		steps.push(...builder.getSteps());
-
-		return steps;
+		return builder.getSteps();
 	}
 
 	/**
@@ -203,6 +202,7 @@ export class TestCase {
 			// Execute steps using three-phase model
 			const stepResults = await executeSteps(allSteps, this.testCaseId, {
 				failFast: options?.failFast ?? true,
+				cleanupFrom: this.cleanupFrom,
 				abortSignal: options?.abortSignal,
 				onStepComplete: options?.onStepComplete
 					? (result, index) => {
