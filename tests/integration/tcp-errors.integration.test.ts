@@ -8,6 +8,7 @@ import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getFreePort } from "../helpers/free-port";
+import { startSilentServer } from "../helpers/tcp-peers";
 
 // ============================================================================
 // Type Definitions
@@ -61,11 +62,13 @@ describe("TCP Error Scenarios Integration Tests", () => {
 		});
 
 		it("should handle connection with short timeout", async () => {
-			const port = await getFreePort();
+			// Accepts connections, but never answers the TLS handshake
+			const silent = await startSilentServer();
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new TcpProtocol<TcpTestService>({ timeout: 100 }),
-				targetAddress: { host: "127.0.0.1", port },
+				targetAddress: { host: "127.0.0.1", port: silent.port },
+				tls: { insecureSkipVerify: true },
 			});
 
 			const scenario = new TestScenario({
@@ -78,12 +81,11 @@ describe("TCP Error Scenarios Integration Tests", () => {
 				api.sendMessage("ping", { seq: 1 });
 			});
 
-			try {
-				const result = await scenario.run(tc);
-				expect(result.passed).toBe(false);
-			} catch (error) {
-				expect(error).toBeDefined();
-			}
+			const result = await scenario.run(tc);
+			await silent.close();
+
+			expect(result.passed).toBe(false);
+			expect(result.testCases[0].failure).toMatchObject({ code: "ERR_CONNECT_TIMEOUT" });
 		});
 	});
 
