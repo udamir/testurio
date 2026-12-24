@@ -22,12 +22,13 @@ function hooks() {
 		subscriber: subscriber.createStepBuilder(context),
 		dataSource: dataSource.createStepBuilder(context),
 	};
+	steps.client.request("getItem", GET_ITEM);
 	return {
 		"Client.onResponse": steps.client.onResponse("getItem"),
 		"Client.waitResponse": steps.client.waitResponse("getItem"),
 		"Server.onRequest": steps.server.onRequest("getItem", GET_ITEM),
 		"Server.waitRequest": steps.server.waitRequest("getItem", GET_ITEM),
-		"Server.onResponse": steps.server.onResponse("getItem"),
+		"Server.onResponse": steps.server.onResponse("getItem", GET_ITEM),
 		"AsyncClient.onEvent": steps.asyncClient.onEvent("pong"),
 		"AsyncClient.waitEvent": steps.asyncClient.waitEvent("pong"),
 		"AsyncClient.waitDisconnect": steps.asyncClient.waitDisconnect(),

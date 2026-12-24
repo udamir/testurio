@@ -59,6 +59,8 @@ export interface StepRunOptions extends StepExecutionOptions {
 	phase?: "init" | "stop";
 	/** The TestScenario object */
 	scenario?: object;
+	/** All components of the test case, for messages. Default: those of the steps */
+	components?: () => Iterable<Component>;
 	/** Where in the test a step was declared */
 	locate?: (step: Step) => string | undefined;
 	/** Handlers of init(), which work for every test case */
@@ -325,7 +327,8 @@ export class StepRun {
 		const functions = [...this.watch.running, ...(this.options.common?.running ?? [])].map(
 			({ step: owner, handler }) => `the function given to ${handler}() of ${this.nameWithNumber(owner)}`
 		);
-		const waitingFor = [...functions, wait?.awaited].filter(Boolean).join(", ");
+		// A mock that calls itself without an end runs many times at once
+		const waitingFor = [...new Set(functions), wait?.awaited].filter(Boolean).join(", ");
 		const arrived = wait?.arrived && `Arrived instead: ${wait.arrived}`;
 		const nearest = wait?.nearest && `Nearest hook: ${wait.nearest}`;
 		return createError("ERR_TEST_TIMEOUT", {
@@ -334,7 +337,15 @@ export class StepRun {
 			timeout: this.options.timeout,
 			step: hook ? `the registration of ${stepName(hook)}` : activity,
 			elapsed: Math.round(performance.now() - since),
-			pending: [waitingFor, arrived, nearest].filter(Boolean).join("\n  "),
+			pending: [waitingFor, arrived, nearest, ...this.loads()].filter(Boolean).join("\n  "),
+		});
+	}
+
+	/** Many requests at once hint at a loop */
+	private loads(): string[] {
+		return [...(this.options.components?.() ?? this.components)].flatMap((component) => {
+			const load = component.describeLoad?.();
+			return load ? [`${component.kind} "${component.name}": ${load}`] : [];
 		});
 	}
 

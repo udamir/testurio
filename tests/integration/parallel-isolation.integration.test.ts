@@ -59,7 +59,8 @@ describe("Parallel Execution Isolation", () => {
 				api.request("echo", { method: "POST", path: "/echo", body: { marker: tag } });
 
 				// Identical shared-mock behavior: echo the request marker back.
-				mock.onRequest("echo", { method: "POST", path: "/echo" }).mockResponse((req) => ({
+				const matcher = (req: { body: { marker: string } }) => req.body.marker === tag;
+				mock.onRequest("echo", { method: "POST", path: "/echo", matcher }).mockResponse((req) => ({
 					code: 200,
 					body: { marker: req.body.marker },
 				}));

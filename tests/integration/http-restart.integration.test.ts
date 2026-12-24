@@ -64,6 +64,29 @@ describe("HTTP server: stop and restart", () => {
 		await startServer({ code: 200 }, { listenAddress });
 	});
 
+	it.each([
+		["waits until the client has closed an idle connection", 10],
+		["does not wait long for a client that keeps an idle connection", undefined],
+	])("T-HTS-01: %s", async (_, closeAfter) => {
+		const server = await startServer({ code: 200 });
+		const idle = net.connect({ port: server.port, host: HOST, allowHalfOpen: true });
+		idle.on("error", () => {});
+		idle.write("GET / HTTP/1.1\r\nHost: a\r\n\r\n");
+		await once(idle, "data");
+		let isClosedByClient = false;
+		idle.on("end", () => {
+			if (closeAfter === undefined) return;
+			setTimeout(() => {
+				isClosedByClient = true;
+				idle.end();
+			}, closeAfter);
+		});
+
+		expect(await stopTime(server)).toBeLessThan(500);
+		expect(isClosedByClient).toBe(closeAfter !== undefined);
+		idle.destroy();
+	});
+
 	it("T-HTS-01: 600 scenarios one after another with the same components and port", async () => {
 		const port = await getFreePort();
 		const protocol = new HttpProtocol();

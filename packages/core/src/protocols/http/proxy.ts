@@ -14,7 +14,8 @@ import {
 	toHeaderRecord,
 	withoutHeaders,
 } from "./headers";
-import type { HttpHeaders, HttpRequest, HttpResponse } from "./http.types";
+import type { HttpHeaders, HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
+import { queryText } from "./query";
 import type { FullRequest, FullResponse, HeaderList } from "./wire.types";
 
 /** A message as it arrived */
@@ -56,8 +57,9 @@ function splitTarget(target: string): [path: string, query: string] {
 	return start < 0 ? [target, ""] : [target.slice(0, start), target.slice(start + 1)];
 }
 
-export function targetOf({ path, query }: Pick<HttpRequest, "path" | "query">): string {
-	return query && typeof query === "string" ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path;
+export function targetOf({ path, query }: Pick<HttpRequestOptions, "path" | "query">): string {
+	const text = queryText(query);
+	return text ? `${path}${path.includes("?") ? "&" : "?"}${text}` : path;
 }
 
 /** Parse a request and keep its original, for a proxy that sends it on */
@@ -106,7 +108,7 @@ function changeContent(
  * @param received - The request as `receiveRequest()` gave it
  * @param request - What the hooks made of it, or the same object
  */
-export function requestToForward(received: HttpRequest, request: HttpRequest): FullRequest | undefined {
+export function requestToForward(received: HttpRequest, request: HttpRequestOptions): FullRequest | undefined {
 	const original = requests.get(received);
 	if (!original) return undefined;
 	const before = parseRequest(original);

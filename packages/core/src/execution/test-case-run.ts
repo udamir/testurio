@@ -88,6 +88,7 @@ export class TestCaseRun {
 			name,
 			cleanupFrom: builder.cleanupFrom,
 			locate: (step) => builder.locate(step),
+			components: () => builder.getComponents(),
 			onStepStart: options.onStepStart,
 			onStepComplete: (result, index) => options.onStepComplete?.(toTestStepResult(result, index), index),
 		});

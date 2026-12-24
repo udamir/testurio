@@ -19,11 +19,16 @@
  * The response hook-style builder lives in `sync-client.response-hook-builder.ts`.
  */
 
+import { createError } from "../../errors/create-error";
 import type { ISyncProtocol, SyncOperationId } from "../../protocols/base";
+import type { ITestCaseContext } from "../base/base.types";
 import { BaseHookBuilder } from "../base/hook-builder";
 import type { RetryOptions, RetryPredicate } from "../base/retry.types";
 import type { Step, ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
+import { stepOperation } from "../base/wait-message";
+import { DeclaredRequests } from "./declared-requests";
+import type { Client } from "./sync-client.component";
 import { SyncClientHookBuilder } from "./sync-client.hook-builder";
 import type { ExtractClientResponse, ExtractRequestData } from "./sync-client.types";
 
@@ -39,28 +44,30 @@ import type { ExtractClientResponse, ExtractRequestData } from "./sync-client.ty
  *
  * @template P - Protocol type
  * @template K - Operation key
+ * @template TResponse - Response that ends `retry()`, or any response of the operation
  */
-export class SyncClientRequestBuilder<P extends ISyncProtocol, K extends SyncOperationId<P>> extends BaseHookBuilder {
+export class SyncClientRequestBuilder<
+	P extends ISyncProtocol,
+	K extends SyncOperationId<P>,
+	TResponse = ExtractClientResponse<P, K>,
+> extends BaseHookBuilder {
 	private readonly stepBuilder: SyncClientStepBuilder<P>;
-	private readonly messageType: K;
-	private readonly traceId?: string;
 
-	constructor(step: Step, stepBuilder: SyncClientStepBuilder<P>, messageType: K, traceId?: string) {
+	constructor(step: Step, stepBuilder: SyncClientStepBuilder<P>) {
 		super(step);
 		this.stepBuilder = stepBuilder;
-		this.messageType = messageType;
-		this.traceId = traceId;
+		stepBuilder.requests.add(step);
 	}
 
 	/**
 	 * Chain a response handler for this request — registers a separate
-	 * `onResponse` step bound to the same `messageType` (and `traceId` if set).
+	 * `onResponse` step that belongs to exactly this request.
 	 *
 	 * Returns the response hook builder for `.assert()` / `.transform()` /
 	 * `.timeout()` / `.validate()` chaining.
 	 */
-	onResponse(): SyncClientHookBuilder<ExtractClientResponse<P, K>> {
-		return this.stepBuilder.onResponse(this.messageType, this.traceId);
+	onResponse(): SyncClientHookBuilder<TResponse> {
+		return this.stepBuilder.responseStep<TResponse>("onResponse", this.step);
 	}
 
 	/**
@@ -89,11 +96,20 @@ export class SyncClientRequestBuilder<P extends ISyncProtocol, K extends SyncOpe
 	 *   // Override both timeout and interval.
 	 *   api.request("getStatus", { method: "GET", path: "/status" })
 	 *      .retry((res) => res.code !== 200, { timeout: 3000, interval: 250 });
+	 *
+	 * @example
+	 *   // A type guard takes the responses that are not the last one out of the type
+	 *   api.request("getStatus", { method: "GET", path: "/status" })
+	 *      .retry((res): res is Pending => res.code === 202)
+	 *      .onResponse()
+	 *      .assert((res) => res.body.result === "ok");
 	 */
-	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>): this;
-	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>, timeoutMs: number): this;
-	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>, options: RetryOptions): this;
-	retry(predicate: RetryPredicate<ExtractClientResponse<P, K>>, timeoutOrOptions?: number | RetryOptions): this {
+	retry<TAgain extends TResponse>(
+		predicate: (response: TResponse) => response is TAgain,
+		timeoutOrOptions?: number | RetryOptions
+	): SyncClientRequestBuilder<P, K, Exclude<TResponse, TAgain>>;
+	retry(predicate: RetryPredicate<TResponse>, timeoutOrOptions?: number | RetryOptions): this;
+	retry(predicate: RetryPredicate<TResponse>, timeoutOrOptions?: number | RetryOptions): unknown {
 		return this.setRetry(predicate, timeoutOrOptions);
 	}
 }
@@ -107,6 +123,17 @@ export class SyncClientRequestBuilder<P extends ISyncProtocol, K extends SyncOpe
  * @template P - Protocol type (ISyncProtocol) - contains service definition via __types.service
  */
 export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> extends BaseStepBuilder {
+	/** @internal */
+	readonly requests: DeclaredRequests;
+
+	constructor(
+		context: ITestCaseContext,
+		private readonly client: Client<P>
+	) {
+		super(context, client);
+		this.requests = new DeclaredRequests(context, client);
+	}
+
 	/**
 	 * Send a request (generic API for all sync protocols)
 	 *
@@ -136,10 +163,11 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 */
 	request<K extends SyncOperationId<P>>(
 		messageType: K,
-		data: ValueOrFactory<ExtractRequestData<P, K>>,
+		data: ValueOrFactory<ExtractRequestData<P, K>> | (() => Promise<ExtractRequestData<P, K>>),
 		traceId?: string
 	): SyncClientRequestBuilder<P, K> {
 		this.argumentsOf("request").name("messageType", messageType);
+		if (typeof data !== "function") this.client.checkRequest(data);
 		return this.registerStep(
 			{
 				type: "request",
@@ -153,9 +181,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 				mode: "action",
 			},
 			SyncClientRequestBuilder<P, K>,
-			this,
-			messageType,
-			traceId
+			this
 		);
 	}
 
@@ -165,6 +191,9 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 * Flexible timing - works regardless of whether response arrives before or after step starts.
 	 * Use this when step order might vary, or testing scenarios where timing is unpredictable.
 	 *
+	 * It gets the response of the request with the same trace id. Without one: of the oldest request of this
+	 * operation above it that has no response step yet, or of the latest when all have one.
+	 *
 	 * @param messageType - Message type to match
 	 * @param traceId - Optional traceId for explicit correlation
 	 */
@@ -172,20 +201,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		traceId?: string
 	): SyncClientHookBuilder<TResponse> {
-		this.argumentsOf("onResponse").name("messageType", messageType);
-		return this.registerStep(
-			{
-				type: "onResponse",
-				description: `Handle response for ${messageType}${traceId ? ` (${traceId})` : ""}`,
-				params: {
-					messageType,
-					traceId,
-				},
-				handlers: [],
-				mode: "hook",
-			},
-			SyncClientHookBuilder<TResponse>
-		);
+		return this.responseStep<TResponse>("onResponse", this.requestOf("onResponse", messageType, traceId), traceId);
 	}
 
 	/**
@@ -193,6 +209,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 *
 	 * Must be waiting when response arrives - error if response arrives before step starts.
 	 * Use this when you want strict ordering enforced, fail-fast if test logic is wrong.
+	 * Which response it gets is the same as for `onResponse()`.
 	 *
 	 * @param messageType - Message type to match
 	 * @param traceId - Optional traceId for explicit correlation
@@ -201,19 +218,45 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		traceId?: string
 	): SyncClientHookBuilder<TResponse> {
-		this.argumentsOf("waitResponse").name("messageType", messageType);
+		return this.responseStep<TResponse>("waitResponse", this.requestOf("waitResponse", messageType, traceId), traceId);
+	}
+
+	private requestOf(method: ResponseStepType, operation: string, traceId?: string): Step {
+		this.argumentsOf(method).name("messageType", operation);
+		const request = this.requests.find(operation, traceId);
+		if (request) return request;
+		throw createError("ERR_RESPONSE_WITHOUT_REQUEST", {
+			component: this.component.name,
+			method,
+			operation,
+			traceId: traceId === undefined ? undefined : `, "${traceId}"`,
+			declared: this.requests.describe().join(", ") || "none",
+		});
+	}
+
+	/**
+	 * Add the step that gets the response of `request`
+	 * @internal
+	 */
+	responseStep<TResponse>(
+		type: ResponseStepType,
+		request: Step,
+		traceId = (request.params as { traceId?: string }).traceId
+	): SyncClientHookBuilder<TResponse> {
+		const operation = stepOperation(request) ?? "";
+		const isWait = type === "waitResponse";
+		this.requests.answer(request);
 		return this.registerStep(
 			{
-				type: "waitResponse",
-				description: `Wait for response ${messageType}${traceId ? ` (${traceId})` : ""}`,
-				params: {
-					messageType,
-					traceId,
-				},
+				type,
+				description: `${isWait ? "Wait for response" : "Handle response for"} ${operation}${traceId ? ` (${traceId})` : ""}`,
+				params: { messageType: operation, traceId, request },
 				handlers: [],
-				mode: "wait",
+				mode: isWait ? "wait" : "hook",
 			},
 			SyncClientHookBuilder<TResponse>
 		);
 	}
 }
+
+type ResponseStepType = "onResponse" | "waitResponse";

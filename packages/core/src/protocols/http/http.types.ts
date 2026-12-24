@@ -154,6 +154,9 @@ export type TransformHttpService<S> = {
  */
 export type HttpHeaders = Record<string, string | string[] | undefined>;
 
+/** Values of a query. A list is sent as one pair for each value, undefined is not sent. */
+export type HttpQuery = Record<string, string | number | boolean | Array<string | number | boolean> | undefined>;
+
 /**
  * HTTP-specific request options
  */
@@ -162,6 +165,8 @@ export interface HttpRequestOptions extends SyncRequestOptions {
 	method: string;
 	/** URL path */
 	path: string;
+	/** Query as a text (without leading ?) or as an object of values */
+	query?: string | HttpQuery;
 	/** Request headers (any string key, case-insensitive at runtime) */
 	headers?: HttpHeaders;
 	/** Request body (HTTP-specific alias for payload) */

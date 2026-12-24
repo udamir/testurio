@@ -3,6 +3,7 @@
  */
 
 import { match, type Token } from "path-to-regexp";
+import { isObject } from "../../errors/checks";
 import { createError } from "../../errors/create-error";
 import type { SchemaLike } from "../../validation";
 import type { MessageMatcher } from "../base";
@@ -19,7 +20,7 @@ export type PathMatcher = (path: string) => Record<string, string> | undefined;
 /** A path in which `encodeURI()` changes nothing, the usual case */
 const PLAIN_PATH = /^[\w\-.!~*'();/:@&=+$,]*$/;
 /** Token of RFC 9110 */
-const METHOD = /^[!#$%&'*+\-.^_`|~\w]+$/;
+export const METHOD = /^[!#$%&'*+\-.^_`|~\w]+$/;
 
 function encodeSegment(text: string): string {
 	return encodeURI(text).replace(/[/?#]/g, encodeURIComponent);
@@ -146,6 +147,13 @@ function literal(schema: SchemaLike | undefined, field: string): string | undefi
 		// zod throws when a literal has more than one value
 		return undefined;
 	}
+}
+
+/** The fields of an object schema, also when it is optional or has a default */
+export function fieldsOfSchema(schema: unknown): Record<string, unknown> | undefined {
+	if (!isObject(schema)) return undefined;
+	if (isObject(schema.shape)) return schema.shape;
+	return typeof schema.unwrap === "function" ? fieldsOfSchema(schema.unwrap()) : undefined;
 }
 
 /** Method and path that the request schema of an operation has as literals */

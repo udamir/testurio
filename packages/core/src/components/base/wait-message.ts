@@ -92,7 +92,7 @@ export function describeWait(hook: Hook, log: ArrivalLog | undefined, steps: rea
 	if (cause)
 		return {
 			...details,
-			hint: `move ${label} behind step ${steps.indexOf(cause) + 1} ${stepLabel(cause)}, which causes it.`,
+			hint: `${step.type === "waitRequest" ? "use onRequest(), or " : ""}move ${label} behind step ${steps.indexOf(cause) + 1} ${stepLabel(cause)}, which causes it.`,
 		};
 	if (type !== undefined && log?.arrivals.length)
 		return { ...details, hint: "check the name, and that the other side sends it." };

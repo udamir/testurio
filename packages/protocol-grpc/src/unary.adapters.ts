@@ -5,7 +5,7 @@
  */
 
 import * as grpc from "@grpc/grpc-js";
-import type { ISyncClientAdapter, ISyncServerAdapter, RequestOptions } from "testurio";
+import type { ISyncClientAdapter, ISyncServerAdapter, RequestOptions, RequestOutcome } from "testurio";
 import { createClientCredentials, createServerCredentials, type TlsConfig } from "./credentials";
 import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
 import { shutdownServer } from "./shutdown";
@@ -22,6 +22,14 @@ import { hasGrpcStatus, hasPayload } from "./types";
 // Server Adapter
 // =============================================================================
 
+/** null for a request that no hook answered or that a hook dropped. The bare response is the older form. */
+function responseOf(
+	result: RequestOutcome<GrpcOperationResponse> | GrpcOperationResponse | null
+): GrpcOperationResponse | null {
+	if (!result || !("kind" in result)) return result;
+	return result.kind === "answer" ? result.response : null;
+}
+
 /**
  * gRPC Unary Server Adapter
  *
@@ -32,7 +40,7 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 	private requestHandler?: (
 		messageType: string,
 		request: GrpcOperationRequest
-	) => Promise<GrpcOperationResponse | null>;
+	) => Promise<RequestOutcome<GrpcOperationResponse> | GrpcOperationResponse | null>;
 
 	constructor(server: grpc.Server) {
 		this.server = server;
@@ -93,7 +101,7 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 
 			if (this.requestHandler) {
 				try {
-					const result = await this.requestHandler(methodName, wrappedRequest);
+					const result = responseOf(await this.requestHandler(methodName, wrappedRequest));
 
 					if (result === null) {
 						callback({
@@ -135,12 +143,9 @@ export class GrpcUnaryServerAdapter implements ISyncServerAdapter {
 	}
 
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (messageType: string, request: TReq) => Promise<TRes | null>
+		handler: (messageType: string, request: TReq) => Promise<RequestOutcome<TRes> | TRes | null>
 	): void {
-		this.requestHandler = handler as (
-			messageType: string,
-			request: GrpcOperationRequest
-		) => Promise<GrpcOperationResponse | null>;
+		this.requestHandler = handler as typeof this.requestHandler;
 	}
 
 	async stop(): Promise<void> {

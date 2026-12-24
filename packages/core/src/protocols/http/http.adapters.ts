@@ -23,6 +23,7 @@ import { addressText } from "./address";
 import { readBody, uncompress } from "./body";
 import { getHeader, withoutHeaders } from "./headers";
 import type { HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
+import { encodeResponse } from "./message-checks";
 import { createNodeClient } from "./node-client";
 import { startNodeServer } from "./node-server";
 import {
@@ -50,14 +51,6 @@ function toOutcome(
 ): RequestOutcome<HttpResponse> {
 	if (!result) return { kind: "unhandled" };
 	return "kind" in result ? result : { kind: "answer", response: result };
-}
-
-/** Statuses whose responses never have a body */
-const WITHOUT_BODY = new Set([204, 205, 304]);
-
-function encodeResponse({ code, headers, body }: HttpResponse): FullResponse {
-	const status = code || 200;
-	return { status, ...encodeContent({ headers, body: WITHOUT_BODY.has(status) ? undefined : body }) };
 }
 
 /** Status and method decide whether a body, and which of its headers, may be sent */
@@ -132,14 +125,16 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 	}
 
 	private async respond(request: HttpRequest, signal: AbortSignal): Promise<FullResponse | null> {
+		const isReadable = normalPath(request.path) !== undefined;
+		const context = { signal, unhandled: isReadable ? "404" : "400" };
 		try {
-			const outcome = toOutcome(await this.requestHandler?.(requestType(request), request, { signal }));
+			const outcome = toOutcome(await this.requestHandler?.(requestType(request), request, context));
 			if (outcome.kind === "drop") return null;
 			if (outcome.kind === "answer") {
 				const { response, received = response } = outcome;
 				return responseToReturn(received, response) ?? encodeResponse(response);
 			}
-			if (normalPath(request.path) !== undefined) return encodeResponse({ code: 404, body: { error: "Not Found" } });
+			if (isReadable) return encodeResponse({ code: 404, body: { error: "Not Found" } });
 			return encodeResponse({ code: 400, body: { error: "Bad Request: the path has a broken encoding" } });
 		} catch (error) {
 			// The component has recorded the error for its test case

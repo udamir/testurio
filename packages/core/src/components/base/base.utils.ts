@@ -4,6 +4,7 @@
  * Utility functions for components and builders.
  */
 
+import { setTimeout } from "node:timers/promises";
 import type { Message, MessageMatcher } from "../../protocols/base";
 import type { PayloadMatcher } from "./base.types";
 import type { Step } from "./step.types";
@@ -77,10 +78,12 @@ export { DropMessageError, TimeoutError } from "../../errors/testurio-error";
 // =============================================================================
 
 /**
- * Sleep for specified milliseconds.
+ * Sleep for specified milliseconds, or until the signal is aborted.
  */
-export function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+	await setTimeout(ms, undefined, { signal }).catch((error) => {
+		if (!signal?.aborted) throw error;
+	});
 }
 
 // =============================================================================

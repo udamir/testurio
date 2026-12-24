@@ -289,6 +289,33 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 	 * @returns Matcher function or string for exact match
 	 */
 	createMessageTypeMatcher?(messageType: string, payload: TReq): MessageMatcher<TReq> | string;
+
+	/**
+	 * A server of this protocol does not learn the names of operations: a hook whose matcher is only a
+	 * name would never match, so it is refused when it is declared. Default: false
+	 */
+	readonly needsRoute?: boolean;
+
+	/** Find what is wrong with a request of the user, before it is sent. The body is not looked at. */
+	checkRequest?(request: unknown): InvalidPart | undefined;
+
+	/** Find what is wrong with the answer of a mock, so that its test case fails before anything is sent */
+	checkAnswer?(answer: unknown): InvalidPart | undefined;
+
+	/** The form in which the schema of an operation describes a request. Default: the request itself */
+	requestForSchema?(operation: string, request: unknown): unknown;
+}
+
+/** A part of a request or an answer that cannot be sent */
+export interface InvalidPart {
+	/** For example `headers.x-id`; missing when it is the whole value */
+	part?: string;
+	/** Continues the text "must be" */
+	expected: string;
+	/** Short text of what is there instead, without secrets */
+	received: string;
+	/** Original error, for example of the encoding */
+	cause?: unknown;
 }
 
 /** What becomes of a request */
@@ -317,10 +344,40 @@ export interface RequestOptions {
 	received?: unknown;
 }
 
+/**
+ * What a client adapter got from the other side. An adapter may also return the bare response, which
+ * stands for `ok: true`.
+ *
+ * `ok: false` is an answer that the protocol itself regards as a failure, as gRPC does with every status
+ * except OK. An `onResponse()` with a handler gets its `response`, otherwise the step fails with
+ * `reason`. HTTP has no such answers: 4xx and 5xx are `ok: true`.
+ */
+export type RequestResult<TRes = unknown> =
+	| { ok: true; response: TRes }
+	| {
+			ok: false;
+			response: TRes;
+			/** Text for the error of the step */
+			reason: string;
+			/** Status of the protocol */
+			code?: string | number;
+	  };
+
+/** What an adapter resolved with, as a result */
+export function toRequestResult<TRes>(answer: TRes | RequestResult<TRes>): RequestResult<TRes> {
+	return isRequestResult(answer) ? answer : { ok: true, response: answer };
+}
+
+function isRequestResult<TRes>(answer: TRes | RequestResult<TRes>): answer is RequestResult<TRes> {
+	return typeof answer === "object" && answer !== null && "response" in answer && "ok" in answer;
+}
+
 /** What a server adapter tells about a request besides its content */
 export interface RequestContext {
 	/** Aborted when the client leaves before it has the answer */
 	signal?: AbortSignal;
+	/** What the client gets when no hook wants the request, for messages: `404` */
+	unhandled?: string;
 }
 
 /**
@@ -352,7 +409,10 @@ export interface ISyncServerAdapter {
  * Wraps the client connection, component owns it
  */
 export interface ISyncClientAdapter {
-	/** Send request and wait for response. A number is the older form of `timeout`. */
+	/**
+	 * Send request and wait for response. A number is the older form of `timeout`.
+	 * An adapter whose protocol knows failed answers resolves with a `RequestResult` of the response.
+	 */
 	request<TReq = unknown, TRes = unknown>(
 		messageType: string,
 		data: TReq,
