@@ -6,9 +6,6 @@ A declarative E2E/integration testing framework for distributed systems with mul
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/udamir/testurio)
 
-> **Warning**
-> This project is currently a work in progress. The API is not stable and may change without notice. Use at your own risk in production environments.
-
 **[Read the full documentation](https://udamir.github.io/testurio/)**
 
 ## Features
@@ -20,6 +17,7 @@ A declarative E2E/integration testing framework for distributed systems with mul
 - **Component-Based** - Define clients, mocks, proxies, publishers, subscribers, and data sources as reusable components
 - **Type-Safe** - Full TypeScript support with automatic type inference
 - **Flow Testing** - Test complete request flows through your distributed system
+- **Expected Disconnects** - State why a server ends a connection, for example the gRPC status of a stream
 - **Flexible Mocking** - Mock responses, add delays, drop messages, or proxy through
 - **Schema Generation CLI** - Auto-generate Zod schemas and service interfaces from OpenAPI and `.proto` files
 

@@ -6,9 +6,6 @@ A declarative E2E/integration testing framework for distributed systems with mul
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/udamir/testurio)
 
-> **Warning**
-> This project is currently a work in progress. The API is not stable and may change without notice. Use at your own risk in production environments.
-
 **[Read the full documentation](https://udamir.github.io/testurio/)**
 
 ## Features
