@@ -247,13 +247,14 @@ export class Subscriber<
 	// Events of the adapter
 	// =========================================================================
 
-	private handleMessage(
+	/** @returns whether its hooks took it without an error */
+	private async handleMessage(
 		testCaseId: string,
 		{ closed }: TestCaseSubscription<TMessage, P>,
 		topic: string,
 		message: TMessage
-	): void {
-		if (closed) return;
+	): Promise<boolean> {
+		if (closed) return false;
 		const payload = isObject(message) && "payload" in message ? message.payload : message;
 		const delivery: Delivery<TMessage> = { type: topic, payload, message };
 		if (!this.hookTopics.get(testCaseId)?.has(topic)) this.noteUnexpected(testCaseId, topic);
@@ -262,17 +263,21 @@ export class Subscriber<
 			this.autoValidate(topic, payload);
 		} catch (error) {
 			this.refuse(testCaseId, delivery, toError(error));
-			return;
+			return false;
 		}
 
-		const { hooks, wait } = this.dispatch(delivery, { testCaseId, exclusive: false });
-		for (const hook of hooks) stampMetadata(hook.step, { message });
-		// The step of the wait runs its handlers. It does not have to wait for those of the hooks.
-		if (wait) this.resolveHook(wait, delivery);
-		const observers = hooks.filter((hook) => hook !== wait);
-		this.runHooks({ hooks: observers, observers }, message, { context: topic }).catch((error) =>
-			this.trackUnhandledError(toError(error), testCaseId)
-		);
+		try {
+			const { hooks, wait } = this.dispatch(delivery, { testCaseId, exclusive: false });
+			for (const hook of hooks) stampMetadata(hook.step, { message });
+			// The step of the wait runs its handlers. It does not have to wait for those of the hooks.
+			if (wait) this.resolveHook(wait, delivery);
+			const observers = hooks.filter((hook) => hook !== wait);
+			await this.runHooks({ hooks: observers, observers }, message, { context: topic });
+			return true;
+		} catch (error) {
+			this.trackUnhandledError(toError(error), testCaseId);
+			return false;
+		}
 	}
 
 	/** An invalid message fails the wait that it was for. Without one it still fails the test case. */

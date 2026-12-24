@@ -11,6 +11,7 @@ import { checkCodec, checkTopicSchemas, isObject } from "../../errors/checks";
 import { createError, createWarning, type TestWarning } from "../../errors/create-error";
 import type { ErrorDetails } from "../../errors/render";
 import type { MQValidationOptions } from "../../protocols/base";
+import { toError } from "../../utils";
 import type { SchemaLike } from "../../validation";
 import { ArgumentCheck } from "../base/arguments";
 import { BaseComponent } from "../base/base.component";
@@ -218,6 +219,7 @@ export class Publisher<
 
 	protected async doStart(): Promise<void> {
 		this._publisherAdapter = await this._adapter.createPublisher(this._codec);
+		this._publisherAdapter.onError?.((error) => this.trackUnhandledError(toError(error)));
 	}
 
 	protected async doStop(): Promise<void> {

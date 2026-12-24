@@ -167,13 +167,14 @@ export class ComponentPool {
 		if (cause instanceof TesturioError) return addPlace(cause, { component: name, componentType: kind });
 		const { listen, target } = component.getAddresses?.() ?? {};
 		const { error } = describeError(cause);
+		const known = isOfAdapter ? thrown.details : {};
 		return createError(
 			"ERR_COMPONENT_START",
 			{
 				component: name,
 				componentType: kind,
-				address: formatAddress(listen ?? target),
-				reason: asReason(error),
+				address: formatAddress(listen ?? target) ?? known.address,
+				reason: known.reason ?? asReason(error),
 				hint: error.message.includes("EADDRINUSE") ? this.portHint(component) : undefined,
 			},
 			{ cause }
