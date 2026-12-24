@@ -2,20 +2,19 @@
  * Collection matchers
  */
 
+import { describeValue } from "../../../../errors/shorten";
 import { isDeepEqual } from "../deep-equal";
 import { renderDiff } from "../diff";
 import { ExpectAssertionError } from "../expect-assertion-error";
 import { captureSourceFrame } from "../source-frame";
+import { wrongType } from "./wrong-type";
 
 export function toContainArray<E>(actual: readonly E[], expected: E, negated: boolean): void {
-	if (!Array.isArray(actual)) {
-		throw new TypeError(`expect(...).toContain() requires an array actual; got ${typeof actual}`);
-	}
 	const passed = actual.some((x) => Object.is(x, expected));
 	if (passed !== negated) return;
 	throw new ExpectAssertionError({
 		operator: negated ? "not.toContain" : "toContain",
-		expected: `to contain item`,
+		expected,
 		actual,
 		sourceLocation: captureSourceFrame(toContainArray),
 	});
@@ -31,15 +30,15 @@ function hasLength(v: unknown): v is HasLength {
 
 export function toHaveLength(actual: unknown, expected: number, negated: boolean): void {
 	if (typeof actual !== "string" && !hasLength(actual)) {
-		throw new TypeError(`expect(...).toHaveLength() requires actual with a numeric .length`);
+		throw wrongType("toHaveLength", "a value with a length", actual);
 	}
 	const len = (actual as { length: number }).length;
 	const passed = len === expected;
 	if (passed !== negated) return;
 	throw new ExpectAssertionError({
 		operator: negated ? "not.toHaveLength" : "toHaveLength",
-		expected: negated ? `length ≠ ${expected}` : `length ${expected}`,
-		actual: `length ${len}`,
+		expected,
+		actual: len,
 		sourceLocation: captureSourceFrame(toHaveLength),
 	});
 }
@@ -63,7 +62,7 @@ function matchObjectShape(actual: Record<string, unknown>, expected: Record<stri
 
 export function toMatchObject<T extends object>(actual: T, expected: Partial<T>, negated: boolean): void {
 	if (!isPlainObject(actual) || !isPlainObject(expected)) {
-		throw new TypeError(`expect(...).toMatchObject() requires plain object on both sides`);
+		throw wrongType("toMatchObject", "an object on both sides", isPlainObject(actual) ? expected : actual);
 	}
 	const passed = matchObjectShape(actual, expected);
 	if (passed !== negated) return;
@@ -105,11 +104,12 @@ export function toHaveProperty(
 		passed = true;
 	}
 	if (passed !== negated) return;
-	const pathStr = segments.join(".");
+	const name = `"${segments.join(".")}"`;
 	throw new ExpectAssertionError({
 		operator: negated ? "not.toHaveProperty" : "toHaveProperty",
-		expected: hasValueArg ? `property "${pathStr}" = ${JSON.stringify(value)}` : `property "${pathStr}" to exist`,
-		actual: found ? foundVal : `property "${pathStr}" missing`,
+		expected: value,
+		expectedText: hasValueArg ? `${name} = ${describeValue(value)}` : name,
+		actual: found ? foundVal : `no property ${name}`,
 		sourceLocation: captureSourceFrame(toHaveProperty),
 	});
 }

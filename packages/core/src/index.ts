@@ -43,6 +43,8 @@
 export * from "./codecs";
 // Components (Client, Server, AsyncClient, AsyncServer)
 export * from "./components";
+// Errors (TesturioError and its classes; the older ones are exported where they were)
+export * from "./errors";
 // Execution (TestStep, TestCaseResult, TestScenario, testCase, etc.)
 export * from "./execution";
 // Base protocol (Message, Address, ProtocolCharacteristics, etc.)
