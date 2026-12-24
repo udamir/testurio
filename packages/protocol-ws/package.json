@@ -30,23 +30,24 @@
     "dist"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "build": "tsup src/index.ts --format cjs,esm --dts --sourcemap --clean",
     "test": "vitest run",
     "lint": "biome check src",
+    "typecheck": "tsc --noEmit",
     "prepublish": "V=$(node -p \"require('../../package.json').version\") && npm pkg set version=$V peerDependencies.testurio=^$V && pnpm run lint && pnpm run build"
   },
   "dependencies": {
-    "ws": "^8.19.0"
+    "ws": "^8.23.4"
   },
   "peerDependencies": {
     "testurio": "^0.8.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.7",
-    "@types/node": "^25.5.0",
+    "@types/node": "^24.19.5",
     "@types/ws": "^8.18.1",
     "testurio": "workspace:*",
     "tsup": "^8.5.1",

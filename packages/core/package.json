@@ -37,18 +37,19 @@
     "dist"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "build": "tsup src/index.ts --format cjs,esm --dts --sourcemap --clean",
     "test": "vitest run",
     "lint": "biome check src",
+    "typecheck": "tsc --noEmit",
     "lint:fix": "biome check --write .",
     "prepublish": "V=$(node -p \"require('../../package.json').version\") && npm pkg set version=$V && pnpm run lint && pnpm run build && cp ../../README.md ./"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.7",
-    "@types/node": "^25.5.0",
+    "@types/node": "^24.19.5",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"

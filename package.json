@@ -14,21 +14,25 @@
   },
   "homepage": "https://github.com/udamir/testurio#readme",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=24.0.0"
   },
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm --filter \"./packages/*\" build",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:unit": "vitest run tests/unit tests/types",
+    "test:integration": "vitest run tests/integration",
     "test:coverage": "vitest run --coverage",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
+    "typecheck": "tsc --noEmit && pnpm -r typecheck",
     "format": "biome format --write .",
     "prepublish": "pnpm run test:run && pnpm -r run prepublish && pnpm run docs:build",
     "publish:all": "pnpm -r run prepublish && pnpm -r publish --access public",
-    "docs:dev": "cd docs-site && npm run dev",
-    "docs:build": "cd docs-site && npm run build",
-    "docs:preview": "cd docs-site && npm run preview"
+    "docs:dev": "pnpm --filter testurio-docs dev",
+    "docs:build": "pnpm --filter testurio-docs build",
+    "docs:preview": "pnpm --filter testurio-docs preview"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.7",
@@ -39,17 +43,20 @@
     "@testcontainers/redis": "^11.12.0",
     "@testcontainers/redpanda": "^11.12.0",
     "@testurio/codec-protobuf": "workspace:*",
-    "@types/node": "^25.5.0",
+    "@types/amqplib": "^0.10.7",
+    "@types/node": "^24.19.5",
     "@types/ws": "^8.18.1",
     "@vitest/coverage-v8": "^4.1.0",
-    "github-buttons": "2.33.1",
+    "allure-js-commons": "^3.6.0",
+    "amqplib": "^0.10.5",
+    "get-port": "^7.1.0",
     "ioredis": "^5.10.0",
-    "protobufjs": "^8.0.0",
+    "kafkajs": "^2.2.4",
+    "protobufjs": "^8.8.1",
     "testcontainers": "^11.12.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
-    "vitepress": "^1.6.4",
     "vitest": "^4.1.0",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   }
 }

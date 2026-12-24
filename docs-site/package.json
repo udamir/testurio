@@ -9,6 +9,6 @@
   },
   "devDependencies": {
     "github-buttons": "2.33.1",
-    "vitepress": "^1.6.3"
+    "vitepress": "^1.6.4"
   }
 }

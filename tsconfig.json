@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "moduleResolution": "node",
-    "target": "es2019",
-    "module": "CommonJS",
+    "moduleResolution": "bundler",
+    "target": "es2024",
+    "module": "ESNext",
     "outDir": "dist",
     "rootDir": ".",
     "noEmit": true,
@@ -40,6 +40,6 @@
       "@testurio/cli/*": ["./packages/cli/src/*"]
     }
   },
-  "include": ["src/**/*", "tests/**/*", "packages/**/*"],
-  "exclude": ["node_modules", "dist", "examples"]
+  "include": ["packages/*/src/**/*", "tests/**/*", "vitest.config.ts"],
+  "exclude": ["node_modules", "dist"]
 }

@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "moduleResolution": "node",
-    "target": "es2019",
-    "module": "CommonJS",
+    "moduleResolution": "bundler",
+    "target": "es2024",
+    "module": "ESNext",
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
