@@ -22,8 +22,30 @@ import type {
 	ServerProtocolConfig,
 } from "testurio";
 import { BaseAsyncProtocol } from "testurio";
+import {
+	checkCodec,
+	checkDuration,
+	checkOptions,
+	checkSchemaMap,
+	invalidOption,
+	type OptionRules,
+} from "testurio/internal";
 import type { WsConnectParams, WsProtocolOptions, WsServiceDefinition } from "./types";
 import { WsClientAdapter, WsServerAdapter } from "./ws.adapters";
+
+const OPTION_RULES: OptionRules = {
+	schema: (owner, path, value) => checkSchemaMap(owner, path, value, "async"),
+	timeout: checkDuration,
+	protocols: (owner, path, value) => {
+		if ([value].flat().every((name) => typeof name === "string" && name !== "")) return;
+		throw invalidOption(owner, path, "the name of a subprotocol or a list of names", value);
+	},
+	codec: checkCodec,
+	maxLength: (owner, path, value) => {
+		if (Number.isInteger(value) && Number(value) >= 0) return;
+		throw invalidOption(owner, path, "a whole number of bytes, or 0 for no limit", value);
+	},
+};
 
 /**
  * Resolve WebSocket protocol type from generic parameter.
@@ -74,6 +96,7 @@ export class WebSocketProtocol<S = never>
 
 	constructor(private _options: WsProtocolOptions<S> = {} as WsProtocolOptions<S>) {
 		super();
+		checkOptions("WebSocketProtocol", _options, OPTION_RULES);
 		this.schema = _options.schema as AsyncSchemaInput | undefined;
 	}
 
@@ -101,7 +124,7 @@ export class WebSocketProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createServer(config: ServerProtocolConfig): Promise<IAsyncServerAdapter> {
-		return WsServerAdapter.create(config.listenAddress.host, config.listenAddress.port, this._options.codec);
+		return WsServerAdapter.create(config, this._options);
 	}
 
 	/**
@@ -109,22 +132,7 @@ export class WebSocketProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createClient(config: ClientProtocolConfig): Promise<IAsyncClientAdapter> {
-		// Connection timeout: config overrides protocol options
-		const connectionTimeout = config.timeouts?.connectionTimeout ?? this._options.timeout;
-		const wsParams = config.connectParams as WsConnectParams | undefined;
-
-		// connectParams.path overrides targetAddress.path
-		const path = wsParams?.path ?? config.targetAddress.path;
-
-		return WsClientAdapter.create(
-			config.targetAddress.host,
-			config.targetAddress.port,
-			path,
-			config.tls?.enabled,
-			connectionTimeout,
-			this._options.codec,
-			wsParams
-		);
+		return WsClientAdapter.create(config, this._options);
 	}
 }
 
