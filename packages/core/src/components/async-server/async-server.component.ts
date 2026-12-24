@@ -10,14 +10,19 @@
  * - waitMessage (strict): Error if message arrives before step starts
  *
  * Key features:
- * - Connection tracking via _connections Map
- * - Proxy connection pairs with ready Promise for backend connection
+ * - One queue for each connection and direction keeps the order of messages, also when a hook delays one
+ * - Links of a test case are its own and end with it
  * - Same connectionId propagated through proxy chain
- * - Default proxy behavior: forward as-is when no hook
+ * - A proxy sends every message on, unless a hook drops or answers it
  */
 
-import { checkAddress, checkTls, required } from "../../errors/checks";
+import { setTimeout as delay } from "node:timers/promises";
+import { checkAddress, checkTls, isObject, required } from "../../errors/checks";
+import { createError, createWarning, type TestWarning } from "../../errors/create-error";
+import { addPlace } from "../../errors/place";
+import type { ErrorDetails } from "../../errors/render";
 import { TesturioError } from "../../errors/testurio-error";
+import { withLimit } from "../../execution/time-limit";
 import type {
 	Address,
 	AsyncValidationOptions,
@@ -30,9 +35,9 @@ import type {
 } from "../../protocols/base";
 import { createDeferred, type Deferred, toError } from "../../utils";
 import type { AsyncSchemaInput, SchemaLike } from "../../validation";
-import { ValidationError } from "../../validation";
+import { describeComponent } from "../base/arguments";
 import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
-import { sleep, stampMetadata } from "../base/base.utils";
+import { stampMetadata } from "../base/base.utils";
 import {
 	checkAddressOrFunction,
 	checkComponentOptions,
@@ -40,36 +45,56 @@ import {
 	protocolCheck,
 	switchesCheck,
 } from "../base/component-options";
+import { formatAddress, isSameAddress } from "../base/component-roles";
+import {
+	checkEnvelope,
+	connectFailure,
+	describeEnding,
+	protocolFacts,
+	strictOrderError,
+	UnexpectedMessages,
+	unreadableMessage,
+} from "../base/connection-traffic";
 import type { HookDecision, StepContext } from "../base/dispatch.types";
 import { endingKey } from "../base/ending";
+import { ENDS_CHAIN } from "../base/handler-types";
 import type { Hook } from "../base/hook.types";
+import { typedMatcher } from "../base/hook-index";
+import { validatePayload } from "../base/payload-validation";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
 import { callUser } from "../base/user-function";
+import { stepLabel, stepOperation } from "../base/wait-message";
 import { AsyncServerStepBuilder } from "./async-server.step-builder";
 import type { ServerHandlerContext } from "./async-server.types";
+import { declaredLinks, Links, linkOf, usedLink } from "./links";
+import { ServerConnection } from "./server-connection";
 
-interface IncomingMessage {
-	type: string;
-	payload: unknown;
-}
+/** The client may be connected a moment before the server knows it (ms) */
+const LINK_LIMIT = 1000;
+const RECEIVER_LIMIT = 100;
+/** Time for the ends of the connections when the server stops (ms) */
+const STOP_LIMIT = 10;
 
-/**
- * Connection pair for proxy mode.
- * Links client connection to backend connection.
- */
-interface ConnectionPair {
-	client: IAsyncClientAdapter;
-	backend: IAsyncClientAdapter | undefined;
-	ready: Deferred<void>;
-	/** Events of the backend that are still handled; the end of the connection waits for them */
-	events: Set<Promise<void>>;
+/** The two directions of a connection, with the steps that take part in each */
+const DIRECTIONS = {
+	message: { steps: new Set(["onMessage", "waitMessage"]), schema: "clientMessage" },
+	event: { steps: new Set(["onEvent", "waitEvent"]), schema: "serverMessage" },
+};
+type Direction = keyof typeof DIRECTIONS;
+
+/** Proxies that run in this process, to find a ring that a function has closed */
+const runningProxies = new Set<RunningProxy>();
+
+interface RunningProxy {
+	readonly name: string;
+	getAddresses(): ComponentAddresses;
 }
 
 /**
  * Where a proxy connects to: one address, or a choice for each client connection.
  * The function receives the protocol context of the connection (as the matcher of
- * onConnection() does; undefined for WebSocket and TCP). A `DisconnectReason` instead of an address refuses the connection.
+ * onConnection() does; {} when the protocol has none). A `DisconnectReason` instead of an address refuses the connection.
  */
 export type ProxyTarget = Address | ((context: unknown) => ProxyRoute | Promise<ProxyRoute>);
 
@@ -80,14 +105,12 @@ export interface AsyncServerOptions<P extends IAsyncProtocol = IAsyncProtocol> {
 	listenAddress: Address;
 	/** Set for a proxy: the address of the backend, or a function that chooses it */
 	targetAddress?: ProxyTarget;
+	/** TLS of the server */
 	tls?: TlsConfig;
+	/** TLS of a proxy for its connection to the backend. Default: `tls` */
+	targetTls?: TlsConfig;
 	/** Control auto-validation behavior */
 	validation?: AsyncValidationOptions;
-}
-
-/** The message with the payload that the handlers made of it */
-function changedMessage({ type, payload }: Message, result: HookDecision<unknown>): Message {
-	return { type, payload: result.decision === "forward" ? result.message : payload };
 }
 
 export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends ServiceComponent<
@@ -98,29 +121,37 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private readonly _targetAddress?: ProxyTarget;
 	private _settledEndings: string[] = [];
 	private readonly _tls?: TlsConfig;
+	private readonly _targetTls?: TlsConfig;
 	private readonly _schema?: AsyncSchemaInput;
 	private readonly _validation?: AsyncValidationOptions;
 	private _serverAdapter?: IAsyncServerAdapter;
 
-	/** All client connections (mock and proxy modes) */
-	private _connections: Map<string, IAsyncClientAdapter> = new Map();
+	/** Connections whose end has not been handled yet, by their id and in the order of their arrival */
+	private readonly _connections = new Map<string, ServerConnection>();
+	private readonly _links: Links;
+	/** Connection of each onConnection() hook, by the id of the hook */
+	private readonly _linkedBy = new Map<string, ServerConnection>();
+	/** Changes when there may be a new hook for a connection */
+	private _connectionHooks = 0;
 
-	/** Connection pairs for proxy mode (clientConnId -> pair) */
-	private _connectionPairs: Map<string, ConnectionPair> = new Map();
+	/** Steps of the test cases, and those of init() (undefined) */
+	private readonly _declared = new Map<string | undefined, Step[]>();
+	/** Aborted at the end of the test case: what its hooks still do has no effect */
+	private readonly _ends = new Map<string | undefined, AbortController>();
+	private readonly _unexpected = new UnexpectedMessages();
+	private readonly _warnings = new Map<string | undefined, TestWarning[]>();
+	/** Hooks whose wait step runs now */
+	private readonly _waitingHooks = new Set<Hook>();
 
-	/** Link ID mapping: linkId → connectionId */
-	private _linkToConnection: Map<string, string> = new Map();
-
-	/** Reverse link mapping: connectionId → linkId */
-	private _connectionToLink: Map<string, string> = new Map();
-
-	/** Disconnect handlers: linkId → handler */
-	private _disconnectHandlers: Map<string, { handler: () => void; testCaseId?: string }> = new Map();
-
-	/** Consumed onConnection hooks (step IDs that have already linked) */
-	private _consumedConnectionHooks: Set<string> = new Set();
+	/** Test cases that register their hooks now, and those that have done so */
+	private readonly _registering = new Set<string>();
+	private readonly _registered = new Set<string>();
+	/** While hooks are registered, new connections wait for them behind this */
+	private _gate?: Deferred<void>;
 
 	readonly role: ComponentRole;
+	/** A message belongs to one test case */
+	protected override readonly exclusiveHooks = true;
 
 	constructor(name: string, options: AsyncServerOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
@@ -128,13 +159,16 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			listenAddress: required(checkAddress),
 			targetAddress: checkAddressOrFunction,
 			tls: checkedLater,
+			targetTls: checkedLater,
 			validation: switchesCheck("validateMessages", "validateEvents"),
 		});
 		super(name, options.protocol);
 		this.role = options.targetAddress ? "proxy" : "server";
+		this._links = new Links(name);
 		this._listenAddress = options.listenAddress;
 		this._targetAddress = options.targetAddress;
 		this._tls = checkTls(options.tls, { ...this.place(), server: true });
+		this._targetTls = checkTls(options.targetTls ?? options.tls, this.place());
 		this._schema = options.protocol.schema as AsyncSchemaInput | undefined;
 		this._validation = options.validation;
 	}
@@ -144,17 +178,30 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	createStepBuilder(context: ITestCaseContext): AsyncServerStepBuilder<P> {
-		return new AsyncServerStepBuilder<P>(context, this);
+		const { phase, testCaseId, testCaseName } = context;
+		this._unexpected.use(testCaseId);
+		const steps = this._declared.get(testCaseId) ?? [];
+		this._declared.set(testCaseId, steps);
+		const registerStep = (step: Step) => {
+			steps.push(step);
+			context.registerStep(step);
+		};
+		return new AsyncServerStepBuilder<P>({ phase, testCaseId, testCaseName, registerStep }, this);
 	}
 
 	get isProxy(): boolean {
 		return this._targetAddress !== undefined;
 	}
 
+	/** Address on which the server listens. With port 0 it is known after the start, if the protocol tells it. */
+	get address(): Address | undefined {
+		return this._serverAdapter?.address ?? (this._listenAddress.port === 0 ? undefined : this._listenAddress);
+	}
+
 	/** A target that a function chooses for each connection is not known here */
 	getAddresses(): ComponentAddresses {
 		const target = typeof this._targetAddress === "function" ? undefined : this._targetAddress;
-		return { listen: this._listenAddress, target };
+		return { listen: this.address ?? this._listenAddress, target };
 	}
 
 	get validationOptions(): AsyncValidationOptions | undefined {
@@ -166,46 +213,83 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	// =========================================================================
 
 	async registerHook(step: Step): Promise<Hook> {
-		const withPending =
-			step.type === "waitMessage" ||
-			step.type === "waitConnection" ||
-			step.type === "waitDisconnect" ||
-			step.type === "waitEvent";
-		return super.registerHook(step, withPending);
+		const { testCaseId, type } = step;
+		this._unexpected.hooksOf(testCaseId);
+		if (!this._ends.has(testCaseId)) this._ends.set(testCaseId, new AbortController());
+		if (testCaseId !== undefined && !this._registered.has(testCaseId)) this.closeGate(testCaseId);
+		if (type === "onConnection") this._connectionHooks++;
+		return super.registerHook(step, step.mode === "wait");
 	}
 
-	// =========================================================================
-	// Link Management
-	// =========================================================================
-
-	/**
-	 * Link a connection to a string identifier.
-	 * Called by link() handler execution.
-	 */
-	linkConnection(connectionId: string, linkId: string): void {
-		this._linkToConnection.set(linkId, connectionId);
-		this._connectionToLink.set(connectionId, linkId);
+	/** Hold new connections until their hooks exist, unless another test case would have to wait as well */
+	private closeGate(testCaseId: string): void {
+		this._registering.add(testCaseId);
+		if (this._registered.size === 0) this._gate ??= createDeferred();
 	}
 
-	/**
-	 * Get connectionId for a link ID.
-	 */
-	getConnectionId(linkId: string): string | undefined {
-		return this._linkToConnection.get(linkId);
+	private openGate(): void {
+		this._gate?.resolve();
+		this._gate = undefined;
 	}
 
-	/**
-	 * Get link ID for a connectionId.
-	 */
-	getLinkId(connectionId: string): string | undefined {
-		return this._connectionToLink.get(connectionId);
+	private noteRegistered(testCaseId: string | undefined): void {
+		if (testCaseId === undefined || this._registered.has(testCaseId)) return;
+		this._registering.delete(testCaseId);
+		this._registered.add(testCaseId);
+		this.openGate();
 	}
 
-	/**
-	 * Register a disconnect handler for a linked connection.
-	 */
-	registerDisconnectHandler(linkId: string, handler: () => void, testCaseId?: string): void {
-		this._disconnectHandlers.set(linkId, { handler, testCaseId });
+	async afterHooksRegistered(testCaseId: string): Promise<void> {
+		this.checkLinks(testCaseId);
+		this.noteRegistered(testCaseId);
+	}
+
+	/** A name that no step gives to a connection is a mistake, and would only be found by a timeout */
+	private checkLinks(testCaseId: string): void {
+		const links = this.linksOf(testCaseId);
+		for (const step of this._declared.get(testCaseId) ?? []) {
+			const linkId = usedLink(step);
+			if (linkId === undefined || links.has(linkId)) continue;
+			throw addPlace(this._links.unknown(linkId, links), {
+				testCase: step.testCaseName,
+				stepName: stepLabel(step),
+				componentType: this.kind,
+				component: this.name,
+			});
+		}
+	}
+
+	private linksOf(testCaseId: string | undefined): Set<string> {
+		const steps = [...(this._declared.get(undefined) ?? []), ...(this._declared.get(testCaseId) ?? [])];
+		return new Set(steps.flatMap(declaredLinks));
+	}
+
+	clearHooks(testCaseId?: string): void {
+		this._unexpected.end(testCaseId);
+		if (testCaseId === undefined) {
+			for (const end of this._ends.values()) end.abort();
+			const states = [this._ends, this._declared, this._warnings, this._links, this._linkedBy];
+			for (const state of [...states, this._registering, this._registered]) state.clear();
+		} else {
+			this._ends.get(testCaseId)?.abort();
+			for (const state of [this._ends, this._declared, this._warnings, this._links]) state.delete(testCaseId);
+			for (const ids of [this._registering, this._registered]) ids.delete(testCaseId);
+			for (const hook of this.hooks) if (hook.testCaseId === testCaseId) this._linkedBy.delete(hook.id);
+			for (const connection of this._connections.values()) {
+				if (connection.owner === testCaseId) connection.owner = undefined;
+			}
+		}
+		if (this._registering.size === 0) this.openGate();
+		super.clearHooks(testCaseId);
+	}
+
+	getWarnings(testCaseId: string): readonly TestWarning[] {
+		return [...this._unexpected.warnings(testCaseId, this.place()), ...(this._warnings.get(testCaseId) ?? [])];
+	}
+
+	/** @internal */
+	describeWait(step: Step, steps?: readonly Step[]): ErrorDetails | undefined {
+		return this._unexpected.explain(super.describeWait(step, steps), stepOperation(step));
 	}
 
 	// =========================================================================
@@ -213,24 +297,28 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	// =========================================================================
 
 	async executeStep(step: Step, context?: StepContext): Promise<void> {
+		// The steps of after() run also when the registration has failed
+		this.noteRegistered(step.testCaseId);
 		switch (step.type) {
 			case "onMessage":
 			case "onEvent":
 			case "onConnection":
 			case "onDisconnect":
+			case "onBackendDisconnect":
 				// Hook steps are no-op - triggered by incoming messages/events/connections
 				break;
-			case "onBackendDisconnect":
-				if (!this.isProxy) throw new Error(`onBackendDisconnect() needs a proxy: ${this.name} has no targetAddress`);
-				break;
 			case "waitMessage":
-				return this.executeWaitMessage(step, context);
+				await this.executeWait(step, "onMessage", context);
+				break;
+			case "waitEvent":
+				await this.executeWait(step, "onEvent", context);
+				break;
 			case "waitConnection":
 				return this.executeWaitConnection(step, context);
 			case "waitDisconnect":
-				return this.executeWaitDisconnect(step, context);
-			case "waitEvent":
-				return this.executeWaitEvent(step, context);
+				await this.executeWait(step, "onDisconnect", context);
+				await this.executeHandlers(step, undefined);
+				break;
 			case "sendEvent":
 				return this.executeSendEvent(step);
 			case "broadcast":
@@ -242,124 +330,58 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		}
 	}
 
-	private async executeWaitMessage(step: Step, context?: StepContext): Promise<void> {
-		const params = step.params as {
-			messageType: string;
-			matcher?: (payload: unknown) => boolean;
-			timeout?: number;
-		};
-		const timeout = params.timeout ?? 5000;
-
+	/**
+	 * Wait for the hook of a step. The handlers of a message have run then, those of other waits run in the step.
+	 *
+	 * @param alternative - Step that accepts at any time what this one waits for
+	 */
+	private async executeWait(step: Step, alternative: string, context?: StepContext): Promise<unknown> {
+		const { timeout = 5000, matcher } = step.params as { timeout?: number; matcher?: unknown };
 		const hook = this.hookOf(step);
 
 		// Strict ordering check — only when no matcher is provided.
 		// With a matcher, pre-resolved hooks are expected (batch send + filtered wait pattern).
-		if (hook.resolved && !params.matcher) {
-			throw new Error(
-				`Strict ordering violation: Message arrived before waitMessage started. ` +
-					`Step: ${step.id}, messageType: ${params.messageType}. ` +
-					`Use onMessage() if ordering doesn't matter, or add a matcher for filtered wait.`
-			);
+		if (hook.resolved && !matcher) throw strictOrderError(hook, this.place(), alternative);
+
+		const linkId = linkOf(step.params);
+		const connection = linkId === undefined ? undefined : this._links.get(linkId, step.testCaseId);
+		// A message that has arrived, or the error that it caused, comes first
+		if (connection?.isDone && !hook.taken) {
+			await Promise.race([hook.pending?.promise, Promise.reject(this.notConnected(step, connection))]);
 		}
 
+		this._waitingHooks.add(hook);
 		try {
-			// Wait for handleIncomingMessage to resolve (after executing handlers).
-			// Metadata was already stamped on the step inside handleIncomingMessage.
-			await this.awaitHook(hook, timeout, context);
+			return await this.awaitHook(hook, timeout, context);
 		} finally {
-			if (!hook.persistent) {
-				this.removeHook(hook.id);
-			}
+			this._waitingHooks.delete(hook);
+			if (!hook.persistent) this.removeHook(hook.id);
 		}
 	}
 
 	private async executeWaitConnection(step: Step, context?: StepContext): Promise<void> {
-		const params = step.params as {
-			linkId: string;
-			matcher?: (protocolContext: unknown) => boolean;
-			timeout?: number;
-		};
-		const timeout = params.timeout ?? 5000;
-
 		const hook = this.hookOf(step);
-
-		// Strict ordering check for waitConnection
-		if (hook.resolved) {
-			throw new Error(
-				`Strict ordering violation: Connection arrived before waitConnection started. ` +
-					`Step: ${step.id}, linkId: ${params.linkId}. ` +
-					`Use onConnection() if ordering doesn't matter.`
-			);
-		}
-
+		// Every connection that arrives in time has a hook with a matcher, so this one is strict with it as well
+		if (hook.resolved) throw strictOrderError(hook, this.place(), "onConnection");
+		let connection: unknown;
 		try {
-			// Wait for handleNewConnection to resolve (after linking)
-			await this.awaitHook(hook, timeout, context);
-		} finally {
-			if (!hook.persistent) {
-				this.removeHook(hook.id);
-			}
+			connection = await this.executeWait(step, "onConnection", context);
+		} catch (error) {
+			const older = this.findOlderConnection(hook);
+			const isTimeout = error instanceof TesturioError && error.code === "ERR_WAIT_TIMEOUT";
+			if (!isTimeout || !older) throw error;
+			throw strictOrderError({ ...hook, takenAt: older.arrivedAt }, this.place(), "onConnection");
+		}
+		if (connection instanceof ServerConnection) {
+			await this.executeHandlers(step, connection.context, { connectionId: connection.adapter.id });
 		}
 	}
 
-	private async executeWaitDisconnect(step: Step, context?: StepContext): Promise<void> {
-		const params = step.params as {
-			linkId: string;
-			timeout?: number;
-		};
-		const timeout = params.timeout ?? 5000;
-
-		const hook = this.hookOf(step);
-
-		// Strict ordering check for waitDisconnect
-		if (hook.resolved) {
-			throw new Error(
-				`Strict ordering violation: Disconnect happened before waitDisconnect started. ` +
-					`Step: ${step.id}, linkId: ${params.linkId}. ` +
-					`Use onDisconnect() if ordering doesn't matter.`
-			);
-		}
-
-		try {
-			// Wait for disconnect handler to resolve
-			await this.awaitHook(hook, timeout, context);
-
-			// Execute handlers (e.g., assert)
-			await this.executeHandlers(step, undefined);
-		} finally {
-			if (!hook.persistent) {
-				this.removeHook(hook.id);
-			}
-		}
-	}
-
-	private async executeWaitEvent(step: Step, context?: StepContext): Promise<void> {
-		const params = step.params as {
-			eventType: string;
-			matcher?: (payload: unknown) => boolean;
-			timeout?: number;
-		};
-		const timeout = params.timeout ?? 5000;
-
-		const hook = this.hookOf(step);
-
-		// Strict ordering check — only when no matcher is provided.
-		// With a matcher, pre-resolved hooks are expected (batch send + filtered wait pattern).
-		if (hook.resolved && !params.matcher) {
-			throw new Error(
-				`Strict ordering violation: Event arrived before waitEvent started. ` +
-					`Step: ${step.id}, eventType: ${params.eventType}. ` +
-					`Use onEvent() if ordering doesn't matter, or add a matcher for filtered wait.`
-			);
-		}
-
-		try {
-			await this.awaitHook(hook, timeout, context);
-		} finally {
-			if (!hook.persistent) {
-				this.removeHook(hook.id);
-			}
-		}
+	/** One that the test case would have taken, but which was open before it began */
+	private findOlderConnection(hook: Hook): ServerConnection | undefined {
+		return [...this._connections.values()].find(
+			(connection) => connection.isOpen && connection.owner === undefined && this.acceptsConnection(hook, connection)
+		);
 	}
 
 	private async executeSendEvent(step: Step): Promise<void> {
@@ -368,420 +390,372 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			eventType: string;
 			payload: ValueOrFactory<unknown>;
 		};
-
-		const payload = await this.resolve(step, params.payload);
-		stampMetadata(step, { message: payload });
-
-		// Auto-validate outgoing event
-		if (this._validation?.validateEvents !== false) {
-			this.autoValidate(params.eventType, "serverMessage", payload);
-		}
-
-		const message: Message = {
-			type: params.eventType,
-			payload,
-		};
-
-		// Resolve linkId to connectionId
-		const connectionId = this.getConnectionId(params.linkId);
-		if (!connectionId) {
-			throw new Error(`Link ID "${params.linkId}" is not linked to any connection`);
-		}
-
-		const connection = this._connections.get(connectionId);
-		if (!connection) {
-			throw new Error(`Connection for link ID "${params.linkId}" not found`);
-		}
-		await connection.send(message);
+		const message = await this.resolveEvent(step, params.eventType, params.payload);
+		const connection = await this.linkedConnection(step, params.linkId);
+		if (!connection.isOpen) throw this.notConnected(step, connection);
+		await connection.adapter.send(message);
 	}
 
 	private async executeBroadcast(step: Step): Promise<void> {
-		const params = step.params as {
-			eventType: string;
-			payload: ValueOrFactory<unknown>;
+		const { eventType, payload } = step.params as { eventType: string; payload: ValueOrFactory<unknown> };
+		const message = await this.resolveEvent(step, eventType, payload);
+		const findOpen = () => {
+			const open = [...this._connections.values()].filter((connection) => connection.isOpen);
+			return open.length > 0 ? open : undefined;
 		};
+		const connections = (await this._links.wait(findOpen, RECEIVER_LIMIT)) ?? [];
+		if (connections.length === 0) {
+			const details = { ...this.place(), method: step.type, operation: eventType };
+			const warnings = this._warnings.get(step.testCaseId) ?? [];
+			this._warnings.set(step.testCaseId, [...warnings, createWarning("WARN_NO_RECEIVER", details)]);
+		}
+		await Promise.all(connections.map((connection) => this.sendToClient(connection, message)));
+	}
 
-		const payload = await this.resolve(step, params.payload);
+	/** The event of a step. It must match its schema. */
+	private async resolveEvent(step: Step, type: string, value: ValueOrFactory<unknown>): Promise<Message> {
+		const payload = await this.resolve(step, value);
 		stampMetadata(step, { message: payload });
-
-		// Auto-validate outgoing broadcast
-		if (this._validation?.validateEvents !== false) {
-			this.autoValidate(params.eventType, "serverMessage", payload);
-		}
-
-		const message: Message = {
-			type: params.eventType,
-			payload,
-		};
-
-		// Send to all connections
-		const sendPromises: Promise<void>[] = [];
-		for (const connection of this._connections.values()) {
-			sendPromises.push(connection.send(message));
-		}
-		await Promise.all(sendPromises);
+		if (this._validation?.validateEvents !== false) this.autoValidate(type, "serverMessage", payload);
+		return { type, payload };
 	}
 
 	private async executeDisconnect(step: Step): Promise<void> {
-		const params = step.params as { linkId: string; reason?: DisconnectReason };
+		const { linkId, reason } = step.params as { linkId: string; reason?: DisconnectReason };
+		const connection = await this.linkedConnection(step, linkId);
+		if (!connection.isOpen) return;
 
-		const connectionId = this.getConnectionId(params.linkId);
-		if (!connectionId) {
-			throw new Error(`Link ID "${params.linkId}" is not linked to any connection`);
+		// Close triggers onClose handler which handles cleanup and disconnect callbacks
+		this.noteSettledEnding(reason);
+		await connection.close(reason);
+	}
+
+	/** Its hooks for the end of a connection run when the other side has confirmed that end */
+	runningHandlers(testCaseId: string): ReadonlyArray<Promise<unknown>> {
+		const ending = [...this._connections.values()].flatMap(({ owner, closing }) =>
+			closing && (owner === undefined || owner === testCaseId) ? [closing] : []
+		);
+		return [...super.runningHandlers(testCaseId), ...ending];
+	}
+
+	/** The connection with this name, which may arrive only now or have ended */
+	private async linkedConnection(step: Step, linkId: string): Promise<ServerConnection> {
+		const { testCaseId } = step;
+		const find = () => this._links.get(linkId, testCaseId);
+		const findOpen = () => {
+			const connection = find();
+			return connection?.isOpen ? connection : undefined;
+		};
+		if (!find()) for (const connection of this._connections.values()) this.offer(connection, testCaseId);
+		// A client may just have connected again
+		const connection = (await this._links.wait(findOpen, find() ? RECEIVER_LIMIT : LINK_LIMIT)) ?? find();
+		if (!connection) throw this._links.unknown(linkId, this.linksOf(testCaseId));
+		return connection;
+	}
+
+	private notConnected(step: Step, { ending }: ServerConnection): Error {
+		return createError("ERR_NOT_CONNECTED", {
+			...this.place(),
+			method: step.type,
+			operation: stepOperation(step),
+			ending: `; "${linkOf(step.params)}" has ended: ${ending ?? "this side closed it"}`,
+		});
+	}
+
+	// =========================================================================
+	// Connections
+	// =========================================================================
+
+	private handleNewConnection(adapter: IAsyncClientAdapter): void {
+		const report = (error: unknown) => this.trackUnhandledError(toError(error));
+		const connection = new ServerConnection(adapter, new Set(this._unexpected.testCaseIds), report);
+		this._connections.set(adapter.id, connection);
+
+		const gate = this._gate?.promise;
+		if (gate) {
+			connection.events.add(() => gate);
+			connection.messages.add(() => gate);
+			connection.messages.add(() => this.admit(connection));
+		} else {
+			this.admit(connection);
 		}
 
-		const connection = this._connections.get(connectionId);
-		if (connection) {
-			// Close triggers onClose handler which handles cleanup and disconnect callbacks
-			this.noteSettledEnding(params.reason);
-			await connection.close(params.reason);
+		adapter.onMessage((message) => {
+			connection.messages.add(() => this.handleClientMessage(message, connection));
+		});
+		adapter.onClose((reason = {}) => {
+			connection.ending ??= describeEnding(reason);
+			// Behind the messages that have arrived before
+			connection.messages.add(() => this.handleConnectionClosed(connection, reason));
+		});
+		adapter.onError((error) => this.handleConnectionError(error));
+
+		if (this._targetAddress) connection.backend = this.connectBackend(connection, this._targetAddress);
+	}
+
+	private handleConnectionError(error: Error): void {
+		this.trackUnhandledError(error instanceof TesturioError ? error.withPlace(this.place()) : error);
+		const unreadable = unreadableMessage(error);
+		if (unreadable) this.noteUnmatched(unreadable);
+	}
+
+	/** Give a new connection to one onConnection() hook and to one waitConnection() step */
+	private admit(connection: ServerConnection): void {
+		connection.offeredAt = this._connectionHooks;
+		this._links.noteChange();
+		const hooks = this.connectionHooks().filter((hook) => !hook.taken);
+		if (hooks.length === 0) return;
+
+		const accepted = hooks.filter((hook) => this.acceptsConnection(hook, connection));
+		const free = accepted.filter((hook) => !this._linkedBy.get(hook.id)?.isOpen);
+		// One that has had a connection before comes after those that wait for their first
+		const unused = free.filter((hook) => !this._linkedBy.has(hook.id));
+		if (free.length > 0) {
+			this.linkTo(connection, unused.length > 0 ? unused : free);
+		} else if (accepted.length > 0) {
+			const [{ step, testCaseId }] = accepted;
+			this.trackUnhandledError(this._links.duplicate(linkOf(step.params) ?? ""), testCaseId);
+		} else {
+			this._unexpected.note("connection", "", hooks);
 		}
+	}
+
+	/**
+	 * Give a connection from before the test case to its onConnection() hooks. This happens when the
+	 * connection is needed: a new one shall get the name first.
+	 *
+	 * @param testCaseId - The test case that needs it, when that is known
+	 */
+	private offer(connection: ServerConnection, testCaseId?: string): void {
+		if (connection.offeredAt === this._connectionHooks || !connection.isOpen) return;
+		if (testCaseId === undefined) connection.offeredAt = this._connectionHooks;
+		if (connection.owner !== undefined) return;
+
+		const others = [...connection.arrivedIn].filter((id) => this._unexpected.testCaseIds.has(id));
+		const free = this.connectionHooks().filter(
+			(hook) =>
+				!hook.pending &&
+				!this._linkedBy.get(hook.id)?.isOpen &&
+				(testCaseId === undefined || hook.testCaseId === testCaseId) &&
+				// It belongs to a test case that still runs
+				others.every((id) => id === hook.testCaseId) &&
+				this.acceptsConnection(hook, connection)
+		);
+		if (free.length > 0) this.linkTo(connection, free);
+	}
+
+	/** Those of the test cases first, so that they can replace the ones of init() */
+	private connectionHooks(): Hook[] {
+		const hooks = [...this.hooks].filter(({ step }) => step.type === "onConnection" || step.type === "waitConnection");
+		return [...hooks.filter((hook) => !hook.persistent), ...hooks.filter((hook) => hook.persistent)];
+	}
+
+	private acceptsConnection(hook: Hook, { context }: ServerConnection): boolean {
+		const { matcher } = hook.step.params as { matcher?: (context: unknown) => boolean };
+		return !matcher || this.acceptedBy(hook, matcher, context);
+	}
+
+	private linkTo(connection: ServerConnection, hooks: readonly Hook[]): void {
+		const [first] = hooks;
+		const other = hooks.find((hook) => !hook.persistent && hook.testCaseId !== first.testCaseId);
+		if (other) {
+			this.reportConnectionOverlap(first, other);
+			return;
+		}
+		for (const hook of [hooks.find(({ pending }) => !pending), hooks.find(({ pending }) => pending)]) {
+			if (!hook) continue;
+			try {
+				this._links.set(linkOf(hook.step.params) ?? "", hook.testCaseId, connection);
+			} catch (error) {
+				this.trackUnhandledError(toError(error), hook.testCaseId);
+				continue;
+			}
+			hook.callCount = (hook.callCount ?? 0) + 1;
+			this._linkedBy.set(hook.id, connection);
+			this.resolveHook(hook, connection);
+		}
+	}
+
+	private reportConnectionOverlap(first: Hook, second: Hook): void {
+		const error = createError("ERR_OVERLAPPING_MOCK", {
+			...this.place(),
+			testCaseA: first.step.testCaseName ?? first.testCaseId,
+			testCaseB: second.step.testCaseName ?? second.testCaseId,
+			kind: "connection",
+			operation: linkOf(first.step.params),
+			stepA: stepLabel(first.step),
+			stepB: stepLabel(second.step),
+		});
+		for (const hook of [first, second]) {
+			this.trackUnhandledError(error, hook.testCaseId);
+			if (hook.pending) this.rejectHook(hook, error);
+		}
+	}
+
+	/** Called when all messages of the client have been handled */
+	private handleConnectionClosed(connection: ServerConnection, reason: DisconnectReason): void {
+		this.offer(connection);
+		connection.isDone = true;
+		this._connections.delete(connection.adapter.id);
+
+		const isLinked = ({ step, testCaseId }: Hook) => {
+			const linkId = linkOf(step.params);
+			return linkId !== undefined && this._links.get(linkId, testCaseId) === connection;
+		};
+		const ended = [...this.hooks].filter((hook) => /Disconnect$/.test(hook.step.type) && isLinked(hook));
+		for (const hook of ended) {
+			hook.callCount = (hook.callCount ?? 0) + 1;
+			// Nothing is waited for here: a handler may take its time
+			if (hook.pending) this.resolveHook(hook, undefined);
+			else this.executeHandlers(hook.step, undefined).catch((error) => this.reportOf(hook, error));
+		}
+		if (ended.length === 0) this.noteUnmatched("end of the connection");
+
+		for (const hook of this._waitingHooks) {
+			if (!hook.taken && isLinked(hook)) this.rejectHook(hook, this.connectionClosed(hook.step, reason));
+		}
+
+		// In proxy mode, close backend connection
+		connection.backend.then((backend) => backend?.close()).catch(() => {});
+		connection.done.resolve();
+	}
+
+	private reportOf({ testCaseId }: Hook, error: unknown): void {
+		this.trackUnhandledError(toError(error), testCaseId);
+	}
+
+	private connectionClosed(step: Step, reason: DisconnectReason): Error {
+		const { awaited, arrived } = this.describeWait(step) ?? {};
+		const details = { ...this.place(), awaited, reason: describeEnding(reason), arrived };
+		return createError("ERR_CONNECTION_CLOSED", details, { cause: reason.error });
 	}
 
 	// =========================================================================
 	// Message Handling
 	// =========================================================================
 
+	private async handleClientMessage(value: unknown, connection: ServerConnection): Promise<void> {
+		const message = await this.receive("message", value, connection);
+		if (message && this.isProxy) await this.sendToBackend(connection, message);
+	}
+
+	private async handleBackendEvent(value: unknown, connection: ServerConnection): Promise<void> {
+		const message = await this.receive("event", value, connection);
+		if (message) await this.sendToClient(connection, message);
+	}
+
 	/**
-	 * Handle incoming message from client.
-	 * Called by connection.onMessage callback.
+	 * Give a message to its hooks.
+	 *
+	 * @returns What a proxy sends on: also when a check has failed, so that the other side does not wait.
+	 *   undefined when a hook has dropped or answered it, or when its test case has ended.
 	 */
-	private async handleIncomingMessage(message: Message, connection: IAsyncClientAdapter): Promise<void> {
-		// Auto-validate incoming client message
-		if (this._validation?.validateMessages !== false) {
-			this.autoValidate(message.type, "clientMessage", message.payload);
-		}
-
-		const incomingMessage: IncomingMessage = {
-			type: message.type,
-			payload: message.payload,
-		};
-
-		// Use connection-aware hook matching to support connectionId filtering
-		const hook = this.findMatchingHookWithConnection(incomingMessage, connection.id);
-
-		// Default proxy behavior: forward as-is when no hook
-		if (!hook && this.isProxy) {
-			await this.forwardMessageToBackend(message, connection.id);
-			return;
-		}
-
-		if (!hook) {
-			this.noteUnmatched(message.type);
-			return;
-		}
-
-		const step = hook.step;
-		if (!step) {
-			return;
-		}
-
-		const isWaitStep = step.type === "waitMessage";
-		const context: ServerHandlerContext = { connectionId: connection.id };
-
-		// Stamp incoming message payload before handlers run so it's visible
-		// even if a handler throws.
-		stampMetadata(step, { message: message.payload });
-
+	private async receive(
+		direction: Direction,
+		value: unknown,
+		connection: ServerConnection
+	): Promise<Message | undefined> {
 		try {
-			const result = await this.executeHandlers(step, message.payload, context);
-
-			// If linkId param is set, link the connection
-			const params = step.params as { linkId?: string } | undefined;
-			if (params?.linkId) {
-				this.linkConnection(connection.id, params.linkId);
-			}
-
-			// Notify wait step that handling is complete
-			if (isWaitStep) {
-				this.resolveHook(hook, undefined);
-			}
-
-			if (result.decision === "drop") {
-				return;
-			}
-
-			// In proxy mode, forward to backend if proxy() handler was used
-			if (this.isProxy && this.hasProxyHandler(step)) {
-				await this.forwardMessageToBackend(changedMessage(message, result), connection.id);
-			}
+			checkEnvelope(value, this.protocol, this.place());
 		} catch (error) {
-			// Notify wait step of error
-			if (isWaitStep) {
-				this.rejectHook(hook, toError(error));
+			this.handleConnectionError(toError(error));
+			return undefined;
+		}
+		const { type, payload } = value;
+		this.offer(connection);
+		const accepts = (hook: Hook) => this.belongsTo(hook, direction, connection);
+
+		if (direction === "message" && this._validation?.validateMessages !== false) {
+			try {
+				this.autoValidate(type, DIRECTIONS[direction].schema, payload);
+			} catch (error) {
+				this.handleInvalidMessage(value, toError(error), accepts);
+				return value;
 			}
-			this.trackUnhandledError(toError(error), hook.testCaseId);
-		}
-	}
-
-	/**
-	 * Handle event from backend (proxy mode).
-	 * Called by backend connection.onMessage callback.
-	 */
-	private async handleBackendEvent(message: Message, clientConnectionId: string): Promise<void> {
-		const eventMessage: IncomingMessage = {
-			type: message.type,
-			payload: message.payload,
-		};
-
-		// Use connection-aware hook matching to support connectionId filtering
-		const hook = this.findMatchingHookWithConnection(eventMessage, clientConnectionId);
-
-		// Get the client connection
-		const pair = this._connectionPairs.get(clientConnectionId);
-		if (!pair) {
-			return;
 		}
 
-		// Default proxy behavior: forward as-is when no hook
-		if (!hook) {
-			await pair.client.send(message);
-			return;
+		const dispatch = this.dispatch({ type, payload }, { proxy: this.isProxy, accepts });
+		if (dispatch.overlap) return value;
+		const [first] = dispatch.hooks;
+		if (!first) {
+			if (!this.isProxy) this._unexpected.note(direction, type, this.hooks.candidates(type), connection.owner);
+			return value;
 		}
 
-		const step = hook.step;
-		if (!step) {
-			await pair.client.send(message);
-			return;
-		}
-
-		const isWaitStep = step.type === "waitEvent";
-		const context: ServerHandlerContext = { connectionId: clientConnectionId };
-
+		// Stamp the payload before the handlers run, so that it is visible even if one throws
+		for (const { step } of dispatch.hooks) stampMetadata(step, { message: payload });
+		const context: ServerHandlerContext = { connectionId: connection.adapter.id };
+		const end = this._ends.get(first.testCaseId)?.signal;
 		try {
-			const result = await this.executeHandlers(step, message.payload, context);
-
-			// Notify wait step that handling is complete
-			if (isWaitStep) {
-				this.resolveHook(hook, undefined);
-			}
-
-			if (result.decision === "drop") {
-				return;
-			}
-
-			// Forward transformed event to client
-			await pair.client.send(changedMessage(message, result));
+			const work = this.runHooks(dispatch, payload, { context, runWait: true });
+			const result = await untilAborted(work, end);
+			return result && messageOf(value, result);
 		} catch (error) {
-			// Notify wait step of error
-			if (isWaitStep) {
-				this.rejectHook(hook, toError(error));
-			}
-			this.trackUnhandledError(toError(error), hook.testCaseId);
+			const { deciding } = dispatch;
+			if (end?.aborted || !deciding) return undefined;
+			this.reportOf(deciding, error);
+			return deciding.step.handlers.some((handler) => ENDS_CHAIN.has(handler.type)) ? undefined : value;
 		}
 	}
 
-	/**
-	 * Forward message to backend (proxy mode).
-	 * Waits for backend connection to be ready before forwarding.
-	 */
-	private async forwardMessageToBackend(message: Message, clientConnectionId: string): Promise<void> {
-		const pair = this._connectionPairs.get(clientConnectionId);
-		if (!pair) {
-			throw new Error(`No connection pair found for ${clientConnectionId}`);
-		}
-
-		// Wait for backend connection to be ready
-		await pair.ready.promise;
-
-		// Forward message (backend is guaranteed to be set after ready resolves)
-		if (!pair.backend) {
-			throw new Error(`Backend connection not available for ${clientConnectionId}`);
-		}
-		await pair.backend.send(message);
+	/** Whether a hook may see the messages of a connection */
+	private belongsTo({ step, testCaseId }: Hook, direction: Direction, connection: ServerConnection): boolean {
+		if (!DIRECTIONS[direction].steps.has(step.type)) return false;
+		if (testCaseId !== undefined && connection.owner !== undefined && testCaseId !== connection.owner) return false;
+		const linkId = linkOf(step.params);
+		return linkId === undefined || this._links.get(linkId, testCaseId) === connection;
 	}
 
-	/**
-	 * Check if step has a proxy() handler.
-	 */
-	private hasProxyHandler(step: Step): boolean {
-		return step.handlers.some((h) => h.type === "proxy");
+	/** The wait step for this message fails at once; without one the error belongs to all test cases */
+	private handleInvalidMessage(message: Message, error: Error, accepts: (hook: Hook) => boolean): void {
+		for (const hook of this.hooks.candidates(message.type)) {
+			if (!hook.pending || hook.taken || !accepts(hook) || !this.matches(hook, message)) continue;
+			this.rejectHook(hook, error);
+			return;
+		}
+		this.trackUnhandledError(error);
+		this.noteUnmatched(message.type, undefined, message.payload);
+	}
+
+	/** Messages for a client that has just left are lost, as in every network */
+	private async sendToClient({ adapter, ending }: ServerConnection, message: Message): Promise<void> {
+		try {
+			await adapter.send(message);
+		} catch (error) {
+			if (ending !== undefined || !adapter.isConnected) return;
+			throw error instanceof TesturioError ? error.withPlace(this.place()) : error;
+		}
+	}
+
+	private async sendToBackend(connection: ServerConnection, message: Message): Promise<void> {
+		// Without a backend the reason was reported already
+		const backend = await connection.backend;
+		if (!backend) return;
+		try {
+			await backend.send(message);
+		} catch (error) {
+			// Its end is reported on its own
+			if (!backend.isConnected) return;
+			if (error instanceof TesturioError) throw error.withPlace(this.place());
+			throw this.upstreamError(formatAddress(this.getAddresses().target), message.type, error);
+		}
 	}
 
 	// =========================================================================
 	// Hook Matching
 	// =========================================================================
 
-	/**
-	 * Find matching hook with linkId filtering.
-	 * If a hook specifies linkId, only messages from that linked connection will match.
-	 */
-	private findMatchingHookWithConnection(
-		message: unknown,
-		connectionId: string
-	): ReturnType<typeof this.findMatchingHook> {
-		for (const hook of this.hooks) {
-			if (hook.resolved) continue;
-			// Check linkId filter if specified in step params
-			const params = hook.step?.params as { linkId?: string } | undefined;
-			if (params?.linkId) {
-				// Get the connectionId for this linkId
-				const linkedConnId = this.getConnectionId(params.linkId);
-
-				if (linkedConnId !== connectionId) {
-					// Skip this hook - linkId doesn't match this connection
-					continue;
-				}
-			}
-
-			if (this.matches(hook, message)) {
-				hook.callCount = (hook.callCount ?? 0) + 1;
-				return hook;
-			}
-		}
-		return null;
-	}
-
-	/**
-	 * Find hooks of a specific type (for connection hooks).
-	 */
-	private findHooksByType(stepType: string): ReturnType<typeof this.findMatchingHook>[] {
-		const matches: ReturnType<typeof this.findMatchingHook>[] = [];
-		for (const hook of this.hooks) {
-			if (hook.step?.type === stepType) {
-				matches.push(hook);
-			}
-		}
-		return matches;
-	}
-
-	/**
-	 * Execute connection hook handlers.
-	 * Used for onConnection and onDisconnect hooks.
-	 *
-	 * @param stepType - "onConnection" or "onDisconnect"
-	 * @param connectionId - Internal connection ID (for linking)
-	 * @param protocolContext - Protocol-specific context (passed to matchers/handlers)
-	 */
-	private async executeConnectionHooks(
-		stepType: string,
-		connectionId: string,
-		protocolContext: unknown
-	): Promise<void> {
-		const hooks = this.findHooksByType(stepType);
-
-		for (const hook of hooks) {
-			if (!hook?.step) continue;
-
-			const stepId = hook.step.id;
-
-			// For onConnection hooks, skip if already consumed (order-based linking)
-			if (stepType === "onConnection" && this._consumedConnectionHooks.has(stepId)) {
-				continue;
-			}
-
-			// Check matcher if specified (receives only protocol context)
-			const params = hook.step.params as { matcher?: (ctx: unknown) => boolean; linkId?: string } | undefined;
-			if (params?.matcher && !this.acceptedBy(hook, params.matcher, protocolContext)) {
-				continue;
-			}
-
-			// If linkId param is set (for onConnection), link the connection and mark as consumed
-			if (params?.linkId && stepType === "onConnection") {
-				this.linkConnection(connectionId, params.linkId);
-				this._consumedConnectionHooks.add(stepId);
-				hook.callCount = (hook.callCount ?? 0) + 1;
-				return; // Only one onConnection hook per connection
-			}
-		}
-	}
-
-	/**
-	 * Handle waitConnection steps when a new connection arrives.
-	 * Finds matching waitConnection steps and resolves their pending promises.
-	 */
-	private handleWaitConnectionSteps(connectionId: string, protocolContext: unknown): void {
-		const hooks = this.findHooksByType("waitConnection");
-
-		for (const hook of hooks) {
-			if (!hook?.step) continue;
-
-			const stepId = hook.step.id;
-
-			// Skip if already consumed (only one connection per waitConnection)
-			if (this._consumedConnectionHooks.has(stepId)) {
-				continue;
-			}
-
-			// Skip if already resolved
-			if (hook.resolved) {
-				continue;
-			}
-
-			// Check matcher if specified
-			const params = hook.step.params as {
-				linkId: string;
-				matcher?: (ctx: unknown) => boolean;
-			};
-
-			if (params.matcher && !this.acceptedBy(hook, params.matcher, protocolContext)) {
-				continue;
-			}
-
-			// Link the connection
-			this.linkConnection(connectionId, params.linkId);
-			this._consumedConnectionHooks.add(stepId);
-
-			// Resolve the hook (strict ordering check happens in executeWaitConnection)
-			this.resolveHook(hook, undefined);
-			return; // Only one waitConnection per connection
-		}
-	}
-
-	/**
-	 * Handle waitDisconnect steps when a linked connection disconnects.
-	 * Finds matching waitDisconnect steps and resolves their pending promises.
-	 */
-	private handleWaitDisconnectSteps(linkId: string): void {
-		const hooks = this.findHooksByType("waitDisconnect");
-
-		for (const hook of hooks) {
-			if (!hook?.step) continue;
-
-			const params = hook.step.params as { linkId: string };
-
-			// Check if this waitDisconnect is for this linkId
-			if (params.linkId !== linkId) {
-				continue;
-			}
-
-			// Skip if already resolved
-			if (hook.resolved) {
-				continue;
-			}
-
-			// Resolve the hook (strict ordering check happens in executeWaitDisconnect)
-			this.resolveHook(hook, undefined);
-			return; // Only one waitDisconnect per linkId
-		}
-	}
-
 	protected createHookMatcher(step: Step): (message: unknown) => boolean {
-		if (
-			step.type !== "onMessage" &&
-			step.type !== "waitMessage" &&
-			step.type !== "onEvent" &&
-			step.type !== "waitEvent"
-		) {
-			return () => false;
+		if (!Object.values(DIRECTIONS).some(({ steps }) => steps.has(step.type))) {
+			return typedMatcher([], () => false);
 		}
 
-		const params = step.params as {
-			messageType?: string;
-			eventType?: string;
-			matcher?: (payload: unknown) => boolean;
-		};
-		const targetType = params.messageType ?? params.eventType ?? "";
-
-		return (message: unknown): boolean => {
-			const msg = message as IncomingMessage;
-			// First check type match
-			if (msg.type !== targetType) {
-				return false;
-			}
-			// Then check matcher if provided
-			return !params.matcher || params.matcher(msg.payload);
-		};
+		const expected = stepOperation(step) ?? "";
+		const { matcher } = step.params as { matcher?: (payload: unknown) => boolean };
+		return typedMatcher([expected], (message) => {
+			const { type, payload } = message as Message;
+			return type === expected && (!matcher || matcher(payload));
+		});
 	}
 
 	// =========================================================================
@@ -808,20 +782,11 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	 * Auto-validate data against registered schema.
 	 * No-op if no schema is registered for the given key/direction.
 	 */
-	private autoValidate(key: string, direction: string, data: unknown): void {
-		const schema = this.lookupSchema(key, direction);
+	private autoValidate(operation: string, direction: string, data: unknown): void {
+		const schema = this.lookupSchema(operation, direction);
 		if (!schema) return;
-
-		try {
-			schema.parse(data);
-		} catch (cause) {
-			throw new ValidationError(`Auto-validation failed for ${this.name} '${key}' (${direction})`, {
-				componentName: this.name,
-				operationId: key,
-				direction,
-				cause,
-			});
-		}
+		const place = { ...this.place(), kind: "Auto-validation", operation, direction };
+		validatePayload(data, { place, schema, known: [] });
 	}
 
 	// =========================================================================
@@ -835,7 +800,9 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		context?: TContext
 	): Promise<unknown> {
 		const params = handler.params as Record<string, unknown>;
-		const serverContext = context as ServerHandlerContext | undefined;
+		const { connectionId } = (context ?? {}) as Partial<ServerHandlerContext>;
+		const connection = connectionId === undefined ? undefined : this._connections.get(connectionId);
+		const signal = this._ends.get(step.testCaseId)?.signal;
 
 		switch (handler.type) {
 			case "mockEvent": {
@@ -848,32 +815,158 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				if (this._validation?.validateEvents !== false) {
 					this.autoValidate(eventType, "serverMessage", eventPayload);
 				}
-
-				if (serverContext?.connectionId) {
-					const connection = this._connections.get(serverContext.connectionId);
-					if (connection) {
-						await connection.send({
-							type: eventType,
-							payload: eventPayload,
-						});
-					}
-				}
-
-				return undefined;
-			}
-
-			case "link": {
-				// Link the connection to a string identifier
-				const linkId = params.linkId as string;
-				if (serverContext?.connectionId) {
-					this.linkConnection(serverContext.connectionId, linkId);
+				if (connection && !signal?.aborted) {
+					await this.sendToClient(connection, { type: eventType, payload: eventPayload });
 				}
 				return undefined;
 			}
+
+			case "link":
+				if (connection) this._links.set(params.linkId as string, step.testCaseId, connection);
+				return undefined;
+
+			case "delay": {
+				const ms = params.ms as number | (() => number);
+				await delay(typeof ms === "function" ? await this.callUser(step, "delay", ms) : ms, undefined, { signal });
+				return undefined;
+			}
+
+			case "onDisconnect":
+				await this.callUser(step, "handler", params.handler as () => void);
+				return undefined;
 
 			default:
 				return this.executeCommonHandler(handler, step, payload);
 		}
+	}
+
+	// =========================================================================
+	// Backend of a proxy
+	// =========================================================================
+
+	/**
+	 * Open the proxy's own connection for a client, with the same connectionId. A failure ends the
+	 * client and is reported here.
+	 */
+	private async connectBackend(
+		connection: ServerConnection,
+		target: ProxyTarget
+	): Promise<IAsyncClientAdapter | undefined> {
+		const { adapter } = connection;
+		try {
+			const route = typeof target === "function" ? await this.chooseRoute(connection, target) : target;
+			if (!("host" in route)) {
+				this.noteSettledEnding(route);
+				await adapter.close(route);
+				return undefined;
+			}
+			const backend = await this.openBackend(connection, route);
+			this.setupBackendHandlers(connection, backend);
+			return backend;
+		} catch (error) {
+			this.trackUnhandledError(toError(error));
+			// The client is told what the user threw, not where in the test
+			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
+			adapter.close({ error: toError((isUpstream && error.cause) || error) }).catch(() => {});
+			return undefined;
+		}
+	}
+
+	private async openBackend(connection: ServerConnection, address: Address): Promise<IAsyncClientAdapter> {
+		try {
+			return await this.protocol.createClient({
+				targetAddress: address,
+				tls: this._targetTls,
+				connectionId: connection.adapter.id, // Use same ID for consistent chain
+				connectParams: connection.adapter.forwardParams,
+			});
+		} catch (error) {
+			throw this.upstreamError(formatAddress(address), "connection", error);
+		}
+	}
+
+	private async chooseRoute(connection: ServerConnection, target: Exclude<ProxyTarget, Address>): Promise<ProxyRoute> {
+		const place = { component: this.name, componentType: this.kind, function: "targetAddress" };
+		const { timeout } = protocolFacts(this.protocol);
+		let route: ProxyRoute;
+		try {
+			const work = callUser(() => target(connection.context), place);
+			route = await withLimit(work, timeout, () => new Error(`it gave no address within ${timeout} ms`));
+		} catch (error) {
+			const thrown = error instanceof TesturioError && error.code === "ERR_HANDLER_THREW" ? error.cause : error;
+			throw this.upstreamError("of targetAddress()", "connection", thrown);
+		}
+		// Without an address it is the reason why the client is refused
+		if (isObject(route) && !("host" in route) && !("port" in route)) return route;
+		checkAddress(describeComponent(this), "targetAddress()", route);
+		const address = route as Address;
+		const ring = this.findRing(address);
+		if (ring) throw createError("ERR_PROXY_LOOP", { component: this.name, ring });
+		return address;
+	}
+
+	/** The way back to this proxy when it connects to `target` */
+	private findRing(target: Address): string | undefined {
+		const route: RunningProxy[] = [];
+		const next = (address: Address | undefined) =>
+			[...runningProxies].find((proxy) => isSameAddress(address, proxy.getAddresses().listen));
+		for (let proxy = next(target); proxy && !route.includes(proxy); proxy = next(proxy.getAddresses().target)) {
+			route.push(proxy);
+		}
+		const self = route.indexOf(this);
+		if (self < 0) return undefined;
+		const members = [route[self], ...route.slice(0, self + 1)];
+		return members.map((proxy) => `${proxy.name} (${formatAddress(proxy.getAddresses().listen)})`).join(" -> ");
+	}
+
+	private upstreamError(address: string | undefined, operation: string, cause: unknown): Error {
+		const details = { ...this.place(), address, operation, reason: connectFailure(cause) };
+		return createError("ERR_UPSTREAM", details, { cause });
+	}
+
+	private setupBackendHandlers(connection: ServerConnection, backend: IAsyncClientAdapter): void {
+		backend.onMessage((message) => {
+			connection.events.add(() => this.handleBackendEvent(message, connection));
+		});
+
+		backend.onClose((reason) => {
+			// A failure, unless onBackendDisconnect() or a disconnect hook of the client expects it
+			if (reason?.error && this.expectsBackendEnding(reason)) {
+				this.noteSettledEnding(reason);
+			} else if (reason?.error) {
+				const ending = endingKey(this.address ?? this._listenAddress, reason);
+				this.unhandledErrors.push({ error: reason.error, ending });
+			}
+
+			// Close the client connection in the same way, behind the events that have arrived before
+			connection.events.add(() => connection.adapter.close(reason).catch(() => {}));
+		});
+
+		backend.onError((error) => this.handleConnectionError(error));
+	}
+
+	private expectsBackendEnding(reason: DisconnectReason): boolean {
+		return [...this.hooks].some((hook) => {
+			if (hook.step.type !== "onBackendDisconnect") return false;
+			const { matcher } = hook.step.params as { matcher?: (reason: DisconnectReason) => boolean };
+			return !matcher || this.acceptedBy(hook, matcher, reason);
+		});
+	}
+
+	/** The client may expect it too, but there is no failure for it: it must not excuse another error of the backend. */
+	private noteSettledEnding(reason?: DisconnectReason): void {
+		if (this.isProxy && reason?.code) this._settledEndings.push(endingKey(this.address ?? this._listenAddress, reason));
+	}
+
+	/** @internal */
+	getSettledEndings(): ReadonlyArray<string> {
+		return this._settledEndings;
+	}
+
+	clearUnhandledErrors(testCaseId?: string): void {
+		if (testCaseId !== undefined) this._unexpected.start(testCaseId);
+		super.clearUnhandledErrors(testCaseId);
+		this._settledEndings = [];
 	}
 
 	// =========================================================================
@@ -885,239 +978,46 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			listenAddress: this._listenAddress,
 			tls: this._tls,
 		});
+		if (this.isProxy) runningProxies.add(this);
 
-		// Set up connection handler
-		this._serverAdapter.onConnection((clientConnection) => {
-			this.handleNewConnection(clientConnection);
-		});
-	}
-
-	/**
-	 * Handle new client connection.
-	 * In proxy mode, also establishes backend connection.
-	 */
-	private handleNewConnection(clientConnection: IAsyncClientAdapter): void {
-		const connectionId = clientConnection.id;
-
-		// Store client connection
-		this._connections.set(connectionId, clientConnection);
-
-		// Protocol context comes directly from adapter (not wrapped)
-		const protocolContext = clientConnection.context;
-
-		// Execute onConnection hooks with protocol context
-		this.executeConnectionHooks("onConnection", connectionId, protocolContext).catch((error) => {
-			this.trackUnhandledError(toError(error));
-		});
-
-		// Check for waitConnection steps and resolve matching ones
-		this.handleWaitConnectionSteps(connectionId, protocolContext);
-
-		// Set up message handler
-		clientConnection.onMessage((message) => {
-			this.handleIncomingMessage(message, clientConnection).catch((error) => {
-				this.trackUnhandledError(toError(error));
-			});
-		});
-
-		// Set up close handler
-		clientConnection.onClose(() => {
-			// Execute onDisconnect hooks before cleanup
-			this.executeConnectionHooks("onDisconnect", connectionId, protocolContext).catch((error) => {
-				this.trackUnhandledError(toError(error));
-			});
-
-			// Call registered disconnect handler if this connection is linked
-			const linkId = this.getLinkId(connectionId);
-			if (linkId) {
-				// Check for waitDisconnect steps and resolve matching ones
-				this.handleWaitDisconnectSteps(linkId);
-
-				const registered = this._disconnectHandlers.get(linkId);
-				if (registered) {
-					const { handler, testCaseId } = registered;
-					const place = { component: this.name, componentType: this.kind, function: `onDisconnect("${linkId}")` };
-					callUser(handler, place).catch((error) => this.trackUnhandledError(toError(error), testCaseId));
-					this._disconnectHandlers.delete(linkId);
-				}
-				// Clean up link mappings
-				this._linkToConnection.delete(linkId);
-				this._connectionToLink.delete(connectionId);
-			}
-
-			this._connections.delete(connectionId);
-
-			// In proxy mode, close backend connection
-			const pair = this._connectionPairs.get(connectionId);
-			if (pair) {
-				pair.backend?.close().catch(() => {});
-				this._connectionPairs.delete(connectionId);
-			}
-		});
-
-		// Set up error handler
-		clientConnection.onError((error) => {
-			this.trackUnhandledError(error);
-		});
-
-		// In proxy mode, establish backend connection
-		if (this.isProxy && this._targetAddress) {
-			this.establishBackendConnection(clientConnection, this._targetAddress);
-		}
-	}
-
-	/**
-	 * Establish backend connection for proxy mode.
-	 * Uses the same connectionId as the client connection.
-	 */
-	private establishBackendConnection(clientConnection: IAsyncClientAdapter, target: ProxyTarget): void {
-		const connectionId = clientConnection.id;
-		const ready = createDeferred<void>();
-		// Told by the catch below also when no message of the client waits for the backend
-		ready.promise.catch(() => {});
-
-		// Create connection pair with pending ready state
-		const pair: ConnectionPair = {
-			client: clientConnection,
-			backend: undefined,
-			ready,
-			events: new Set(),
-		};
-		this._connectionPairs.set(connectionId, pair);
-
-		// Start backend connection (async)
-		this.connectToTarget(clientConnection, target)
-			.then((backendConnection) => {
-				if (!backendConnection) return;
-
-				// The client left in the meantime
-				if (!this._connectionPairs.has(connectionId)) {
-					backendConnection.close().catch(() => {});
-					return;
-				}
-				pair.backend = backendConnection;
-
-				// Set up backend message handler
-				backendConnection.onMessage((message) => {
-					const handled = this.handleBackendEvent(message, connectionId)
-						.catch((error) => {
-							this.trackUnhandledError(toError(error));
-						})
-						.finally(() => pair.events.delete(handled));
-					pair.events.add(handled);
-				});
-
-				// Set up backend close handler
-				backendConnection.onClose((reason) => {
-					// A failure, unless onBackendDisconnect() or a disconnect hook of the client expects it
-					if (reason?.error && this.expectsBackendEnding(reason)) {
-						this.noteSettledEnding(reason);
-					} else if (reason?.error) {
-						const ending = endingKey(this._listenAddress, reason);
-						this.unhandledErrors.push({ error: reason.error, ending });
-					}
-
-					// Backend closed - close client connection in the same way
-					Promise.all(pair.events)
-						.then(() => clientConnection.close(reason))
-						.catch(() => {});
-					this._connections.delete(connectionId);
-					this._connectionPairs.delete(connectionId);
-				});
-
-				// Set up backend error handler
-				backendConnection.onError((error) => {
-					this.trackUnhandledError(error);
-				});
-
-				// Mark backend as ready
-				ready.resolve();
-			})
-			.catch((error) => {
-				// Backend connection failed
-				ready.reject(error);
-				// The client is told what the user threw, not where in the test
-				const told = error instanceof TesturioError && error.code === "ERR_HANDLER_THREW" ? error.cause : error;
-				clientConnection.close({ error: toError(told) }).catch(() => {});
-				this._connections.delete(connectionId);
-				this._connectionPairs.delete(connectionId);
-				this.trackUnhandledError(toError(error));
-			});
-	}
-
-	private expectsBackendEnding(reason: DisconnectReason): boolean {
-		return this.findHooksByType("onBackendDisconnect").some((hook) => {
-			if (!hook) return false;
-			const { matcher } = hook.step.params as { matcher?: (reason: DisconnectReason) => boolean };
-			return !matcher || this.acceptedBy(hook, matcher, reason);
-		});
-	}
-
-	/** The client may expect it too, but there is no failure for it: it must not excuse another error of the backend. */
-	private noteSettledEnding(reason?: DisconnectReason): void {
-		if (this.isProxy && reason?.code) this._settledEndings.push(endingKey(this._listenAddress, reason));
-	}
-
-	/** @internal */
-	getSettledEndings(): ReadonlyArray<string> {
-		return this._settledEndings;
-	}
-
-	clearUnhandledErrors(testCaseId?: string): void {
-		super.clearUnhandledErrors(testCaseId);
-		this._settledEndings = [];
-	}
-
-	/** Open the proxy's own connection; undefined when the route refuses the client. */
-	private async connectToTarget(
-		clientConnection: IAsyncClientAdapter,
-		target: ProxyTarget
-	): Promise<IAsyncClientAdapter | undefined> {
-		const route =
-			typeof target === "function"
-				? await callUser(() => target(clientConnection.context), {
-						component: this.name,
-						componentType: this.kind,
-						function: "targetAddress",
-					})
-				: target;
-
-		if (!("host" in route)) {
-			this._connectionPairs.delete(clientConnection.id);
-			this.noteSettledEnding(route);
-			await clientConnection.close(route);
-			return undefined;
-		}
-
-		return this.protocol.createClient({
-			targetAddress: route,
-			tls: this._tls,
-			connectionId: clientConnection.id, // Use same ID for consistent chain
-			connectParams: clientConnection.forwardParams,
+		this._serverAdapter.onConnection((connection) => {
+			this.handleNewConnection(connection);
 		});
 	}
 
 	protected async doStop(): Promise<void> {
+		runningProxies.delete(this);
+		this.openGate();
+
 		// Close all client connections (triggers onClose which closes backend connections)
-		for (const connection of this._connections.values()) {
-			await connection.close().catch(() => {});
-		}
-
-		// Allow time for async disconnect events to propagate before clearing state
-		await sleep(10);
-
+		const connections = [...this._connections.values()];
+		const ends = connections.map((connection) => connection.done.promise);
+		await Promise.all(connections.map(({ adapter }) => adapter.close().catch(() => {})));
+		await withLimit(Promise.all(ends), STOP_LIMIT, () => new Error("not confirmed")).catch(() => {});
 		this._connections.clear();
-		this._connectionPairs.clear();
-		this._linkToConnection.clear();
-		this._connectionToLink.clear();
-		this._disconnectHandlers.clear();
-		this._consumedConnectionHooks.clear();
 
-		if (this._serverAdapter) {
-			await this._serverAdapter.stop();
-			this._serverAdapter = undefined;
-		}
-
+		await this._serverAdapter?.stop();
+		this._serverAdapter = undefined;
 		this.clearHooks();
 	}
+}
+
+/** The result of the hooks, or undefined when their test case ends before */
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+	if (!signal) return work;
+	const aborted = createDeferred<undefined>();
+	const abort = () => aborted.resolve(undefined);
+	if (signal.aborted) abort();
+	signal.addEventListener("abort", abort, { once: true });
+	try {
+		return await Promise.race([work, aborted.promise]);
+	} finally {
+		signal.removeEventListener("abort", abort);
+	}
+}
+
+/** What a proxy sends on after its hooks; undefined when one has dropped or answered the message */
+function messageOf(message: Message, result: HookDecision<unknown>): Message | undefined {
+	if (result.decision === "drop" || result.decision === "answer") return undefined;
+	return result.decision === "forward" ? { type: message.type, payload: result.message } : message;
 }
