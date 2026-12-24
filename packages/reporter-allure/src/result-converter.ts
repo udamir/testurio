@@ -38,8 +38,9 @@ export function convertStatus(passed: boolean, error?: string): Status {
 	if (passed) {
 		return Status.PASSED;
 	}
-	// Check if it's an assertion error (contains "assert" or "expect" keywords)
-	if (error && (error.toLowerCase().includes("assert") || error.toLowerCase().includes("expect"))) {
+	// Check if it's an assertion error (its first line contains "assert" or "expect")
+	const [title] = (error ?? "").toLowerCase().split("\n", 1);
+	if (title.includes("assert") || title.includes("expect")) {
 		return Status.FAILED;
 	}
 	// Otherwise treat as broken (unexpected error)
