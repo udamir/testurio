@@ -11,18 +11,19 @@ import type { AsyncSchemaInput, SyncSchemaInput } from "../../validation";
 // =============================================================================
 
 /**
- * TLS/SSL configuration
+ * TLS/SSL configuration. Certificates and keys are PEM text, not paths:
+ * `readFileSync("server.crt", "utf8")`.
  */
 export interface TlsConfig {
-	/** Enable TLS */
-	enabled: boolean;
-	/** Path to CA certificate */
+	/** `false` switches TLS off and ignores the other options. Default: true */
+	enabled?: boolean;
+	/** Certificate authorities that are trusted, as PEM text */
 	ca?: string;
-	/** Path to client certificate */
+	/** Own certificate, as PEM text. A server needs one. */
 	cert?: string;
-	/** Path to client private key */
+	/** Private key of `cert`, as PEM text */
 	key?: string;
-	/** Skip certificate verification (insecure, for testing only) */
+	/** Accept every certificate of the other side (for testing only). Default: false */
 	insecureSkipVerify?: boolean;
 	/** Server name for SNI (Server Name Indication) */
 	serverName?: string;
@@ -41,6 +42,9 @@ export interface Address {
 	/** Optional TLS configuration */
 	tls?: TlsConfig;
 }
+
+/** A target that may be known only after another server has started: its port, for example */
+export type TargetAddress = Address | (() => Address | Promise<Address>);
 
 // =============================================================================
 // Schema Configuration
@@ -132,6 +136,18 @@ export const DEFAULT_TIMEOUTS: Required<TimeoutConfig> = {
 // Protocol Handles
 // =============================================================================
 
+/** Options of a component for its connections, the same for all protocols */
+export interface ConnectionOptions {
+	/** Address to listen on. Port 0 takes a free port. */
+	listenAddress?: Address;
+	/** Address of the other side; for a server the backend of a proxy */
+	targetAddress?: TargetAddress;
+	/** TLS of the own server, or of the connection of a client */
+	tls?: TlsConfig;
+	/** TLS from a proxy to its backend */
+	targetTls?: TlsConfig;
+}
+
 /**
  * Protocol-level server configuration for starting a server/proxy
  */
@@ -211,14 +227,14 @@ export interface IBaseProtocol<M = unknown, TServerAdapter = unknown, TClientAda
 	/** Protocol type identifier (e.g., "http", "tcp", "websocket") */
 	readonly type: string;
 
+	/** Requests with one response, or messages over a connection. Unknown when missing. */
+	readonly kind?: "sync" | "async";
+
 	/** Phantom type for message type inference */
 	readonly $types: M;
 
 	/** Runtime validation schema (optional) */
 	readonly schema?: SyncSchemaInput | AsyncSchemaInput;
-
-	/** Load schema (optional) */
-	loadSchema?(schemaPath: string | string[]): Promise<unknown>;
 
 	/** Create and start a server (component owns the returned adapter) */
 	createServer(config: ServerProtocolConfig): Promise<TServerAdapter>;
@@ -275,14 +291,36 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 	createMessageTypeMatcher?(messageType: string, payload: TReq): MessageMatcher<TReq> | string;
 }
 
+/** What becomes of a request */
+export type RequestOutcome<TRes = unknown> =
+	| { kind: "answer"; response: TRes }
+	/** No answer at all, on purpose */
+	| { kind: "drop" }
+	/** No hook wanted it; the protocol sends its own answer for that */
+	| { kind: "unhandled" };
+
+/** Options of one request */
+export interface RequestOptions {
+	/** Limit for the response in ms */
+	timeout?: number;
+	/** Ends the request when it is aborted */
+	signal?: AbortSignal;
+}
+
 /**
  * Server adapter for sync protocols
  * Wraps the server instance, component owns it
  */
 export interface ISyncServerAdapter {
-	/** Register request handler */
+	/** Address on which the server really listens */
+	readonly address?: Address;
+
+	/**
+	 * Register request handler. It returns what becomes of the request.
+	 * The bare response, or null for a request that no hook wanted, is the older form of the same.
+	 */
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (messageType: string, request: TReq) => Promise<TRes | null>
+		handler: (messageType: string, request: TReq) => Promise<RequestOutcome<TRes> | TRes | null>
 	): void;
 
 	/** Stop server */
@@ -294,8 +332,12 @@ export interface ISyncServerAdapter {
  * Wraps the client connection, component owns it
  */
 export interface ISyncClientAdapter {
-	/** Send request and wait for response */
-	request<TReq = unknown, TRes = unknown>(messageType: string, data: TReq, timeout?: number): Promise<TRes>;
+	/** Send request and wait for response. A number is the older form of `timeout`. */
+	request<TReq = unknown, TRes = unknown>(
+		messageType: string,
+		data: TReq,
+		options?: RequestOptions | number
+	): Promise<TRes>;
 
 	/** Close client connection */
 	close(): Promise<void>;
@@ -322,6 +364,9 @@ export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnec
  * Wraps the server instance, component owns it
  */
 export interface IAsyncServerAdapter {
+	/** Address on which the server really listens */
+	readonly address?: Address;
+
 	/** Register connection handler - called for each new client connection */
 	onConnection(handler: (connection: IAsyncClientAdapter) => void): void;
 

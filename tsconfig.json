@@ -24,6 +24,7 @@
     "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {
+      "testurio/internal": ["./packages/core/src/internal.ts"],
       "testurio": ["./packages/core/src"],
       "@testurio/protocol-grpc": ["./packages/protocol-grpc/src"],
       "@testurio/protocol-ws": ["./packages/protocol-ws/src"],

@@ -1,0 +1,16 @@
+/**
+ * Shared code for the other packages of testurio. Not part of the public interface: it may change
+ * with every version.
+ */
+
+export * from "./codecs/codec.utils";
+export { noteDeclaration, runAssertion } from "./components/base/assertion-runner";
+export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
+export { HookIndex, typedMatcher } from "./components/base/hook-index";
+export { ArrivalLog, stepLabel, stepOperation } from "./components/base/wait-message";
+export { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./errors/catalogue";
+export * from "./errors/checks";
+export * from "./errors/create-error";
+export { addPlace, type TestPlace } from "./errors/place";
+export { redactText, redactValue } from "./errors/redact";
+export { describeValue, shorten, shortList } from "./errors/shorten";
