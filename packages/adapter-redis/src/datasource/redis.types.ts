@@ -10,7 +10,7 @@ import type { RedisOptions } from "ioredis";
  * Redis adapter configuration
  */
 export interface RedisAdapterConfig {
-	/** Redis host (default: "localhost") */
+	/** Redis host. Required, unless `options` has a `path` or `sentinels` */
 	host?: string;
 
 	/** Redis port (default: 6379) */
@@ -28,13 +28,13 @@ export interface RedisAdapterConfig {
 	/** Enable TLS */
 	tls?: boolean;
 
-	/** Connection timeout in milliseconds */
+	/** Limit for the first connection in milliseconds (default: 5000) */
 	connectTimeout?: number;
 
 	/** Command timeout in milliseconds */
 	commandTimeout?: number;
 
-	/** Maximum number of retries per request */
+	/** How often a command waits for a new connection before it fails (default: 3) */
 	maxRetriesPerRequest?: number;
 
 	/** Additional ioredis options */

@@ -105,7 +105,7 @@ export function connectionError({ address, cause, config, reason }: FailedConnec
 }
 
 /** The first line says what is wrong. Node leaves the message empty when a host has more than one address. */
-function driverText(cause: unknown): string {
+export function driverText(cause: unknown): string {
 	if (cause instanceof AggregateError && !cause.message) return cause.errors.map(driverText).join("; ");
 	return readThrown(cause).text.split("\n")[0];
 }

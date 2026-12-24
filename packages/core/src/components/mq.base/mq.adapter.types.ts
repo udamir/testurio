@@ -113,6 +113,12 @@ export interface IMQPublisherAdapter<TOptions = unknown, TBatchMessage = unknown
 	publishBatch(topic: string, messages: TBatchMessage[]): Promise<void> | Promise<PublishResult>;
 
 	/**
+	 * Register handler for errors that belong to no publish call, for example a lost connection.
+	 * They fail the test cases that are running.
+	 */
+	onError?(handler: (error: Error) => void): void;
+
+	/**
 	 * Close the publisher and release resources.
 	 */
 	close(): Promise<void>;
@@ -189,9 +195,14 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 	 *
 	 * **Parameter order**: `(topic, message)`.
 	 *
+	 * An adapter that acknowledges messages waits for the promise of the handler, others ignore it. It
+	 * resolves when the hooks have run, with `false` when the message is invalid or a hook failed, and
+	 * it never rejects.
+	 * A wait step does not hold it up, because it may run only after later messages have arrived.
+	 *
 	 * @param handler - Function receiving (topic, message)
 	 */
-	onMessage(handler: (topic: string, message: TMessage) => void): void;
+	onMessage(handler: (topic: string, message: TMessage) => Promise<boolean>): void;
 
 	/**
 	 * Register handler for adapter-level errors.

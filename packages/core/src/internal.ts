@@ -11,7 +11,7 @@ export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/
 export { HookIndex, typedMatcher } from "./components/base/hook-index";
 export { ArrivalLog, stepLabel, stepOperation } from "./components/base/wait-message";
 export * from "./components/datasource/adapter-options";
-export { connectionError, hideSecrets, secretsOf } from "./components/datasource/driver-error";
+export { connectionError, driverText, hideSecrets, secretsOf } from "./components/datasource/driver-error";
 export { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./errors/catalogue";
 export * from "./errors/checks";
 export * from "./errors/create-error";

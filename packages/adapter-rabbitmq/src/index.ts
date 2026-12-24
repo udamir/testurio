@@ -17,11 +17,14 @@
  *
  * // Use with Publisher
  * const publisher = new Publisher("pub", { adapter });
- * await publisher.publish("orders.created", { orderId: "123" });
  *
  * // Use with Subscriber (topic patterns supported)
- * const subscriber = new Subscriber("sub", { adapter, topics: ["orders.#"] });
- * subscriber.onMessage("orders.#").assert((msg) => msg.payload.orderId !== undefined);
+ * const subscriber = new Subscriber("sub", { adapter });
+ *
+ * const tc = testCase("order is announced", (test) => {
+ *   test.use(publisher).publish("orders.created", { orderId: "123" });
+ *   test.use(subscriber).waitMessage("orders.#").assert((message) => message.topic === "orders.created");
+ * });
  * ```
  *
  * @packageDocumentation
@@ -35,7 +38,12 @@ export { RabbitMQPublisherAdapter } from "./rabbitmq.publisher.adapter";
 export { RabbitMQSubscriberAdapter } from "./rabbitmq.subscriber.adapter";
 
 // Types
-export type { RabbitMQAdapterConfig, RabbitMQMessageMetadata } from "./rabbitmq.types";
+export type {
+	RabbitMQAdapterConfig,
+	RabbitMQBatchMessage,
+	RabbitMQMessageMetadata,
+	RabbitMQPublishOptions,
+} from "./rabbitmq.types";
 
 // Type guards and utilities
 export { getDeliveryTag, getRoutingKey, isRabbitMQMetadata, isRedelivered } from "./rabbitmq.types";

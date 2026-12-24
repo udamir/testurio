@@ -28,12 +28,10 @@ import { errorOf } from "../helpers/clean-end";
 
 const uniq = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** The third value tells whether `key` is part of the message. RabbitMQ takes it as the routing key. */
-const BROKERS: Array<[string, boolean, boolean, () => IMQAdapter<QueueMessage>]> = [
+const BROKERS: Array<[string, boolean, () => IMQAdapter<QueueMessage>]> = [
 	[
 		"Kafka",
 		isKafkaAvailable(),
-		true,
 		() =>
 			new KafkaAdapter({
 				brokers: getKafkaConfig().brokers,
@@ -44,18 +42,16 @@ const BROKERS: Array<[string, boolean, boolean, () => IMQAdapter<QueueMessage>]>
 	[
 		"RabbitMQ",
 		isRabbitMQAvailable(),
-		false,
 		() => new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl, exchange: uniq("schema"), exchangeType: "topic" }),
 	],
 	[
 		"Redis",
 		isRedisAvailable(),
-		true,
 		() => new RedisPubSubAdapter({ host: getRedisConfig().host, port: getRedisConfig().port }),
 	],
 ];
 
-describe.each(BROKERS)("Schema of a topic on %s", (_, isAvailable, hasKey, createAdapter) => {
+describe.each(BROKERS)("Schema of a topic on %s", (_, isAvailable, createAdapter) => {
 	const topic = uniq("orders");
 	const schema: Record<string, SchemaLike<{ id: number }>> = { [topic]: z.object({ id: z.number() }) };
 
@@ -65,7 +61,7 @@ describe.each(BROKERS)("Schema of a topic on %s", (_, isAvailable, hasKey, creat
 			new Publisher("pub", { adapter, schema }),
 			new Subscriber("sub", { adapter, schema }),
 		];
-		const key = hasKey ? "k" : undefined;
+		const key = "k";
 		const options = { key, headers: { source: "test" } };
 		const seen: unknown[] = [];
 
