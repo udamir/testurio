@@ -20,6 +20,7 @@ A declarative E2E/integration testing framework for distributed systems with mul
 - **Component-Based** - Define clients, mocks, proxies, publishers, subscribers, and data sources as reusable components
 - **Type-Safe** - Full TypeScript support with automatic type inference
 - **Flow Testing** - Test complete request flows through your distributed system
+- **Expected Disconnects** - State why a server ends a connection, for example the gRPC status of a stream
 - **Flexible Mocking** - Mock responses, add delays, drop messages, or proxy through
 - **Schema Generation CLI** - Auto-generate Zod schemas and service interfaces from OpenAPI and `.proto` files
 
