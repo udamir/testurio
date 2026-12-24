@@ -10,7 +10,7 @@
 
 import type { RetryOptions, RetryPredicate } from "testurio";
 import { normalizeRetryPolicy, RetryTimeoutError, runWithRetry } from "testurio";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 const alwaysRetry: RetryPredicate<unknown> = () => true;
 const neverRetry: RetryPredicate<unknown> = () => false;
@@ -148,9 +148,9 @@ describe("runWithRetry", () => {
 		expect(calls).toBeLessThanOrEqual(5);
 	});
 
-	it("U-10: interval=0 skips sleep and hot-loops to timeout", async () => {
-		const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-		setTimeoutSpy.mockClear();
+	it("U-10: interval=0 retries without a pause and lets timers run", async () => {
+		let ticks = 0;
+		const ticker = setInterval(() => ticks++, 5);
 		let calls = 0;
 		const attempt = async (): Promise<number> => {
 			calls += 1;
@@ -160,9 +160,9 @@ describe("runWithRetry", () => {
 
 		await expect(runWithRetry(policy, attempt, "test")).rejects.toBeInstanceOf(RetryTimeoutError);
 
-		expect(setTimeoutSpy).not.toHaveBeenCalled();
+		clearInterval(ticker);
 		expect(calls).toBeGreaterThan(10);
-		setTimeoutSpy.mockRestore();
+		expect(ticks).toBeGreaterThan(0);
 	});
 
 	it("U-11: predicate that throws aborts the loop (no retry)", async () => {

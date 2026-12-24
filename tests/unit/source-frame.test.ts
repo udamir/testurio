@@ -4,6 +4,8 @@
  * Tests for the zero-dep V8 stack frame parser used by the expect API.
  */
 
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -39,9 +41,10 @@ describe("captureSourceFrame", () => {
 	});
 
 	it("skips testurio internal frames (packages/core/src)", () => {
+		const own = join(process.cwd(), "packages/core/src/components/base/expect/matchers/equality.ts");
 		const stack = [
 			"Error",
-			"    at toBe (/abs/packages/core/src/components/base/expect/matchers/equality.ts:10:5)",
+			`    at toBe (${own}:10:5)`,
 			"    at predicate (/home/user/proj/tests/foo.test.ts:55:10)",
 		].join("\n");
 		const frame = captureSourceFrame(undefined, stack);
@@ -88,6 +91,47 @@ describe("captureSourceFrame", () => {
 		].join("\n");
 		const frame = captureSourceFrame(undefined, stack);
 		expect(frame?.file).toBe("/home/user/proj/tests/foo.test.ts");
+	});
+});
+
+const frameOf = (line: string) => captureSourceFrame(undefined, `Error\n    ${line}`);
+
+describe("frames of every platform", () => {
+	it.each([
+		["at file:///Users/a/t.ts:3:4", "/Users/a/t.ts"],
+		["at file:///C:/a/t.ts:3:4", "C:\\a\\t.ts"],
+		["at C:\\a\\t.ts:3:4", "C:\\a\\t.ts"],
+		["at async Object.<anonymous> (C:\\a\\t.ts:3:4)", "C:\\a\\t.ts"],
+		["at async Object.<anonymous> (file:///Users/a/t.ts:3:4)", "/Users/a/t.ts"],
+		["at async /Users/a/t.ts:3:4", "/Users/a/t.ts"],
+		["at async file:///Users/a/t.ts:3:4", "/Users/a/t.ts"],
+		["at file:///Users/a%20b/100%25/t.ts:3:4", "/Users/a b/100%/t.ts"],
+		["at run (/Users/a b/t.ts:3:4)", "/Users/a b/t.ts"],
+		["at /Users/a%20b/t.ts:3:4", "/Users/a%20b/t.ts"],
+	])("T-HOK-30: %s", (line, file) => {
+		expect(frameOf(line)).toMatchObject({ file, line: 3, column: 4 });
+	});
+
+	it("T-HOK-30: shows a path below the project relative to it", () => {
+		const frame = frameOf(`at ${pathToFileURL(join(process.cwd(), "tests/my file.test.ts"))}:3:4`);
+		expect(frame && formatSourceFrame(frame)).toBe("tests/my file.test.ts:3:4");
+	});
+});
+
+describe("frames of testurio", () => {
+	it("T-HOK-31: a user file below packages/core/src is no frame of testurio", () => {
+		expect(frameOf("at /work/app/packages/core/src/x.ts:3:4")?.file).toBe("/work/app/packages/core/src/x.ts");
+	});
+
+	const core = join(process.cwd(), "packages/core");
+	it.each([
+		["this repository", join(core, "src/execution/test-case.ts")],
+		["a link of pnpm", join(core, "dist/index.mjs")],
+		["a link of pnpm as URL", pathToFileURL(join(core, "dist/index.mjs")).href],
+		["node_modules", "/proj/node_modules/testurio/dist/index.js"],
+		["node_modules on Windows", "file:///C:/proj/node_modules/testurio/dist/index.mjs"],
+	])("T-HOK-31: skips testurio itself in %s", (_, file) => {
+		expect(frameOf(`at run (${file}:1:2)`)).toBeUndefined();
 	});
 });
 

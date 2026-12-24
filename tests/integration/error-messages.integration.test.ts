@@ -43,7 +43,10 @@ describe("Error of a failed test case", () => {
 			api.waitEvent("pong").timeout(200);
 		});
 
-		expect(error).toBe("Timeout after 200ms: api: Wait for event pong. Arrived without a matching hook: refused (1)");
+		expect(error?.split("\n").slice(0, 2)).toEqual([
+			'Timeout after 200ms: AsyncClient "api" waited for event "pong".',
+			'  Arrived instead: "refused" (1)',
+		]);
 	});
 
 	it("contains the failed assertion of the mock that did not answer", async () => {
@@ -60,7 +63,8 @@ describe("Error of a failed test case", () => {
 		});
 
 		expect(error).toBe(
-			"Timeout after 200ms: api: Wait for event pong\nErrors outside of the steps:\nAssertion failed: n is 2"
+			'Timeout after 200ms: AsyncClient "api" waited for event "pong".\n  Arrived instead: nothing\n' +
+				"Errors outside of the steps:\nAssertion failed: n is 2"
 		);
 	});
 
@@ -80,6 +84,9 @@ describe("Error of a failed test case", () => {
 
 		const { testCases } = await scenario.run(waitInVain("orders"), waitInVain("deals"));
 
-		expect(testCases.map(({ error }) => error?.split("matching hook: ")[1])).toEqual(["orders (1)", "deals (1)"]);
+		expect(testCases.map(({ error }) => error?.match(/Arrived instead: .*/)?.[0])).toEqual([
+			'Arrived instead: "orders" (1)',
+			'Arrived instead: "deals" (1)',
+		]);
 	});
 });
