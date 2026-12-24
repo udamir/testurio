@@ -11,8 +11,7 @@ import type { RedisOptions } from "ioredis";
  */
 export interface RedisPubSubAdapterConfig {
 	/**
-	 * Redis host
-	 * @default "localhost"
+	 * Redis host. Required, unless `redisOptions` has a `path` or `sentinels`.
 	 */
 	host?: string;
 
