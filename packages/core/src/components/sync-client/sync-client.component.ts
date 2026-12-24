@@ -6,6 +6,7 @@
  * - waitResponse (strict): Error if response arrives before step starts
  */
 
+import { checkAddress, checkTls, required } from "../../errors/checks";
 import type {
 	Address,
 	ISyncClientAdapter,
@@ -13,17 +14,18 @@ import type {
 	SyncValidationOptions,
 	TlsConfig,
 } from "../../protocols/base";
+import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import { ValidationError } from "../../validation";
-import { recordAssertion } from "../base/assertion-recording";
-import type { ITestCaseContext } from "../base/base.types";
+import type { ComponentAddresses, ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
+import { checkComponentOptions, checkedLater, protocolCheck, switchesCheck } from "../base/component-options";
+import type { StepContext } from "../base/dispatch.types";
 import type { Hook } from "../base/hook.types";
 import { runWithRetry } from "../base/retry";
 import type { RetryPolicy } from "../base/retry.types";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
-import { resolveValue } from "../base/step.types";
 import { SyncClientStepBuilder } from "./sync-client.step-builder";
 
 interface ResponseMessage {
@@ -46,10 +48,18 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private readonly _validation?: SyncValidationOptions;
 	private _clientAdapter?: ISyncClientAdapter;
 
+	readonly role = "client";
+
 	constructor(name: string, options: ClientOptions<P>) {
+		checkComponentOptions(new.target.name, name, options, {
+			protocol: protocolCheck("sync", "createClient"),
+			targetAddress: required(checkAddress),
+			tls: checkedLater,
+			validation: switchesCheck("validateRequests", "validateResponses"),
+		});
 		super(name, options.protocol);
 		this._targetAddress = options.targetAddress;
-		this._tls = options.tls;
+		this._tls = checkTls(options.tls, this.place());
 		this._schema = options.protocol.schema as SyncSchemaInput | undefined;
 		this._validation = options.validation;
 	}
@@ -64,6 +74,10 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 	get targetAddress(): Address {
 		return this._targetAddress;
+	}
+
+	getAddresses(): ComponentAddresses {
+		return { target: this._targetAddress };
 	}
 
 	get validationOptions(): SyncValidationOptions | undefined {
@@ -83,21 +97,21 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// Step Execution
 	// =========================================================================
 
-	async executeStep(step: Step): Promise<void> {
+	async executeStep(step: Step, context?: StepContext): Promise<void> {
 		switch (step.type) {
 			case "request":
-				await this.executeRequest(step);
+				await this.executeRequest(step, context);
 				break;
 			case "onResponse":
 			case "waitResponse":
-				await this.executeResponseStep(step);
+				await this.executeResponseStep(step, context);
 				break;
 			default:
-				throw new Error(`Unknown step type: ${step.type} for Client ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
-	private async executeRequest(step: Step): Promise<void> {
+	private async executeRequest(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as {
 			messageType: string;
 			data?: ValueOrFactory<P["$request"]>;
@@ -114,7 +128,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			// Retry path: per-attempt re-resolution + re-validation (per design §2.2).
 			// Owns the loop, delivers only the terminal response to hooks.
 			const attempt = async (): Promise<P["$response"]> => {
-				const data = resolveValue(params.data);
+				const data = await this.resolve(step, params.data);
 				// Stamp the latest attempt's request for the reporter. Overwriting
 				// is intentional — only the terminal attempt's input is interesting.
 				stampMetadata(step, { request: data });
@@ -124,7 +138,12 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 				return this.request(params.messageType, data);
 			};
 			try {
-				const finalResponse = await runWithRetry(params.retry, attempt, `Client.request("${params.messageType}")`);
+				const { predicate } = params.retry;
+				const policy: RetryPolicy<P["$response"]> = {
+					...params.retry,
+					predicate: (response) => this.callUser(step, "retry", () => predicate(response)),
+				};
+				const finalResponse = await runWithRetry(policy, attempt, `Client.request("${params.messageType}")`, context);
 				for (const hook of matchingHooks) this.resolveHook(hook, finalResponse);
 			} catch (error) {
 				const err = error instanceof Error ? error : new Error(String(error));
@@ -138,7 +157,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		// the request, so a validation throw bubbles out of executeRequest as a
 		// step error (matches pre-task-024 contract that schema-validation tests
 		// depend on). Then fire-and-forget the request promise with hook plumbing.
-		const data = resolveValue(params.data);
+		const data = await this.resolve(step, params.data);
 		stampMetadata(step, { request: data });
 		if (this._validation?.validateRequests !== false) {
 			this.autoValidate(params.messageType, "request", data);
@@ -150,7 +169,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		// would surface as a Node unhandledRejection. Route orphan rejections
 		// through the scenario's unhandled-error machinery instead.
 		requestPromise.catch((error) => {
-			this.trackUnhandledError(error instanceof Error ? error : new Error(String(error)));
+			this.trackUnhandledError(toError(error), step.testCaseId);
 		});
 		for (const hook of matchingHooks) {
 			if (!hook.step) continue;
@@ -164,20 +183,14 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		}
 	}
 
-	private async executeResponseStep(step: Step): Promise<void> {
+	private async executeResponseStep(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as {
 			messageType: string;
 			timeout?: number;
 		};
 		const timeout = params.timeout ?? 5000;
 
-		const hook = this.findHookByStepId(step.id);
-		if (!hook) {
-			throw new Error(
-				`No matching request for ${step.type}: ${params.messageType}. ` +
-					`Make sure request() is called before ${step.type}().`
-			);
-		}
+		const hook = this.hookOf(step);
 
 		// Strict ordering check for waitResponse
 		if (step.type === "waitResponse" && hook.resolved) {
@@ -189,7 +202,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		}
 
 		try {
-			const response = await this.awaitHook(hook, timeout);
+			const response = await this.awaitHook(hook, timeout, context);
 			stampMetadata(step, { response });
 
 			// Auto-validate incoming response
@@ -226,70 +239,8 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// Handler Execution
 	// =========================================================================
 
-	protected async executeHandler<TContext = unknown>(
-		handler: Handler,
-		step: Step,
-		payload: unknown,
-		_context?: TContext
-	): Promise<unknown> {
-		const params = handler.params as Record<string, unknown>;
-
-		switch (handler.type) {
-			case "assert": {
-				const predicate = params.predicate as (p: unknown) => boolean | undefined | Promise<boolean | undefined>;
-				const description = handler.description;
-				try {
-					const result = await predicate(payload);
-					if (result === false) {
-						const errorMsg = description ? `Assertion failed: ${description}` : "Assertion failed";
-						recordAssertion(step, { passed: false, description, error: errorMsg });
-						throw new Error(errorMsg);
-					}
-					recordAssertion(step, { passed: true, description });
-					return undefined;
-				} catch (err) {
-					if (err instanceof Error && !err.message.startsWith("Assertion failed")) {
-						recordAssertion(step, { passed: false, description, error: err.message });
-					}
-					throw err;
-				}
-			}
-
-			case "transform": {
-				const transformFn = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				return await transformFn(payload);
-			}
-
-			case "validate": {
-				const explicitSchema = params.schema as SchemaLike | undefined;
-				const lookupKey = params.lookupKey as string;
-				const lookupDirection = params.lookupDirection as string;
-
-				const schema = explicitSchema ?? this.lookupSchema(lookupKey, lookupDirection);
-				if (!schema) {
-					throw new ValidationError(`No schema registered for '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-					});
-				}
-
-				try {
-					return schema.parse(payload);
-				} catch (cause) {
-					if (cause instanceof ValidationError) throw cause;
-					throw new ValidationError(`Validation failed for ${this.name} '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-						cause,
-					});
-				}
-			}
-
-			default:
-				return undefined;
-		}
+	protected async executeHandler(handler: Handler, step: Step, payload: unknown): Promise<unknown> {
+		return this.executeCommonHandler(handler, step, payload);
 	}
 
 	// =========================================================================
@@ -307,6 +258,10 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		if (direction === "request") return opSchema.request;
 		if (direction === "response") return opSchema.response;
 		return undefined;
+	}
+
+	protected schemaNames(direction: string): string[] {
+		return Object.keys(this._schema ?? {}).filter((name) => this.lookupSchema(name, direction));
 	}
 
 	/**

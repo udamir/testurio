@@ -15,6 +15,6 @@ export class SubscriberSubscribeStepBuilder extends BaseHookBuilder {
 	 * adapters like Kafka may need a coordinator join inside this window.
 	 */
 	timeout(ms: number): this {
-		return this.setParam("timeout", ms);
+		return this.setTimeLimit(ms);
 	}
 }

@@ -78,10 +78,15 @@ async function runPassAndFail(host: ExecuteHandlerHost): Promise<{
 function expectPassAndFailRecorded(passStep: Step, failStep: Step, failError: Error | undefined): void {
 	expect(passStep.metadata?.assertions).toEqual([{ passed: true, description: "passes when truthy" }]);
 	expect(failStep.metadata?.assertions).toEqual([
-		{ passed: false, description: "fails when falsy", error: "Assertion failed: fails when falsy" },
+		{
+			passed: false,
+			description: "fails when falsy",
+			error: expect.stringMatching(/^Assertion failed: fails when falsy\n/),
+			actual: expect.anything(),
+		},
 	]);
 	expect(failError).toBeInstanceOf(Error);
-	expect(failError?.message).toBe("Assertion failed: fails when falsy");
+	expect(failError?.message.split("\n")[0]).toBe("Assertion failed: fails when falsy");
 }
 
 describe("Per-component assertion recording in executeHandler", () => {
@@ -156,9 +161,9 @@ describe("Per-component assertion recording in executeHandler", () => {
 			caught = err as Error;
 		}
 
-		expect(caught).toBe(thrown);
+		expect(caught).toMatchObject({ code: "ERR_HANDLER_THREW", cause: thrown });
 		expect(step.metadata?.assertions).toEqual([
-			{ passed: false, description: "predicate that throws", error: "predicate boom" },
+			{ passed: false, description: "predicate that throws", error: expect.stringMatching(/^predicate boom\n/) },
 		]);
 	});
 });

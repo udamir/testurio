@@ -9,6 +9,8 @@
  * - All execution logic is in the Component
  */
 
+import { withDesc } from "../base/base.utils";
+import type { DescribedArguments } from "../base/hook-builder";
 import { BaseStepBuilder } from "../base/step-builder";
 import { DataSourceHookBuilder } from "./datasource.hook-builder";
 
@@ -49,22 +51,11 @@ export class DataSourceStepBuilder<TClient = unknown> extends BaseStepBuilder {
 	 */
 	exec<T>(callback: (client: TClient) => Promise<T>): DataSourceHookBuilder<T>;
 	exec<T>(description: string, callback: (client: TClient) => Promise<T>): DataSourceHookBuilder<T>;
-	exec<T>(
-		descriptionOrCallback: string | ((client: TClient) => Promise<T>),
-		callbackOrOptions?: (client: TClient) => Promise<T>
-	): DataSourceHookBuilder<T> {
-		// Parse overloaded arguments
-		let description: string | undefined;
-		let callback: (client: TClient) => Promise<T>;
-
-		if (typeof descriptionOrCallback === "string") {
-			// exec(description, callback)
-			description = descriptionOrCallback;
-			callback = callbackOrOptions as (client: TClient) => Promise<T>;
-		} else {
-			// exec(callback)
-			callback = descriptionOrCallback;
-		}
+	exec<T>(...args: DescribedArguments<(client: TClient) => Promise<T>>): DataSourceHookBuilder<T> {
+		const [description, callback] = this.argumentsOf("exec").described(
+			"callback",
+			...withDesc<[(client: TClient) => Promise<T>]>(args)
+		);
 
 		return this.registerStep(
 			{

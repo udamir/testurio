@@ -7,6 +7,7 @@
  */
 
 import { generateId } from "../../utils";
+import { ArgumentCheck } from "./arguments";
 import type { Component, ITestCaseContext } from "./base.types";
 import type { BaseHookBuilder } from "./hook-builder";
 import type { Step } from "./step.types";
@@ -73,6 +74,11 @@ export abstract class BaseStepBuilder {
 	 */
 	get name(): string {
 		return this.component.name;
+	}
+
+	/** Checks for the arguments of a step method */
+	protected argumentsOf(method: string): ArgumentCheck {
+		return new ArgumentCheck(this.component, method);
 	}
 
 	/**

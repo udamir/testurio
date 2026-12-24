@@ -279,8 +279,10 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "start": "<TIMESTAMP>",
   "status": "broken",
   "statusDetails": {
-    "message": "Cannot read properties of null (reading 'prop')",
-    "trace": "TypeError: Cannot read properties of null (reading 'prop')
+    "message": "Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)",
+    "trace": "TesturioError: Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
     at <STACK_FRAMES>",
   },
   "steps": [
@@ -329,8 +331,10 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "start": "<TIMESTAMP>",
       "status": "broken",
       "statusDetails": {
-        "message": "Cannot read properties of null (reading 'prop')",
-        "trace": "TypeError: Cannot read properties of null (reading 'prop')
+        "message": "Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)",
+        "trace": "TesturioError: Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
     at <STACK_FRAMES>",
       },
       "steps": [
@@ -341,7 +345,8 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
           "stage": "finished",
           "status": "failed",
           "statusDetails": {
-            "message": "Cannot read properties of null (reading 'prop')",
+            "message": "Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)",
           },
           "steps": [],
         },

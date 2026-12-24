@@ -41,6 +41,9 @@ export class SubscriberStepBuilder<
 		topic: K,
 		options?: { matcher?: (message: TMessage) => boolean }
 	): SubscriberHookBuilder<TMessage> {
+		const check = this.argumentsOf("onMessage");
+		check.name("topic", topic);
+		check.hookOptions(options);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -72,6 +75,9 @@ export class SubscriberStepBuilder<
 			matcher?: (message: TMessage) => boolean;
 		}
 	): SubscriberHookBuilder<TMessage> {
+		const check = this.argumentsOf("waitMessage");
+		check.name("topic", topic);
+		check.hookOptions(options);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -101,6 +107,9 @@ export class SubscriberStepBuilder<
 			matcher?: (message: TMessage) => boolean;
 		}
 	): SubscriberHookBuilder<TMessage> {
+		const check = this.argumentsOf("waitMessageFrom");
+		check.names("topics", topics);
+		check.hookOptions(options);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -137,6 +146,7 @@ export class SubscriberStepBuilder<
 	 */
 	subscribe<K extends Topic<T>>(topic?: K | K[], params?: Partial<P>): SubscriberSubscribeStepBuilder {
 		const topics = topic === undefined ? [] : Array.isArray(topic) ? topic : [topic];
+		for (const name of topics) this.argumentsOf("subscribe").name("topic", name);
 		return this.registerStep(
 			{
 				type: "subscribe",
@@ -166,6 +176,7 @@ export class SubscriberStepBuilder<
 	 */
 	unsubscribe<K extends Topic<T>>(topic?: K | K[]): SubscriberSubscribeStepBuilder {
 		const topics = topic === undefined ? [] : Array.isArray(topic) ? topic : [topic];
+		for (const name of topics) this.argumentsOf("unsubscribe").name("topic", name);
 		return this.registerStep(
 			{
 				type: "unsubscribe",

@@ -10,6 +10,7 @@
  * - waitRequest (strict): Error if request arrives before step starts
  */
 
+import { checkAddress, checkTls, required } from "../../errors/checks";
 import type {
 	Address,
 	ISyncClientAdapter,
@@ -19,11 +20,13 @@ import type {
 	SyncValidationOptions,
 	TlsConfig,
 } from "../../protocols/base";
+import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import { ValidationError } from "../../validation";
-import { recordAssertion } from "../base/assertion-recording";
-import type { ITestCaseContext } from "../base/base.types";
-import { DropMessageError, sleep, stampMetadata } from "../base/base.utils";
+import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
+import { stampMetadata } from "../base/base.utils";
+import { checkComponentOptions, checkedLater, protocolCheck, switchesCheck } from "../base/component-options";
+import type { StepContext } from "../base/dispatch.types";
 import type { Hook } from "../base/hook.types";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step } from "../base/step.types";
@@ -47,11 +50,21 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private _serverAdapter?: ISyncServerAdapter;
 	private _clientAdapter?: ISyncClientAdapter;
 
+	readonly role: ComponentRole;
+
 	constructor(name: string, options: ServerOptions<P>) {
+		checkComponentOptions(new.target.name, name, options, {
+			protocol: protocolCheck("sync", "createServer"),
+			listenAddress: required(checkAddress),
+			targetAddress: checkAddress,
+			tls: checkedLater,
+			validation: switchesCheck("validateRequests", "validateResponses"),
+		});
 		super(name, options.protocol);
+		this.role = options.targetAddress ? "proxy" : "server";
 		this._listenAddress = options.listenAddress;
 		this._targetAddress = options.targetAddress;
-		this._tls = options.tls;
+		this._tls = checkTls(options.tls, { ...this.place(), server: true });
 		this._schema = options.protocol.schema as SyncSchemaInput | undefined;
 		this._validation = options.validation;
 	}
@@ -66,6 +79,10 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 	get isProxy(): boolean {
 		return this._targetAddress !== undefined;
+	}
+
+	getAddresses(): ComponentAddresses {
+		return { listen: this._listenAddress, target: this._targetAddress };
 	}
 
 	get validationOptions(): SyncValidationOptions | undefined {
@@ -85,31 +102,28 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// Step Execution
 	// =========================================================================
 
-	async executeStep(step: Step): Promise<void> {
+	async executeStep(step: Step, context?: StepContext): Promise<void> {
 		switch (step.type) {
 			case "onRequest":
 			case "onResponse":
 				// Hook steps are no-op - triggered by incoming requests
 				break;
 			case "waitRequest":
-				await this.executeWaitRequest(step);
+				await this.executeWaitRequest(step, context);
 				break;
 			default:
-				throw new Error(`Unknown step type: ${step.type} for Server ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
-	private async executeWaitRequest(step: Step): Promise<void> {
+	private async executeWaitRequest(step: Step, context?: StepContext): Promise<void> {
 		const params = step.params as {
 			messageType: string;
 			timeout?: number;
 		};
 		const timeout = params.timeout ?? 5000;
 
-		const hook = this.findHookByStepId(step.id);
-		if (!hook) {
-			throw new Error(`No hook found for waitRequest: ${params.messageType}`);
-		}
+		const hook = this.hookOf(step);
 
 		// Strict ordering check for waitRequest
 		if (hook.resolved) {
@@ -122,7 +136,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 		try {
 			// Wait for handleIncomingRequest to resolve (after executing handlers)
-			await this.awaitHook(hook, timeout);
+			await this.awaitHook(hook, timeout, context);
 		} finally {
 			if (!hook.persistent) {
 				this.removeHook(hook.id);
@@ -158,24 +172,20 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		stampMetadata(step, { request });
 
 		try {
-			const result = await this.executeServerHandlers(step, message);
+			const result = await this.executeHandlers(step, request, message);
 
 			// Notify wait step that handling is complete
 			if (isWaitStep) {
 				this.resolveHook(hook, undefined);
 			}
 
-			if (!result) {
-				return null;
+			if (result.decision === "answer") {
+				stampMetadata(step, { response: result.answer });
+				return result.answer as P["$response"];
 			}
 
-			if (result.type === "response") {
-				stampMetadata(step, { response: result.payload });
-				return result.payload as P["$response"];
-			}
-
-			if (this.isProxy) {
-				const forwarded = await this.forwardRequest(result.type, result.payload);
+			if (this.isProxy && result.decision !== "drop") {
+				const forwarded = await this.forwardRequest(messageType, result.message);
 				stampMetadata(step, { response: forwarded });
 				return forwarded;
 			}
@@ -184,52 +194,11 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		} catch (error) {
 			// Notify wait step of error
 			if (isWaitStep) {
-				this.rejectHook(hook, error instanceof Error ? error : new Error(String(error)));
+				this.rejectHook(hook, toError(error));
 			}
-
-			if (error instanceof DropMessageError) {
-				return null;
-			}
-			if (error instanceof Error) {
-				this.trackUnhandledError(error);
-			}
+			this.trackUnhandledError(toError(error), step.testCaseId);
 			throw error;
 		}
-	}
-
-	/**
-	 * Execute handlers for server step.
-	 * Extracts payload from message and handles response type specially.
-	 */
-	private async executeServerHandlers<TMessage extends { type: string; payload: unknown }>(
-		step: Step,
-		message: TMessage
-	): Promise<TMessage | null> {
-		let payload = message.payload;
-		let resultType = message.type;
-
-		for (const handler of step.handlers) {
-			const result = await this.executeHandler(handler, step, payload, message);
-
-			if (result === null) {
-				return null;
-			}
-
-			if (result !== undefined) {
-				if (typeof result === "object" && result !== null && "type" in result && "payload" in result) {
-					const typed = result as { type: string; payload: unknown };
-					if (typed.type === "response") {
-						return typed as unknown as TMessage;
-					}
-					payload = typed.payload;
-					resultType = typed.type;
-				} else {
-					payload = result;
-				}
-			}
-		}
-
-		return { ...message, type: resultType, payload } as TMessage;
 	}
 
 	// =========================================================================
@@ -245,52 +214,9 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		const params = handler.params as Record<string, unknown>;
 
 		switch (handler.type) {
-			case "assert": {
-				const predicate = params.predicate as (p: unknown) => boolean | undefined | Promise<boolean | undefined>;
-				const description = handler.description;
-				try {
-					const result = await predicate(payload);
-					if (result === false) {
-						const errorMsg = description ? `Assertion failed: ${description}` : "Assertion failed";
-						recordAssertion(step, { passed: false, description, error: errorMsg });
-						throw new Error(errorMsg);
-					}
-					recordAssertion(step, { passed: true, description });
-					return undefined;
-				} catch (err) {
-					if (err instanceof Error && !err.message.startsWith("Assertion failed")) {
-						recordAssertion(step, { passed: false, description, error: err.message });
-					}
-					throw err;
-				}
-			}
-
-			case "transform": {
-				const transformFn = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				return await transformFn(payload);
-			}
-
-			case "delay": {
-				const ms = params.ms as number | (() => number);
-				const delayMs = typeof ms === "function" ? ms() : ms;
-				await sleep(delayMs);
-				return undefined;
-			}
-
-			case "drop":
-				throw new DropMessageError();
-
-			case "proxy": {
-				const transformFn = params.handler as ((p: unknown) => unknown | Promise<unknown>) | undefined;
-				if (transformFn) {
-					return await transformFn(payload);
-				}
-				return undefined;
-			}
-
 			case "mockResponse": {
 				const responseHandler = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				const response = await responseHandler(payload);
+				const response = await this.callUser(step, "mockResponse", () => responseHandler(payload));
 
 				// Auto-validate outgoing mock response
 				if (this._validation?.validateResponses !== false) {
@@ -300,38 +226,11 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 					}
 				}
 
-				return { type: "response", payload: response };
-			}
-
-			case "validate": {
-				const explicitSchema = params.schema as SchemaLike | undefined;
-				const lookupKey = params.lookupKey as string;
-				const lookupDirection = params.lookupDirection as string;
-
-				const schema = explicitSchema ?? this.lookupSchema(lookupKey, lookupDirection);
-				if (!schema) {
-					throw new ValidationError(`No schema registered for '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-					});
-				}
-
-				try {
-					return schema.parse(payload);
-				} catch (cause) {
-					if (cause instanceof ValidationError) throw cause;
-					throw new ValidationError(`Validation failed for ${this.name} '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-						cause,
-					});
-				}
+				return response;
 			}
 
 			default:
-				return undefined;
+				return this.executeCommonHandler(handler, step, payload);
 		}
 	}
 
@@ -350,6 +249,10 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		if (direction === "request") return opSchema.request;
 		if (direction === "response") return opSchema.response;
 		return undefined;
+	}
+
+	protected schemaNames(direction: string): string[] {
+		return Object.keys(this._schema ?? {}).filter((name) => this.lookupSchema(name, direction));
 	}
 
 	/**

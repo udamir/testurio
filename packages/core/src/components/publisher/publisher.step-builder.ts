@@ -36,6 +36,7 @@ export class PublisherStepBuilder<
 	 * @param options - Adapter-specific publish options
 	 */
 	publish<K extends Topic<T>>(topic: K, payload: ValueOrFactory<Payload<T, K>>, options?: TOptions): void {
+		this.argumentsOf("publish").name("topic", topic);
 		this.registerStep({
 			type: "publish",
 			description: `Publish to ${topic}`,
@@ -56,6 +57,7 @@ export class PublisherStepBuilder<
 	 * @param messages - Adapter-specific batch messages
 	 */
 	publishBatch<K extends Topic<T>>(topic: K, messages: ValueOrFactory<TBatchMessage[]>): void {
+		this.argumentsOf("publishBatch").name("topic", topic);
 		this.registerStep({
 			type: "publishBatch",
 			description: `Publish batch to ${topic}`,
