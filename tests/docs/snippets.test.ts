@@ -1,0 +1,102 @@
+/**
+ * The documentation against the code: its examples compile, and it names nothing that does not exist.
+ */
+
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { ERRORS, WARNINGS } from "testurio/internal";
+import { describe, expect, it } from "vitest";
+import { blocksOf, compile, documentationPages, modulesOf, ROOT_DIR, readPage } from "./snippets";
+
+const pages = documentationPages();
+/** Pages that show how a test was written before */
+const isHistory = (page: string) => page.startsWith("docs-site/migration/") || page === "docs-site/changelog.md";
+
+/** Blocks that are no program. This number may only go down. */
+const FRAGMENTS = 0;
+
+describe("examples of the documentation", () => {
+	it("T-PKG-06: compile against the packages", () => {
+		expect(compile(pages.flatMap((page) => modulesOf(page)))).toEqual([]);
+	}, 120_000);
+
+	it("T-PKG-06: a wrong option name is an error with its page and line", () => {
+		const text = [
+			"```typescript",
+			"import { HttpProtocol } from 'testurio';",
+			"```",
+			"```ts",
+			"const protocol = new HttpProtocol({",
+			"  timeOut: 5,",
+			"});",
+			"```",
+		].join("\n");
+		const errors = compile(modulesOf("page.md", blocksOf("page.md", text)));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatch(/^page\.md:6: .*'timeOut' does not exist/);
+	}, 120_000);
+
+	it("T-PKG-06: skips only the known fragments", () => {
+		const fragments = pages.flatMap((page) => blocksOf(page)).filter((block) => block.fragment);
+		expect(fragments).toHaveLength(FRAGMENTS);
+	});
+});
+
+describe("names in the documentation", () => {
+	const removed =
+		/test\.wait\(|waitUntil|\bIReporter\b|\bIDataSourceAdapter\b|\bPgAdapter\b|packageName|\bExpress\b|\brecording\b|waitForMessage|TestExecutionOptions|maxPayloadSize/;
+
+	it.each(pages.filter((page) => !isHistory(page)))("T-PKG-08: %s uses no removed name", (page) => {
+		const lines = readPage(page).split("\n");
+		expect(lines.filter((line) => removed.test(line))).toEqual([]);
+	});
+
+	it("T-PKG-08: every code exists", () => {
+		const codes = new Set([...Object.keys(ERRORS), ...Object.keys(WARNINGS)]);
+		const named = pages.flatMap((page) =>
+			(readPage(page).match(/\b(?:ERR|WARN)_[A-Z_]+[A-Z]/g) ?? []).map((code) => ({ page, code }))
+		);
+		expect(named.length).toBeGreaterThan(codes.size);
+		expect(named.filter(({ code }) => !codes.has(code))).toEqual([]);
+	});
+
+	it("T-PKG-08: every link inside the documentation has a target", () => {
+		const broken = pages.flatMap((page) =>
+			[...readPage(page).matchAll(/\]\((\/[^)\s]*|\.{0,2}[^)\s:]*|#[^)\s]*)\)/g)]
+				.map(([, link]) => link)
+				.filter((link) => !hasTarget(page, link))
+				.map((link) => `${page}: ${link}`)
+		);
+		expect(broken).toEqual([]);
+	});
+});
+
+function hasTarget(page: string, link: string): boolean {
+	const [target, anchor] = link.split("#");
+	const base = target.startsWith("/") ? path.join("docs-site", target) : path.join(path.dirname(page), target);
+	const file = target === "" ? page : [base, `${base}.md`, `${base}index.md`].find((name) => name.endsWith(".md") && existsSync(path.join(ROOT_DIR, name)));
+	if (!file) return false;
+	return !anchor || anchorsOf(file).has(anchor);
+}
+
+/** Anchors of the headings, as VitePress makes them */
+function anchorsOf(page: string): Set<string> {
+	const headings = readPage(page).replaceAll(/^```.*?^```/gms, "").matchAll(/^#+ (.+)$/gm);
+	return new Set(
+		[...headings].map(([, heading]) =>
+			heading
+				.toLowerCase()
+				.replaceAll(/[^\p{L}\p{N}_-]+/gu, "-")
+				.replaceAll(/-{2,}/g, "-")
+				.replaceAll(/^-|-$/g, "")
+		)
+	);
+}
+
+describe("changelog page", () => {
+	it("T-PKG-09: includes CHANGELOG.md and holds no copy", () => {
+		const page = readPage("docs-site/changelog.md");
+		expect(page).toContain("<!--@include: ../CHANGELOG.md-->");
+		expect(page).not.toMatch(/^## \[/m);
+	});
+});
