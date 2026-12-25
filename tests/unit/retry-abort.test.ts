@@ -2,12 +2,19 @@
  * The end of a retry loop: limit, abort, and what it leaves behind.
  */
 
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { RetryTimeoutError } from "testurio";
 import { normalizeRetryPolicy, runWithRetry } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 
 const forever = (interval: number, timeout = 5000) => normalizeRetryPolicy<unknown>(() => true, { timeout, interval });
 const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+/** A garbage collection now. Without it nobody knows whether one ran during the test. */
+function collectGarbage(): void {
+	setFlagsFromString("--expose-gc");
+	runInNewContext("gc")();
+}
 const immediate = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("runWithRetry", () => {
@@ -108,8 +115,11 @@ describe("runWithRetry", () => {
 		};
 		await runWithRetry(forever(0, 60_000), attempt, "op", { signal: controller.signal }).catch(() => {});
 		expect(attempts).toBe(100_000);
+		// A WeakRef keeps its object until the current turn of the event loop ends
+		await immediate();
+		collectGarbage();
 		// A list of all results would keep the first ones alive until here
-		expect(released.filter((ref) => ref.deref()).length).toBeLessThan(100);
+		expect(released.filter((ref) => ref.deref())).toHaveLength(0);
 
 		const error = new RetryTimeoutError(100_000, 5000, { attempts }, new Error("not ready"), "op");
 		expect(error).toMatchObject({ attempts: 100_000, lastResult: { attempts }, code: "ERR_RETRY_TIMEOUT" });

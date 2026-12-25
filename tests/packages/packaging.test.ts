@@ -141,7 +141,8 @@ describe("Packed packages", () => {
 });
 
 describe("Release script", () => {
-	const VERSION = "0.9.0";
+	/** Never the current version, so that there is always something to change */
+	const VERSION = "100.0.0";
 	const copy = path.join(WORK_DIR, "release");
 	const files = ["package.json", ...folders.map((folder) => path.join(folder, "package.json"))];
 	const texts = () => files.map((file) => readFileSync(path.join(copy, file), "utf-8"));
@@ -149,7 +150,7 @@ describe("Release script", () => {
 		run(process.execPath, [path.join(ROOT_DIR, "scripts/release.mjs"), ...args], { cwd: copy });
 
 	beforeAll(() => {
-		for (const file of [...files, "pnpm-workspace.yaml", "README.md", "packages/core/README.md"]) {
+		for (const file of [...files, "pnpm-workspace.yaml", "pnpm-lock.yaml", "README.md", "packages/core/README.md"]) {
 			cpSync(path.join(ROOT_DIR, file), path.join(copy, file));
 		}
 	});
@@ -164,7 +165,7 @@ describe("Release script", () => {
 		expect(texts()).toEqual(before);
 	});
 
-	it("T-PKG-05: sets the version everywhere, and a second run changes nothing", { timeout: 60_000 }, async () => {
+	it("T-PKG-05: sets the version everywhere, and a second run changes nothing", { timeout: 180_000 }, async () => {
 		writeFileSync(path.join(copy, "README.md"), "# New text\n");
 		await release(VERSION);
 
@@ -175,7 +176,7 @@ describe("Release script", () => {
 		expect(texts()).toEqual(after);
 
 		// pnpm replaces the peer range when it packs
-		await runIn(copy, "pnpm", "install", "--offline", "--ignore-scripts");
+		await runIn(copy, "pnpm", "install", "--prefer-offline", "--no-frozen-lockfile", "--ignore-scripts");
 		const others = folders.filter((folder) => folder !== "packages/core");
 		for (const folder of others) {
 			await runIn(path.join(copy, folder), "pnpm", "pack", "--out", "packed.tgz");
