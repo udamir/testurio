@@ -115,6 +115,14 @@ export function requestForSchema(schema: SchemaLike | undefined, request: unknow
 	return view;
 }
 
+/** The result of a schema with the real path instead of the template, and with the parameters of the path */
+export function requestFromSchema(schema: SchemaLike | undefined, result: unknown, request: unknown): unknown {
+	const template = routeOfSchema(schema).path;
+	if (!isObject(result) || !isObject(request) || template === undefined || result.path !== template) return result;
+	const { path, params } = request;
+	return { ...(params !== undefined && { params }), ...result, path };
+}
+
 function isPathOf(template: string, path: string): boolean {
 	if (!template.includes("{")) return false;
 	try {

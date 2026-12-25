@@ -114,6 +114,7 @@ export class TcpProtocol<S = never>
 	implements IAsyncProtocol<ResolveTcpType<S>>
 {
 	readonly type = "tcp";
+	readonly noPathHint = "remove it, a TCP connection has only host and port.";
 	override readonly schema?: AsyncSchemaInput;
 
 	/** Protocol options */

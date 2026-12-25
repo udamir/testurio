@@ -27,7 +27,10 @@ import {
 } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { GrpcStreamProtocol, GrpcUnaryProtocol } from "../../packages/protocol-grpc/src";
+import { TcpProtocol } from "../../packages/protocol-tcp/src";
 import { WebSocketProtocol } from "../../packages/protocol-ws/src";
+import { runCase } from "../helpers/run-case";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
@@ -241,5 +244,70 @@ describe("Options of a component", () => {
 		const error = refusal(type, "x", options);
 		expect(error.details.path).toBe(path);
 		expect(error.message).toContain(hint);
+	});
+
+	describe("a path in an address", () => {
+		const withPath = { ...address, path: "/api" };
+		const sync = [
+			{ protocol: http, hint: "put the path into the requests and routes" },
+			{ protocol: new GrpcUnaryProtocol(), hint: "remove it" },
+		];
+		const async = [
+			{ protocol: new TcpProtocol(), hint: "remove it" },
+			{ protocol: new GrpcStreamProtocol(), hint: "remove it" },
+		];
+		const cases = (
+			protocols: Array<{ protocol: { type: string }; hint: string }>,
+			client: Constructor,
+			server: Constructor
+		) =>
+			protocols.flatMap(({ protocol, hint }) => [
+				{ type: client, option: "targetAddress", valid: { protocol }, name: protocol.type, hint },
+				{ type: server, option: "listenAddress", valid: { protocol }, name: protocol.type, hint },
+				{
+					type: server,
+					option: "targetAddress",
+					valid: { protocol, listenAddress: address },
+					name: protocol.type,
+					hint,
+				},
+			]);
+
+		it.each([
+			...cases(sync, Client, Server),
+			...cases(async, AsyncClient, AsyncServer),
+		])("is refused in $option of $type.name with $name", ({ type, option, valid, hint }) => {
+			const error = refusal(type, "x", { ...valid, [option]: withPath });
+			expect(error.details).toMatchObject({ path: `${option}.path`, received: '"/api"' });
+			expect(error.message).toContain(`Fix: ${hint}`);
+		});
+
+		it("is accepted by WebSocket and by a protocol that says nothing about it", () => {
+			const own = { kind: "sync", type: "own", createClient: () => {}, createServer: () => {} };
+			expect(() => new AsyncClient("x", { protocol: ws, targetAddress: withPath })).not.toThrow();
+			expect(() => new AsyncServer("x", { protocol: ws, listenAddress: withPath })).not.toThrow();
+			expect(() => Reflect.construct(Client, ["x", { protocol: own, targetAddress: withPath }])).not.toThrow();
+		});
+
+		it("is refused when a function returns it", async () => {
+			const listenAddress = { host: "127.0.0.1", port: 0 };
+			const targetAddress = () => withPath;
+			const tcp = new TcpProtocol();
+			const client = await runCase([new Client("x", { protocol: http, targetAddress })], () => {});
+			const proxy = await runCase([new Server("x", { protocol: http, listenAddress, targetAddress })], () => {});
+			const server = new AsyncServer("tcp proxy", { protocol: tcp, listenAddress, targetAddress });
+			const tcpClient = new AsyncClient("tcp", { protocol: tcp, targetAddress: () => server.address ?? address });
+			const tcpProxy = await runCase([server, tcpClient], (test) => {
+				test.use(tcpClient).connect();
+				test.use(tcpClient).sendMessage("a", {});
+				test.use(tcpClient).waitDisconnect();
+			});
+			const direct = new AsyncClient("direct", { protocol: tcp, targetAddress });
+			const own = await runCase([direct], (test) => test.use(direct).connect());
+			for (const { failure, error } of [client, proxy, tcpProxy, own]) {
+				expect(failure?.code, error).toBe("ERR_INVALID_OPTION");
+				expect(error).toContain('"targetAddress().path"');
+			}
+		});
 	});
 });

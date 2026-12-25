@@ -32,6 +32,7 @@
  * ```
  */
 
+import type { InferSyncService, SyncSchemaInput } from "../../validation/validation.types";
 import type { SyncOperation, SyncRequestOptions } from "../base";
 
 // =============================================================================
@@ -61,8 +62,8 @@ export type HasPathParams<T extends string> = T extends `${string}{${string}}${s
 /**
  * Transform HTTP request type to expand path templates
  */
-export type ExpandHttpRequest<T> = T extends { path: infer P extends string }
-	? Omit<T, "path"> & { path: ExpandPath<P> }
+export type ExpandHttpRequest<T> = T extends { path: string }
+	? { [K in keyof T]: K extends "path" ? ExpandPath<T[K] & string> : T[K] }
 	: T;
 
 /**
@@ -142,6 +143,25 @@ export type TransformHttpService<S> = {
 	[K in keyof S]: S[K] extends { request: infer R; response: infer Res }
 		? { request: ExpandHttpRequest<R>; serverRequest: WithRequiredParams<R>; response: Res }
 		: S[K];
+};
+
+/** A request of a schema in a server hook: with the path parameters, unless the schema describes them itself */
+type SchemaServerRequest<T> = T extends { path: infer P extends string }
+	? "params" extends keyof T
+		? ExpandHttpRequest<T>
+		: ExtractPathParamNames<P> extends never
+			? ExpandHttpRequest<T>
+			: ExpandHttpRequest<T> & { params: ExtractPathParams<P> }
+	: T;
+
+/**
+ * The service of a schema, with the same handling of path templates as `TransformHttpService`:
+ * `path: z.literal("/users/{id}")` stands for every path that fits.
+ */
+export type HttpServiceOfSchema<S extends SyncSchemaInput> = {
+	[K in keyof S]: InferSyncService<S>[K] extends { request: infer R; response: infer Res }
+		? { request: ExpandHttpRequest<R>; serverRequest: SchemaServerRequest<R>; response: Res }
+		: never;
 };
 
 // =============================================================================

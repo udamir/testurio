@@ -141,7 +141,8 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 * Returns a step-owning request builder for fluent chaining of `.onResponse()` and `.retry(...)`.
 	 *
 	 * @param messageType - Message type identifier (operationId for HTTP, method name for gRPC)
-	 * @param data - Request data (type comes directly from service definition)
+	 * @param data - Request data (type comes directly from service definition), or a function that returns it.
+	 *   `timeout` in it is the limit for this request in ms, instead of that of the protocol.
 	 * @param traceId - Optional traceId for explicit correlation with onResponse()
 	 * @returns SyncClientRequestBuilder for chaining `.onResponse()` / `.retry(...)`
 	 *

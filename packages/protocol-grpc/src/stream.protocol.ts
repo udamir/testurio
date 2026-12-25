@@ -46,7 +46,7 @@ import type {
 import { BaseAsyncProtocol } from "testurio";
 import { checkOptions, checkSchemaMap, DEFAULT_TIMEOUTS, type OptionRules } from "testurio/internal";
 import { checkFields } from "./message-checks";
-import { COMMON_RULES, checkName } from "./options";
+import { COMMON_RULES, checkName, NO_PATH_HINT } from "./options";
 import { type GrpcMethodDefinition, type GrpcSchema, refuseUnary, SchemaRegistry } from "./schema-loader";
 import { GrpcStreamClientAdapter, GrpcStreamServerAdapter } from "./stream.adapters";
 import type { DefaultGrpcStreamMessages, GrpcStreamConnectParams, GrpcStreamProtocolOptions } from "./types";
@@ -95,6 +95,7 @@ export class GrpcStreamProtocol<S = never>
 	implements IAsyncProtocol<ResolveGrpcStreamType<S>, GrpcStreamConnectParams>
 {
 	readonly type = "grpc-stream";
+	readonly noPathHint = NO_PATH_HINT;
 	override readonly schema?: AsyncSchemaInput;
 
 	private readonly registry: SchemaRegistry;

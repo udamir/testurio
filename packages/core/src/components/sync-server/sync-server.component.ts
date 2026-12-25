@@ -10,7 +10,7 @@
  * - waitRequest (strict): Error if request arrives before step starts
  */
 
-import { checkAddress, checkTls, required } from "../../errors/checks";
+import { checkTls, required } from "../../errors/checks";
 import { createError, type TestWarning } from "../../errors/create-error";
 import { TesturioError } from "../../errors/testurio-error";
 import type {
@@ -31,7 +31,8 @@ import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
 import {
-	checkAddressOrFunction,
+	addressCheck,
+	addressOrFunctionCheck,
 	checkComponentOptions,
 	checkedLater,
 	protocolCheck,
@@ -92,8 +93,8 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	constructor(name: string, options: ServerOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
 			protocol: protocolCheck("sync", "createServer"),
-			listenAddress: required(checkAddress),
-			targetAddress: checkAddressOrFunction,
+			listenAddress: required(addressCheck(options?.protocol)),
+			targetAddress: addressOrFunctionCheck(options?.protocol),
 			tls: checkedLater,
 			targetTls: checkedLater,
 			validation: switchesCheck("validateRequests", "validateResponses"),
@@ -383,8 +384,10 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 			case "validate": {
 				const isRegistered = params.schema === undefined && params.lookupDirection === "request";
-				const value = isRegistered ? this.schemaView(String(params.lookupKey), payload) : payload;
-				return this.executeCommonHandler(handler, step, value);
+				if (!isRegistered) return this.executeCommonHandler(handler, step, payload);
+				const operation = String(params.lookupKey);
+				const result = await this.executeCommonHandler(handler, step, this.schemaView(operation, payload));
+				return this.protocol.requestFromSchema?.(operation, result, payload) ?? result;
 			}
 
 			default: {
