@@ -111,4 +111,8 @@ An operation without `operationId` gets a name from its method and path:
 
 If two operations get the same name, the command fails with `CLI_NAME_CONFLICT`. Give one of them an `operationId`.
 
+## Formatting
+
+The schemas of an OpenAPI document are formatted if your project has Biome: `npm install -D @biomejs/biome`.
+
 See [Limits](/guide/limits#generated-schemas) for what the schemas do not check.

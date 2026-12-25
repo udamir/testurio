@@ -41,6 +41,8 @@ const petStore = new HttpProtocol({ schema: operations });
 const petStoreTypes = new HttpProtocol<PetStore>();
 ```
 
+The schemas of an OpenAPI document are formatted if your project has Biome: `npm install -D @biomejs/biome`.
+
 A `.proto` file gives a schema for each service:
 
 ```typescript

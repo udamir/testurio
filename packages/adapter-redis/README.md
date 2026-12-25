@@ -86,7 +86,7 @@ const adapter = new RedisPubSubAdapter({
   host: 'localhost',   // Required
   port: 6379,
   usePatterns: true,   // Topics of subscribers are patterns, such as orders.*
-  redisOptions: {},    // Other ioredis options
+  redisOptions: {},    // Other ioredis options. commandTimeout replaces the 10 s limit of publish()
 });
 
 interface Topics {
