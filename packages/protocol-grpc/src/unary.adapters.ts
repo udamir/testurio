@@ -34,6 +34,9 @@ type RequestHandler = (
 	context: RequestContext
 ) => Promise<RequestOutcome<GrpcAnswer>>;
 
+/** Milliseconds by which a timer of Node can be early, because it starts from the time of the event loop */
+const TIMER_TOLERANCE = 5;
+
 /** What a handler of @grpc/grpc-js passes to its callback */
 interface UnaryReply {
 	metadata?: GrpcAnswer["metadata"];
@@ -185,8 +188,8 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 		const limit = request.timeout ?? timeout ?? this.options.timeout;
 		signal?.throwIfAborted();
 
-		const started = performance.now();
-		const { response, hasAnswered } = await this.call(method, request, { limit, signal });
+		const deadline = limit ? Date.now() + limit : undefined;
+		const { response, hasAnswered } = await this.call(method, request, { deadline, signal });
 		const { code } = response;
 		const place = { operation, address: this.address };
 		const reason = describeStatus(response);
@@ -195,7 +198,8 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 		if (this.isClosed) throw createError("ERR_REQUEST_FAILED", { ...place, reason: "client stopped", code });
 		signal?.throwIfAborted();
 		// Its answer does not matter any more, also when it has sent the same status
-		const isLate = code === grpc.status.DEADLINE_EXCEEDED && !!limit && performance.now() - started >= limit;
+		const isLate =
+			code === grpc.status.DEADLINE_EXCEEDED && deadline !== undefined && Date.now() >= deadline - TIMER_TOLERANCE;
 		if (received !== undefined && (isOwnStatus || isLate)) {
 			throw createError("ERR_UPSTREAM", { ...place, reason, code, status: code });
 		}
@@ -207,7 +211,7 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 	private call(
 		{ path, requestSerialize, responseDeserialize }: grpc.MethodDefinition<unknown, unknown>,
 		{ payload, metadata }: { payload?: unknown; metadata?: Readonly<Record<string, unknown>> },
-		{ limit, signal }: { limit?: number; signal?: AbortSignal }
+		{ deadline, signal }: { deadline?: number; signal?: AbortSignal }
 	): Promise<Received> {
 		return new Promise((resolve) => {
 			let headers: grpc.Metadata | undefined;
@@ -219,7 +223,7 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 				responseDeserialize,
 				payload,
 				createGrpcMetadata(metadata),
-				limit ? { deadline: Date.now() + limit } : {},
+				deadline === undefined ? {} : { deadline },
 				(error, value) => {
 					failure = error;
 					message = value;

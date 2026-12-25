@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type Server as NetServer, type Socket } from "node:net";
 import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
-import type { TlsConfig } from "testurio";
+import { TestScenario, type TlsConfig, testCase } from "testurio";
 import { afterEach, describe, expect, it } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
 import {
@@ -295,6 +295,22 @@ describe("limits", () => {
 		});
 		expect(failure?.code).toBe("ERR_REQUEST_TIMEOUT");
 		expect(error).toContain("100 ms");
+	});
+
+	// The clocks of Node and of grpc-js differ by up to a millisecond
+	it("T-GRP-22 names the timeout for every call without an answer", async () => {
+		const backend = await startBackend(() => {});
+		const client = unaryClient("client", backend, { protocol: { timeout: 10 } });
+		const { testCases } = await new TestScenario({ name: "late", components: [client] }).run(
+			Array.from({ length: 100 }, (_, i) =>
+				testCase(`call ${i}`, (test) => {
+					const api = test.use(client);
+					api.request("GetUser", REQUEST);
+					api.onResponse("GetUser");
+				})
+			)
+		);
+		expect(new Set(testCases.map(({ failure }) => failure?.code))).toEqual(new Set(["ERR_REQUEST_TIMEOUT"]));
 	});
 
 	it("T-GRP-22 ends the opening of a stream after the timeout", async () => {
