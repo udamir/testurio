@@ -1,6 +1,6 @@
 {
   "name": "@testurio/core-bench",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "Benchmarks of testurio and its protocols, checked against the limits in budget.json",
   "type": "module",

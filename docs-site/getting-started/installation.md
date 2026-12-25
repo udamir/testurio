@@ -129,7 +129,7 @@ describe('User API', () => {
     });
 
     const result = await scenario.run(tc);
-    expect(result.passed, result.error).toBe(true);
+    expect(result.passed, result.testCases[0]?.error ?? result.error).toBe(true);
   });
 });
 ```

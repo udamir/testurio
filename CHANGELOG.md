@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-26
+
+- **TypeScript 7:** `testurio generate` reads `testurio.config.ts` in projects with TypeScript 7 or without TypeScript; an enum in the config still needs TypeScript 5 or 6.
+- **Vitest example:** the message of `expect(result.passed, …)` in the documentation now has the reason of a failed check.
+
 ## [0.9.0] - 2026-12-25
 
 - **Breaking:** Node.js 24 is required, wrong options throw, and some hooks and messages behave differently; see the [migration page](https://udamir.github.io/testurio/migration/0.9.html).

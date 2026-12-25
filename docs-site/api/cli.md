@@ -27,6 +27,8 @@ Creates `testurio.config.ts`.
 
 The first of `testurio.config.ts`, `.js`, `.mjs`, `.cjs`, `.json`, `.yaml` and `.yml` in the current folder is used. Paths are relative to it.
 
+`testurio.config.ts` needs no `typescript` package: Node.js runs it and only removes the types. Import types with `import type`, and write the extension in imports of files. A config with an enum or a namespace needs TypeScript 5 or 6 in the project.
+
 ```typescript
 import { defineConfig } from '@testurio/cli';
 

@@ -191,12 +191,12 @@ import { describe, expect, it } from 'vitest';
 describe('User API', () => {
   it('gets a user', async () => {
     const result = await scenario.run(getUser);
-    expect(result.passed, result.testCases[0]?.error).toBe(true);
+    expect(result.passed, result.testCases[0]?.error ?? result.error).toBe(true);
   });
 
   it('creates a user', async () => {
     const result = await scenario.run(createUser);
-    expect(result.passed, result.testCases[0]?.error).toBe(true);
+    expect(result.passed, result.testCases[0]?.error ?? result.error).toBe(true);
   });
 });
 ```

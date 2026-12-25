@@ -32,6 +32,16 @@ export function configError(file: string, reason: string, issues: string[] = [],
 	return new CliError("CLI_CONFIG", message, { file, reason, issues }, cause);
 }
 
+/** Node.js cannot run the config as it is, and no TypeScript is there that can compile it. */
+export function typeScriptConfigError(file: string, reason: string, cause: unknown): CliError {
+	const message =
+		`${file}: ${reason}\n` +
+		"  Node.js runs TypeScript files by removing their types.\n" +
+		"  Fix: import types with `import type`, write the extension in imports of files, use no enums or namespaces,\n" +
+		'  and in a project of type "commonjs" name imported files .mts. Or install TypeScript 5 or 6 to compile the config.';
+	return new CliError("CLI_CONFIG", message, { file, reason, issues: [] }, cause);
+}
+
 export function inputError(input: string, reason: string): CliError {
 	const message = `Cannot read input "${input}": ${reason}. Supported: .yaml, .yml, .json (OpenAPI), .proto (gRPC).`;
 	return new CliError("CLI_INPUT", message, { input, reason });
