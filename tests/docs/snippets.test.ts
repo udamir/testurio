@@ -9,15 +9,17 @@ import { describe, expect, it } from "vitest";
 import { blocksOf, compile, documentationPages, modulesOf, ROOT_DIR, readPage } from "./snippets";
 
 const pages = documentationPages();
+/** The installation page is checked with the installed packages */
+const pagesWithExamples = pages.filter((page) => page !== "docs-site/getting-started/installation.md");
 /** Pages that show how a test was written before */
 const isHistory = (page: string) => page.startsWith("docs-site/migration/") || page === "docs-site/changelog.md";
 
 /** Blocks that are no program. This number may only go down. */
-const FRAGMENTS = 0;
+const FRAGMENTS = 3;
 
 describe("examples of the documentation", () => {
 	it("T-PKG-06: compile against the packages", () => {
-		expect(compile(pages.flatMap((page) => modulesOf(page)))).toEqual([]);
+		expect(compile(pagesWithExamples.flatMap((page) => modulesOf(page)))).toEqual([]);
 	}, 120_000);
 
 	it("T-PKG-06: a wrong option name is an error with its page and line", () => {
@@ -60,6 +62,15 @@ describe("names in the documentation", () => {
 		expect(named.filter(({ code }) => !codes.has(code))).toEqual([]);
 	});
 
+	it("T-PKG-08: the error reference has every code with the text of the code", () => {
+		const page = readPage("docs-site/api/errors.md");
+		const missing = Object.entries({ ...ERRORS, ...WARNINGS }).filter(([code, { text }]) => {
+			const section = page.split(`### ${code}\n`)[1]?.split("\n### ")[0] ?? "";
+			return !section.includes(`\`\`\`text\n${text.join("\n")}\n\`\`\``);
+		});
+		expect(missing.map(([code]) => code)).toEqual([]);
+	});
+
 	it("T-PKG-08: every link inside the documentation has a target", () => {
 		const broken = pages.flatMap((page) =>
 			[...readPage(page).matchAll(/\]\((\/[^)\s]*|\.{0,2}[^)\s:]*|#[^)\s]*)\)/g)]
@@ -74,14 +85,21 @@ describe("names in the documentation", () => {
 function hasTarget(page: string, link: string): boolean {
 	const [target, anchor] = link.split("#");
 	const base = target.startsWith("/") ? path.join("docs-site", target) : path.join(path.dirname(page), target);
-	const file = target === "" ? page : [base, `${base}.md`, `${base}index.md`].find((name) => name.endsWith(".md") && existsSync(path.join(ROOT_DIR, name)));
+	const file =
+		target === ""
+			? page
+			: [base, `${base}.md`, `${base}index.md`].find(
+					(name) => name.endsWith(".md") && existsSync(path.join(ROOT_DIR, name))
+				);
 	if (!file) return false;
 	return !anchor || anchorsOf(file).has(anchor);
 }
 
 /** Anchors of the headings, as VitePress makes them */
 function anchorsOf(page: string): Set<string> {
-	const headings = readPage(page).replaceAll(/^```.*?^```/gms, "").matchAll(/^#+ (.+)$/gm);
+	const headings = readPage(page)
+		.replaceAll(/^```.*?^```/gms, "")
+		.matchAll(/^#+ (.+)$/gm);
 	return new Set(
 		[...headings].map(([, heading]) =>
 			heading

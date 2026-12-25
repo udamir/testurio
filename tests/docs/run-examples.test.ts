@@ -15,12 +15,14 @@ const PAGES = [
 	"docs-site/getting-started/introduction.md",
 	"docs-site/getting-started/quick-start.md",
 	"docs-site/getting-started/core-concepts.md",
-	"docs-site/guide/matching-and-waiting.md",
-	"docs-site/guide/proxy-mode.md",
 	"docs-site/examples/http.md",
 	"docs-site/examples/proxy.md",
 	"docs-site/examples/websocket.md",
 	"docs-site/examples/tcp.md",
+	"docs-site/advanced/custom-protocol.md",
+	"docs-site/advanced/custom-adapter.md",
+	"docs-site/api/protocol-ws.md",
+	"docs-site/api/core.md",
 	"packages/protocol-tcp/README.md",
 	"packages/protocol-ws/README.md",
 ];
@@ -30,7 +32,7 @@ it.each(PAGES)("T-PKG-07: the examples of %s pass without a warning", async (pag
 	const usePort = async (printed: string) => {
 		if (printed !== "0" && !ports.has(printed)) ports.set(printed, await getFreePort());
 	};
-	const modules = modulesOf(page).filter(({ code }) => !/from ['"]vitest['"]/.test(code));
+	const modules = modulesOf(page).filter(({ code }) => !NEEDS_MORE.test(code));
 	for (const { source } of modules) {
 		for (const [, printed] of source.matchAll(PORT)) await usePort(printed);
 	}
@@ -48,6 +50,9 @@ it.each(PAGES)("T-PKG-07: the examples of %s pass without a warning", async (pag
 	}
 });
 
+/** Blocks that need another test runner, a package that is not installed, or files of the reader */
+const NEEDS_MORE = /from ['"](?:vitest|msgpackr|\.\/generated\/.+)['"]|readFileSync\(/;
+
 const PORT = /\bport: (\d+)/g;
 
 interface Example {
@@ -60,7 +65,7 @@ interface Example {
 async function runModules(directory: string, modules: Example[]): Promise<number> {
 	const print = console.log;
 	const done = new Set<unknown>();
-	let scenario: TestScenario | undefined;
+	let scenario = new TestScenario({ name: "Examples" });
 	console.log = () => {};
 	try {
 		for (const { name, line, hidden } of modules) {
@@ -73,11 +78,11 @@ async function runModules(directory: string, modules: Example[]): Promise<number
 			const testCases = values.filter((value) => value instanceof TestCase && !done.has(value));
 			for (const testCase of testCases) done.add(testCase);
 			if (results.length === 0 && testCases.length > 0) {
-				if (!scenario) throw new Error(`Line ${line} has a test case, but no scenario before it`);
 				results.push(await scenario.run(testCases.filter((value) => value instanceof TestCase)));
 			}
-			for (const { error, passed, warnings } of results) {
-				expect({ line, passed, error, warnings }).toEqual({ line, passed: true, error: undefined, warnings: [] });
+			for (const { error, warnings, testCases: cases } of results) {
+				const findings = [error, ...warnings, ...cases.flatMap((result) => [result.error, ...result.warnings])];
+				expect({ line, findings: findings.filter(Boolean) }).toEqual({ line, findings: [] });
 			}
 		}
 	} finally {

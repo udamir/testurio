@@ -114,7 +114,8 @@ function namesOf(code: string) {
 		} else if (isNamedDeclaration(statement) && statement.name) {
 			declared.add(statement.name.text);
 			if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) types.add(statement.name.text);
-			if (ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(isExport)) exported.add(statement.name.text);
+			if (ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(isExport))
+				exported.add(statement.name.text);
 		}
 	}
 	return { used, declared, exported, types };
@@ -134,7 +135,11 @@ function isNamedDeclaration(node: ts.Statement) {
 /** Compile the modules against the packages. Returns `page:line: error` for each error. */
 export function compile(modules: SnippetModule[]): string[] {
 	const configFile = path.join(ROOT_DIR, "tsconfig.json");
-	const { options } = ts.parseJsonConfigFileContent(ts.readConfigFile(configFile, ts.sys.readFile).config, ts.sys, ROOT_DIR);
+	const { options } = ts.parseJsonConfigFileContent(
+		ts.readConfigFile(configFile, ts.sys.readFile).config,
+		ts.sys,
+		ROOT_DIR
+	);
 	Object.assign(options, { noUnusedLocals: false, noUnusedParameters: false, noImplicitReturns: false });
 	const virtual = new Map(modules.map((module) => [path.join(import.meta.dirname, `${module.name}.ts`), module]));
 
