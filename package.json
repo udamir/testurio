@@ -24,6 +24,8 @@
     "test:unit": "vitest run tests/unit tests/types",
     "test:integration": "vitest run tests/integration",
     "test:coverage": "vitest run --coverage",
+    "bench": "pnpm --filter @testurio/core-bench bench",
+    "bench:short": "pnpm --filter @testurio/core-bench bench:short",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "typecheck": "tsc --noEmit && pnpm -r typecheck",

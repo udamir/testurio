@@ -516,6 +516,30 @@ importers:
         specifier: ^4.1.0
         version: 4.1.7(@types/node@24.19.5)(@vitest/coverage-v8@4.1.7)(vite@8.0.14(@types/node@24.19.5)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.9.0))
 
+  packages/core/bench:
+    devDependencies:
+      '@testurio/protocol-grpc':
+        specifier: workspace:*
+        version: link:../../protocol-grpc
+      '@testurio/protocol-tcp':
+        specifier: workspace:*
+        version: link:../../protocol-tcp
+      '@testurio/protocol-ws':
+        specifier: workspace:*
+        version: link:../../protocol-ws
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+      get-port:
+        specifier: ^7.1.0
+        version: 7.2.0
+      testurio:
+        specifier: workspace:*
+        version: link:..
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/protocol-grpc:
     dependencies:
       '@grpc/grpc-js':
