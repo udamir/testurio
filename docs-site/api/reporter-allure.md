@@ -1,6 +1,6 @@
 # @testurio/reporter-allure
 
-Allure TestOps reporter for Testurio. Converts test results to Allure-compatible format for interactive HTML reports.
+Writes the results as files for [Allure](https://allurereport.org).
 
 ```bash
 npm install @testurio/reporter-allure --save-dev
@@ -9,84 +9,75 @@ npm install @testurio/reporter-allure --save-dev
 ## AllureReporter
 
 ```typescript
+import { TestScenario } from 'testurio';
 import { AllureReporter } from '@testurio/reporter-allure';
 
-const scenario = new TestScenario({
-  name: 'API Tests',
-  components: [server, client],
-  reporters: [
-    new AllureReporter({
-      resultsDir: 'allure-results',
-    }),
-  ],
-});
-```
+const scenario = new TestScenario({ name: 'User API' });
 
-### Constructor Options
+scenario.addReporter(
+  new AllureReporter({
+    resultsDir: 'allure-results',
+    environmentInfo: { 'Node.js': process.version },
+    labels: [{ name: 'owner', value: 'team-api' }],
+    tmsUrlPattern: 'https://testrail.example.com/index.php?/cases/view/{id}',
+    issueUrlPattern: 'https://jira.example.com/browse/{id}',
+    includePayloads: true,
+  })
+);
+```
 
 | Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `resultsDir` | `string` | `"allure-results"` | Output directory for results |
-| `environmentInfo` | `Record<string, string>` | — | Environment info in report |
-| `labels` | `Label[]` | — | Default labels for all tests |
-| `tmsUrlPattern` | `string` | — | TMS link pattern (use `{id}`) |
-| `issueUrlPattern` | `string` | — | Issue link pattern (use `{id}`) |
-| `defaultEpic` | `string` | — | Default epic for all tests |
-| `defaultFeature` | `string` | — | Default feature for all tests |
-| `includePayloads` | `"parameters" \| "attachments" \| "both"` | — | Include payloads in steps |
-| `maxPayloadSize` | `number` | `1000` | Max payload size for parameters |
+|---|---|---|---|
+| `resultsDir` | `string` | `"allure-results"` | Folder for the files |
+| `environmentInfo` | `Record<string, string>` | — | Shown on the overview of the report |
+| `labels` | `Label[]` | — | Labels for all test cases |
+| `tmsUrlPattern` | `string` | — | Link for `.id()`, with `{id}` |
+| `issueUrlPattern` | `string` | — | Link for `.issue()`, with `{id}` |
+| `defaultEpic` | `string` | — | Epic of test cases without `.epic()` |
+| `defaultFeature` | `string` | — | Feature of test cases without `.feature()` |
+| `includePayloads` | `boolean \| "attachments" \| "both"` | `false` | Attach the payloads of the steps. The two texts mean the same as `true` |
 
-### Test Metadata
+A wrong or unknown option throws `ERR_INVALID_OPTION`.
 
-```typescript
-const tc = testCase('Get user', (test) => { /* ... */ })
-  .id('TC-001')
-  .epic('User Management')
-  .feature('User API')
-  .story('Get User')
-  .severity('critical')
-  .tags('api', 'smoke', 'regression')
-  .issue('BUG-123')
-  .description('Verifies user retrieval by ID');
-```
+## Payloads
 
-### Generating Reports
+Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`.
+
+| Component | Payloads |
+|---|---|
+| `Client` | `request` of `request()`, `response` of `onResponse()` and `waitResponse()` |
+| `Server` | `request` and `response` of its hooks |
+| `AsyncClient` | `message` of `sendMessage()`, `onEvent()`, `waitEvent()`; `payload` of `connect()` with parameters |
+| `AsyncServer` | `message` of `onMessage()`, `waitMessage()`, `sendEvent()`, `broadcast()` |
+| `Publisher`, `Subscriber` | `message` of their steps |
+| `DataSource` | `request` (the description) and `response` (what the callback has returned) of `exec()` |
+
+## Statuses
+
+| Status | Meaning |
+|---|---|
+| `passed` | No error. Warnings are in the description of the test case |
+| `failed` | A check did not pass: `assert()`, `expect()` or a schema |
+| `broken` | Any other error, for example a timeout or a refused connection |
+| `skipped` | A step that did not run because of an earlier error |
+
+## History
+
+Allure finds the earlier results of a test case by the names of its scenario and of the test case. Test cases with the same name in one scenario are told apart by their order.
+
+## Create the Report
 
 ```bash
-# Install Allure CLI
-npm install -g allure-commandline
-
-# Generate HTML report
-allure generate allure-results -o allure-report
-
-# Open in browser
-allure open allure-report
-
-# Or generate + open in one step
-allure serve allure-results
+npx allure-commandline serve allure-results
 ```
 
-### Output Files
+## Files
 
-| File | Description |
-|------|-------------|
-| `{uuid}-result.json` | Individual test result |
-| `{uuid}-container.json` | Container grouping test cases |
-| `environment.properties` | Environment information |
-| `{uuid}-attachment.{ext}` | Payload attachments |
+| File | Content |
+|---|---|
+| `{uuid}-result.json` | A test case |
+| `{uuid}-container.json` | The test cases of a scenario |
+| `{uuid}-attachment.{ext}` | A payload |
+| `environment.properties` | `environmentInfo` |
 
-## IReporter Interface
-
-Implement this interface to create custom reporters:
-
-```typescript
-interface IReporter {
-  readonly name: string;
-  onStart?(result: { name?: string; startTime: number }): void;
-  onTestCaseStart?(testCase: { name: string }): void;
-  onStepComplete?(step: TestStepResult): void;
-  onTestCaseComplete?(result: TestCaseResult): void;
-  onComplete(result: TestResult): void;
-  onError?(error: Error): void;
-}
-```
+If a file cannot be written, the result of the run has a `WARN_REPORTER_FAILED` warning.

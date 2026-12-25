@@ -1,102 +1,114 @@
 # @testurio/protocol-ws
 
-WebSocket protocol support for Testurio. Provides bidirectional messaging over persistent connections.
+WebSocket for `AsyncClient` and `AsyncServer`.
 
 ```bash
 npm install @testurio/protocol-ws --save-dev
 ```
 
-**Peer dependency:** `ws`
-
 ## WebSocketProtocol
 
-Used with `AsyncClient` and `AsyncServer` components.
-
 ```typescript
+import { AsyncClient, AsyncServer, TestScenario, testCase } from 'testurio';
 import { WebSocketProtocol } from '@testurio/protocol-ws';
 
-const protocol = new WebSocketProtocol<ChatService>();
-```
+interface ChatService {
+  clientMessages: {
+    join: { roomId: string; userId: string };
+  };
+  serverMessages: {
+    joined: { roomId: string; success: boolean };
+  };
+}
 
-### Constructor Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `codec` | `Codec` | `JsonCodec` | Message serialization codec |
-| `schema` | `AsyncSchemaInput` | — | Zod schemas for runtime validation |
-
-### Usage
-
-```typescript
 const client = new AsyncClient('ws', {
   protocol: new WebSocketProtocol<ChatService>(),
-  targetAddress: { host: 'localhost', port: 8080, path: '/ws' },
+  targetAddress: { host: 'localhost', port: 8080, path: '/chat' },
 });
 
 const server = new AsyncServer('ws-mock', {
   protocol: new WebSocketProtocol<ChatService>(),
   listenAddress: { host: 'localhost', port: 8080 },
 });
+
+const scenario = new TestScenario({ name: 'Chat', components: [server, client] });
 ```
 
-### Type Definition
+| Option | Default | Description |
+|---|---|---|
+| `codec` | `JsonCodec` | [Codec](/advanced/custom-codec) of the messages |
+| `schema` | — | [Schemas](/guide/schema-validation) of the messages |
+| `timeout` | `5000` | Limit for opening a connection in ms, `0` for none |
+| `protocols` | — | Subprotocols. A client offers them; a server accepts the first one of the client that is in this list, without a list the first one |
+| `maxLength` | `104857600` (100 MB) | Longest message in bytes that is accepted, `0` for no limit. A longer one ends the connection |
+
+A wrong or unknown option throws `ERR_INVALID_OPTION`.
+
+A message is sent as the JSON text `{ "type": "join", "payload": { ... } }`. For another form write a [codec](/advanced/custom-codec#a-protocol-with-another-message-form).
+
+## Connection Parameters
+
+`connect()` and `autoConnect` take
+
+| Field | Description |
+|---|---|
+| `headers` | Headers of the handshake |
+| `query` | Query of the URL |
+| `path` | Path of the URL, instead of the one of `targetAddress` |
+| `protocols` | Subprotocols, instead of those of the protocol |
 
 ```typescript
-interface ChatService {
-  clientMessages: {
-    join: { roomId: string; userId: string };
-    message: { text: string; timestamp: number };
-    leave: { userId: string };
-  };
-  serverMessages: {
-    joined: { roomId: string; success: boolean };
-    message: { userId: string; text: string; timestamp: number };
-    userLeft: { userId: string };
-    error: { code: number; message: string };
-  };
-}
-```
-
-### Features
-
-- Full-duplex communication
-- Connection lifecycle events (`waitDisconnect`)
-- Manual connection control via `autoConnect: false` and `connect()` step
-- Protocol-typed connect params (`WsConnectParams`): `headers`, `query`, `path`, `protocols`
-- Path-based routing via `targetAddress.path` or `connect({ path })` override
-- Custom codec support (JSON by default)
-- Proxy mode support
-- Schema-first runtime validation
-
-### WsConnectParams
-
-Connection parameters passed via `connect()` during the WebSocket handshake:
-
-```typescript
-ws.connect({
-  headers: { Authorization: 'Bearer token' },
-  query: { version: '2' },
-  path: '/ws/v2',
-  protocols: ['graphql-ws'],
+const authorized = testCase('connect with a token', (test) => {
+  test.use(client).connect({
+    headers: { Authorization: 'Bearer token' },
+    query: { version: '2' },
+  });
 });
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `headers` | `Record<string, string>` | HTTP headers for WebSocket handshake |
-| `query` | `Record<string, string>` | URL query parameters |
-| `path` | `string` | URL path override (overrides `targetAddress.path`) |
-| `protocols` | `string[]` | WebSocket subprotocols |
+If the server refuses the handshake, `connect()` fails with `ERR_CONNECT`, and the text has the HTTP status.
 
-### Typing Modes
+## Connection Context
+
+A server accepts connections on every path. Matchers of `onConnection()` and `waitConnection()` get
+
+| Field | Description |
+|---|---|
+| `path` | Path of the URL, without the query |
+| `query` | Query of the URL |
+| `headers` | Headers of the handshake, their names in lower case |
+| `protocol` | Subprotocol of the connection, `""` for none |
+| `remoteAddress` | IP address of the client |
 
 ```typescript
-// Loose mode
-new WebSocketProtocol()
+import type { WsConnectionContext } from '@testurio/protocol-ws';
 
-// Explicit generic
-new WebSocketProtocol<ChatService>()
-
-// Schema-first
-new WebSocketProtocol({ schema: chatSchema })
+const byPath = testCase('a chat connection', (test) => {
+  test.use(client).connect();
+  test.use(server).onConnection('chat', {
+    matcher: (context) => (context as WsConnectionContext).path === '/chat',
+  });
+});
 ```
+
+## End of a Connection
+
+A server can end a connection with a close code and a text. The codes `1000` to `1003`, `1007` to `1014` and `3000` to `4999` are allowed. The hooks of the client get both:
+
+```typescript
+const kicked = testCase('the server ends the connection', (test) => {
+  const ws = test.use(client);
+  const mock = test.use(server);
+
+  ws.connect();
+  mock.onConnection('user');
+  mock.disconnect('user', { code: 4001, message: 'kicked' });
+  ws.waitDisconnect({ matcher: (reason) => reason.code === 4001 && reason.message === 'kicked' });
+});
+```
+
+A connection that breaks without a close code fails the test case, unless a disconnect hook expects it.
+
+## TLS
+
+Set `tls` of the component, see [TLS](/api/core#tls).

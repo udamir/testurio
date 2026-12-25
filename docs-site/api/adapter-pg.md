@@ -1,70 +1,51 @@
 # @testurio/adapter-pg
 
-PostgreSQL integration for Testurio via the `DataSource` component.
+PostgreSQL as a `DataSource`.
 
 ```bash
-npm install @testurio/adapter-pg pg --save-dev
+npm install @testurio/adapter-pg --save-dev
 ```
 
-**Peer dependency:** `pg`
+## PostgresAdapter
 
-## PgAdapter
+`exec()` gets the `Pool` of `pg`.
 
 ```typescript
-import { DataSource } from 'testurio';
-import { PgAdapter } from '@testurio/adapter-pg';
+import { DataSource, testCase } from 'testurio';
+import { PostgresAdapter } from '@testurio/adapter-pg';
 
-const pg = new DataSource('postgres', {
-  adapter: new PgAdapter({
+const postgres = new DataSource('postgres', {
+  adapter: new PostgresAdapter({
     host: 'localhost',
-    port: 5432,
     database: 'testdb',
     user: 'postgres',
     password: 'password',
   }),
 });
-```
 
-### Constructor Options
+const tc = testCase('user is stored', (test) => {
+  const db = test.use(postgres);
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `host` | `string` | PostgreSQL host |
-| `port` | `number` | PostgreSQL port |
-| `database` | `string` | Database name |
-| `user` | `string` | Database user |
-| `password` | `string` | Database password |
-
-### Usage in Tests
-
-The adapter exposes the `pg` `Pool` client:
-
-```typescript
-const tc = testCase('pg test', (test) => {
-  const db = test.use(pg);
-
-  db.exec('create table', async (client) => {
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id SERIAL PRIMARY KEY,
-        name TEXT NOT NULL
-      )
-    `);
+  db.exec('insert a user', async (pool) => {
+    await pool.query('INSERT INTO users (name) VALUES ($1)', ['Alice']);
   });
 
-  db.exec('seed data', async (client) => {
-    await client.query('INSERT INTO users (name) VALUES ($1)', ['Alice']);
-  });
-
-  db.exec('verify', async (client) => {
-    const result = await client.query('SELECT * FROM users WHERE name = $1', ['Alice']);
-    return result.rows;
-  }).assert('user should exist', (rows) => rows.length === 1);
+  db.exec('find the user', async (pool) => (await pool.query('SELECT * FROM users WHERE name = $1', ['Alice'])).rows)
+    .assert('one user', (rows) => rows.length === 1);
 });
 ```
 
-### Features
+| Option | Default | Description |
+|---|---|---|
+| `host`, `port` | `"localhost"`, `5432` | Address |
+| `database`, `user`, `password` | — | Database and login |
+| `connectionString` | — | For example `postgres://user:password@localhost:5432/db`, instead of `host` and `port` |
+| `max`, `min` | `10`, `0` | Size of the pool |
+| `connectionTimeoutMillis` | `5000` | Limit for connecting in ms |
+| `idleTimeoutMillis` | `10000` | When an unused connection is closed, in ms |
+| `statementTimeout`, `queryTimeout` | none | Limits for a statement in ms, of the server and of the client |
+| `ssl` | `false` | `true`, or the TLS options of `pg` |
+| `applicationName` | — | Name of the connection |
+| `options` | — | Other options of the pool |
 
-- Direct access to `pg.Pool` client
-- Parameterized queries
-- Connection lifecycle managed by `TestScenario`
+A wrong or unknown option throws `ERR_INVALID_OPTION`.

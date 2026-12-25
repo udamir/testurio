@@ -42,6 +42,7 @@ const tc = testCase('Ping-Pong', (test) => {
   const client = test.use(wsClient);
   const server = test.use(wsServer);
 
+  client.connect();
   client.sendMessage('ping', { seq: 1 });
 
   server.onMessage('ping').mockEvent('pong', (payload) => ({
@@ -49,7 +50,7 @@ const tc = testCase('Ping-Pong', (test) => {
     timestamp: Date.now(),
   }));
 
-  client.onEvent('pong').assert((payload) => payload.seq === 1);
+  client.waitEvent('pong').assert((payload) => payload.seq === 1);
 });
 ```
 
@@ -60,7 +61,7 @@ import { JsonCodec } from 'testurio';
 import { WebSocketProtocol } from '@testurio/protocol-ws';
 
 const jsonWithDates = new JsonCodec({
-  reviver: (key, value) => {
+  reviver: (_key, value) => {
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
       return new Date(value);
     }

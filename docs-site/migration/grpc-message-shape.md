@@ -2,14 +2,33 @@
 
 Requests and answers of `GrpcUnaryProtocol` always have the message in `payload`. The form without it, which was guessed from the fields of the object, is refused with `ERR_GRPC_MESSAGE`.
 
-## Requests and mock answers
+<!-- snippet
+import { status } from '@grpc/grpc-js';
+import type { SyncClientStepBuilder, SyncServerStepBuilder } from 'testurio';
+import type { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
 
-```typescript
-// Before
+declare const api: SyncClientStepBuilder<GrpcUnaryProtocol<UserService>>;
+declare const backend: SyncServerStepBuilder<GrpcUnaryProtocol<UserService>>;
+interface UserService {
+  GetUser: {
+    request: { payload: { user_id: number } };
+    response: { payload: { id: number; name: string } };
+  };
+}
+-->
+
+## Requests and Mock Answers
+
+Before:
+
+```ts fragment
 api.request('GetUser', { user_id: 1 });
 backend.onRequest('GetUser').mockResponse((req) => ({ id: req.user_id, name: 'Alice' }));
+```
 
-// After
+After:
+
+```typescript
 api.request('GetUser', { payload: { user_id: 1 } });
 backend.onRequest('GetUser').mockResponse(({ payload }) => ({ payload: { id: payload.user_id, name: 'Alice' } }));
 ```
@@ -27,7 +46,7 @@ interface UserService {
 
 Messages of `GrpcStreamProtocol` have not changed: `sendMessage()` and `sendEvent()` take the message itself.
 
-## Status of a call
+## Status of a Call
 
 A status other than `OK` reaches the handlers of `onResponse()`. Without a handler the step still fails with the status. Check `code` first:
 
@@ -41,7 +60,7 @@ A mock ends a call with a status in the same way:
 backend.onRequest('GetUser').mockResponse(() => ({ code: status.NOT_FOUND, details: 'no such user' }));
 ```
 
-## Other changes
+## Other Changes
 
 | Before | After |
 |--------|-------|

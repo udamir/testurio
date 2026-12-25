@@ -1,63 +1,32 @@
 # CLI
 
-The `@testurio/cli` package generates type-safe Zod schemas and Testurio-compatible service interfaces from OpenAPI specs and `.proto` files.
-
-## Installation
+`@testurio/cli` generates types and schemas from OpenAPI documents and `.proto` files.
 
 ```bash
 npm install @testurio/cli --save-dev
 ```
 
-## Quick Start
+## Generate
 
 ```bash
-# Create a starter config file
-testurio init
+# Writes api.schema.ts and service.schema.ts next to the inputs
+npx testurio generate api.yaml service.proto
 
-# Generate schemas from config
-testurio generate
+# All .yaml, .yml, .json and .proto files of a folder
+npx testurio generate ./api/
 
-# Or pass files directly (type auto-detected from extension)
-testurio generate api.yaml service.proto
-
-# Directory input (scans for .yaml, .yml, .json, .proto files)
-testurio generate ./api/
-
-# With output directory
-testurio generate api.yaml service.proto -o ./generated/
+# One input: -o is a file. Several inputs: -o is a folder
+npx testurio generate api.yaml -o ./generated/api.schema.ts
+npx testurio generate api.yaml service.proto -o ./generated/
 ```
 
-## Commands
+`.yaml`, `.yml` and `.json` files are OpenAPI documents, `.proto` files are gRPC services.
 
-### `testurio generate`
-
-Generate TypeScript types and Zod schemas from API specifications.
-
-```
-testurio generate [inputs...] [options]
-```
-
-| Argument / Option | Description |
-|-------------------|-------------|
-| `[inputs...]` | Input files or directories |
-| `-c, --config <path>` | Path to config file |
-| `-o, --output <path>` | Output file or directory (default: `{input}.schema.ts`) |
-| `--quiet` | Suppress non-error output |
-| `--verbose` | Enable debug output |
-
-When `inputs` are provided, the CLI runs in **inline mode** — no config file needed. When omitted, it loads the config file.
-
-### `testurio init`
-
-Create a starter `testurio.config.ts` in the current directory.
-
-```bash
-testurio init
-```
+The output is overwritten. If one of several inputs fails, the others are still generated, and the command ends with exit code `1`.
 
 ## Configuration
 
-Create a `testurio.config.ts` (or `.js`, `.mjs`, `.cjs`) in your project root:
+Without inputs the command reads `testurio.config.ts`. `npx testurio init` creates one:
 
 ```typescript
 import { defineConfig } from '@testurio/cli';
@@ -65,117 +34,85 @@ import { defineConfig } from '@testurio/cli';
 export default defineConfig({
   generate: {
     sources: [
-      {
-        input: './api/openapi.yaml',
-      },
+      { input: './api/openapi.yaml' },
       {
         input: './proto/user-service.proto',
-        options: {
-          services: ['UserService'],
-        },
+        output: './generated/user.schema.ts',
+        options: { services: ['UserService'] },
       },
-      {
-        input: './specs/',
-        output: './generated/',
-      },
+      { input: './specs/', output: './generated/' },
     ],
   },
 });
 ```
 
-### OpenAPI Source Options
+All options are in the [reference](/api/cli#configuration).
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `input` | `string` | — | Path to OpenAPI spec (`.yaml`, `.yml`, `.json`) |
-| `output` | `string` | `{input}.schema.ts` | Output file path |
-| `options.zod.strict.response` | `boolean` | — | Strict mode for response schemas |
-| `options.zod.strict.body` | `boolean` | — | Strict mode for body schemas |
-| `options.zod.coerce.query` | `boolean` | — | Coercion for query parameters |
-| `options.zod.coerce.params` | `boolean` | — | Coercion for path parameters |
-| `options.operationsMap` | `boolean` | `true` | Generate operations map |
+## Using the Output
 
-#### Operation ID Fallback
+### OpenAPI
 
-`operationId` is optional in OpenAPI 3.x. When an operation omits it, the generator synthesizes a deterministic id from `{path + method}` so the operation still appears in the generated output — no operation is silently skipped.
-
-The algorithm:
-
-- If the first path segment matches `v\d+` (e.g. `/v1/...`), it is kept lowercase as a prefix.
-- The HTTP method is appended in lowercase.
-- The remaining path segments are appended in PascalCase. Kebab/snake/dot delimiters are split, and `{param}` braces are stripped.
-
-Examples:
-
-| Method  | Path                                    | Synthesized operationId        |
-| ------- | --------------------------------------- | ------------------------------ |
-| `GET`   | `/v1/accounts/{account-id}`             | `v1getAccountsAccountId`       |
-| `POST`  | `/v1/orders`                            | `v1postOrders`                 |
-| `GET`   | `/v1/server/performance`                | `v1getServerPerformance`       |
-| `GET`   | `/users/{userId}`                       | `getUsersUserId`               |
-
-Explicit `operationId` values in the source spec are preserved unchanged. If a synthesized id collides with another synthesized or explicit id, the CLI fails with an error naming both endpoints — add an explicit `operationId` to one of them.
-
-### gRPC Source Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `input` | `string \| string[]` | — | Path(s) to `.proto` file(s) |
-| `output` | `string` | `{input}.schema.ts` | Output file path |
-| `options.services` | `string[]` | all | Filter to specific service names |
-| `options.streaming` | `boolean` | `true` | Generate streaming types |
-| `options.includeDirs` | `string[]` | — | Additional proto include directories |
-
-## Auto-Detection
-
-Source type is determined automatically from file extension:
-
-| Extension | Source Type |
-|-----------|-------------|
-| `.yaml`, `.yml`, `.json` | OpenAPI |
-| `.proto` | gRPC |
-
-## Generated Output
-
-The generator produces `.schema.ts` files containing:
-
-1. **Zod schemas** for request/response validation
-2. **Protocol schema bridge** (`{serviceName}Schema`) compatible with Testurio protocol constructors
-3. **TypeScript interfaces** for legacy explicit generic usage
-
-### Schema-First Usage (Recommended)
+The file exports `operations`, with a schema for each request and response:
 
 ```typescript
-import { petStoreSchema } from './petstore.schema';
+import { Client, HttpProtocol, Server, testCase } from 'testurio';
+import { operations } from './petstore.schema';
 
-// Types inferred automatically, runtime validation enabled
-const protocol = new HttpProtocol({ schema: petStoreSchema });
+const client = new Client('api', {
+  protocol: new HttpProtocol({ schema: operations }),
+  targetAddress: { host: 'localhost', port: 3000 },
+});
+
+const server = new Server('mock', {
+  protocol: new HttpProtocol({ schema: operations }),
+  listenAddress: { host: 'localhost', port: 3000 },
+});
+
+const getPet = testCase('get a pet', (test) => {
+  test.use(client).request('getPet', { method: 'GET', path: '/pets/1' });
+  test.use(server).onRequest('getPet').mockResponse(() => ({ code: 200, body: { id: 1, name: 'Rex' } }));
+  test.use(client).onResponse('getPet').assert((res) => res.body.name === 'Rex');
+});
 ```
 
-### Legacy Usage (Explicit Generic)
+`onRequest('getPet')` needs no route: method and path come from the document. The path of a request is typed as `string`.
+
+For types without checks at run time use the type of the service, named after the title of the document:
 
 ```typescript
 import type { PetStore } from './petstore.schema';
 
-// Compile-time types only, no runtime validation
-const protocol = new HttpProtocol<PetStore>();
+const typesOnly = new HttpProtocol<PetStore>();
 ```
 
-## Error Output
+### gRPC
 
-The OpenAPI generator validates every spec before invoking Orval, surfaces every issue at once with JSON-pointer paths, and tags YAML/JSON parse failures with file path + line:column. See the [CLI API reference](../api/cli.md#error-output) for example error messages.
-
-## Programmatic API
-
-The package exports core utilities for programmatic usage:
+The file exports a schema for each service, and one for its streaming methods:
 
 ```typescript
-import {
-  defineConfig,
-  resolveInputs,
-  loadConfig,
-  createCli,
-  buildSourcesFromInputs,
-  resolveOutputPath,
-} from '@testurio/cli';
+import { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
+import { userServiceSchema, type UserService } from './service.schema';
+
+const users = new GrpcUnaryProtocol({ protoPath: 'service.proto', schema: userServiceSchema });
+const usersTypesOnly = new GrpcUnaryProtocol<UserService>({ protoPath: 'service.proto' });
 ```
+
+The schemas of a streaming service are in `userServiceStreamsSchema`, with the name of the method as key: `schema: userServiceStreamsSchema.Watch`.
+
+## Operation ID Fallback
+
+An operation without `operationId` gets a name from its method and path:
+
+| Operation | Name |
+|---|---|
+| `GET /v1/accounts/{account-id}` | `v1getAccountsAccountId` |
+| `POST /v1/orders` | `v1postOrders` |
+| `GET /users/{userId}` | `getUsersUserId` |
+
+If two operations get the same name, the command fails with `CLI_NAME_CONFLICT`. Give one of them an `operationId`.
+
+## Formatting
+
+The schemas of an OpenAPI document are formatted if your project has Biome: `npm install -D @biomejs/biome`.
+
+See [Limits](/guide/limits#generated-schemas) for what the schemas do not check.

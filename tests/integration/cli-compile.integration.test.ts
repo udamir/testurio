@@ -3,6 +3,7 @@
  */
 
 import { existsSync, globSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, OutputDirectory } from "../helpers/cli-output";
@@ -70,5 +71,32 @@ describe("Compiled output", () => {
 		}
 		expect(files.filter((file) => !existsSync(file))).toEqual([]);
 		expect(compile(files)).toEqual([]);
+	}, 60_000);
+
+	it("compiles without the operations map", async () => {
+		const file = await output.generate(path.join(TESTS_DIR, "fixtures/petstore.yaml"), "without-map.ts", {
+			openapi: { operationsMap: false },
+		});
+		expect(compile([file])).toEqual([]);
+		expect(await readFile(file, "utf8")).not.toContain("operations");
+	}, 60_000);
+
+	it("gives a gRPC service type that fits the protocol", async () => {
+		await output.generate(path.join(TESTS_DIR, "proto/test-service.proto"), "service.ts");
+		const file = await output.write(
+			"service-usage.ts",
+			`import { Client, testCase } from "testurio";
+import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
+import type { TestService } from "./service";
+const client = new Client("api", {
+	protocol: new GrpcUnaryProtocol<TestService>({ protoPath: "service.proto" }),
+	targetAddress: { host: "localhost", port: 1 },
+});
+testCase("types", (test) => {
+	test.use(client).request("GetUser", { payload: { user_id: 1 } }).onResponse().assert((res) => res.payload?.name === "");
+});
+`
+		);
+		expect(compile([file])).toEqual([]);
 	}, 60_000);
 });

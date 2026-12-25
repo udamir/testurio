@@ -87,12 +87,12 @@ export class OpenApiGenerator implements Generator<OpenApiSource> {
 		if (source.options?.operationsMap !== false) {
 			sections.push(result.operationsMap);
 			sections.push("");
+			// Both are derived from `operations`
+			sections.push(result.serviceInterface);
+			sections.push("");
+			sections.push(result.typeHelpers);
+			sections.push("");
 		}
-
-		sections.push(result.serviceInterface);
-		sections.push("");
-		sections.push(result.typeHelpers);
-		sections.push("");
 
 		return [
 			{

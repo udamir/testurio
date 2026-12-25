@@ -1,50 +1,41 @@
 # Proxy Mode Examples
 
-Practical examples for using Testurio's proxy mode to intercept and modify traffic between clients and servers.
-
-## How Proxy Mode Works
-
-When an `AsyncServer` (or `Server`) has both `listenAddress` and `targetAddress`, it acts as a transparent proxy:
+A `Server` or `AsyncServer` with `listenAddress` and `targetAddress` is a proxy:
 
 ```
 Client ──→ Proxy (listenAddress) ──→ Backend (targetAddress)
 Client ←── Proxy ←────────────────── Backend
 ```
 
-Hooks on the proxy can inspect, transform, or mock messages passing through.
-
 ## Setup
 
 ```typescript
 import { AsyncClient, AsyncServer, TestScenario, testCase } from 'testurio';
-import { TcpProtocol, type TcpServiceDefinition } from '@testurio/protocol-tcp';
+import { TcpProtocol } from '@testurio/protocol-tcp';
 
-interface ProxyService extends TcpServiceDefinition {
+interface JobService {
   clientMessages: {
-    Request: { id: string; action: string; data: string };
+    run: { id: string; data: string };
   };
   serverMessages: {
-    Response: { id: string; result: string; timestamp: number };
+    done: { id: string; result: string };
   };
 }
 
-// Real backend server
 const backend = new AsyncServer('backend', {
-  protocol: new TcpProtocol<ProxyService>(),
+  protocol: new TcpProtocol<JobService>(),
   listenAddress: { host: 'localhost', port: 9100 },
 });
 
-// Proxy server — both listenAddress AND targetAddress
 const proxy = new AsyncServer('proxy', {
-  protocol: new TcpProtocol<ProxyService>(),
+  protocol: new TcpProtocol<JobService>(),
   listenAddress: { host: 'localhost', port: 9101 },
-  targetAddress: { host: 'localhost', port: 9100 }, // forwards to backend
+  targetAddress: { host: 'localhost', port: 9100 }, // the backend
 });
 
-// Client connects to proxy, not backend
 const client = new AsyncClient('client', {
-  protocol: new TcpProtocol<ProxyService>(),
-  targetAddress: { host: 'localhost', port: 9101 }, // connects to proxy
+  protocol: new TcpProtocol<JobService>(),
+  targetAddress: { host: 'localhost', port: 9101 }, // the proxy
 });
 
 const scenario = new TestScenario({
@@ -53,162 +44,132 @@ const scenario = new TestScenario({
 });
 ```
 
-## Passthrough
+## Look at Messages
 
-Messages flow through the proxy unmodified:
+A message without a hook on the proxy goes through unchanged. So does one whose hook only checks it:
 
 ```typescript
-const tc = testCase('Passthrough mode', (test) => {
-  const api = test.use(client);
+const inspect = testCase('look at a message', (test) => {
+  const app = test.use(client);
+  const gateway = test.use(proxy);
   const mock = test.use(backend);
 
-  mock.onMessage('Request').mockEvent('Response', (payload) => ({
-    id: payload.id,
-    result: `Processed: ${payload.action}`,
-    timestamp: Date.now(),
-  }));
+  app.connect();
+  app.sendMessage('run', { id: 'job-1', data: 'text' });
 
-  api.sendMessage('Request', { id: 'req-1', action: 'get', data: 'item-123' });
+  gateway.waitMessage('run').assert((message) => message.data === 'text');
+  mock.onMessage('run').mockEvent('done', (message) => ({ id: message.id, result: 'ok' }));
 
-  api.waitEvent('Response').timeout(2000).assert((msg) => {
-    return msg.id === 'req-1' && msg.result.includes('Processed');
-  });
+  app.waitEvent('done').assert((event) => event.id === 'job-1');
 });
+
+const inspected = await scenario.run(inspect);
 ```
 
-## Message Inspection
-
-Observe messages at the proxy without modifying them:
+## Change Messages
 
 ```typescript
-const tc = testCase('Message inspection', (test) => {
-  const api = test.use(client);
-  const proxyServer = test.use(proxy);
+const change = testCase('change a message', (test) => {
+  const app = test.use(client);
+  const gateway = test.use(proxy);
   const mock = test.use(backend);
 
-  mock.onMessage('Request').mockEvent('Response', (payload) => ({
-    id: payload.id,
-    result: 'success',
-    timestamp: Date.now(),
-  }));
+  app.connect();
+  app.sendMessage('run', { id: 'job-2', data: 'text' });
 
-  // Proxy observes the message passing through
-  proxyServer.waitMessage('Request').timeout(2000).assert((msg) => {
-    return msg.action === 'inspect-me';
-  });
+  // To the backend
+  gateway.onMessage('run').transform((message) => ({ ...message, data: `[proxy] ${message.data}` }));
+  mock.onMessage('run').mockEvent('done', (message) => ({ id: message.id, result: message.data }));
 
-  api.sendMessage('Request', {
-    id: 'req-2',
-    action: 'inspect-me',
-    data: 'sensitive-data',
-  });
-
-  api.waitEvent('Response').timeout(2000).assert((msg) => msg.id === 'req-2');
+  // Back to the client
+  gateway.onEvent('done').transform((event) => ({ ...event, result: event.result.toUpperCase() }));
+  app.waitEvent('done').assert((event) => event.result === '[PROXY] TEXT');
 });
+
+const changed = await scenario.run(change);
 ```
 
-## Message Transformation
-
-Modify messages as they pass through the proxy:
+## HTTP Proxy
 
 ```typescript
-const tc = testCase('Message transformation', (test) => {
-  const api = test.use(client);
-  const proxyServer = test.use(proxy);
-  const mock = test.use(backend);
+import { Client, HttpProtocol, Server } from 'testurio';
 
-  // Proxy transforms outgoing requests
-  proxyServer.onMessage('Request').transform((msg) => ({
-    ...msg,
-    data: `[TRANSFORMED] ${msg.data}`,
-  }));
-
-  // Backend receives the transformed message
-  mock.onMessage('Request').mockEvent('Response', (payload) => ({
-    id: payload.id,
-    result: payload.data, // echoes transformed data
-    timestamp: Date.now(),
-  }));
-
-  api.sendMessage('Request', { id: 'req-3', action: 'transform', data: 'original' });
-
-  api.waitEvent('Response').timeout(2000).assert((msg) => {
-    return msg.result.includes('[TRANSFORMED]');
-  });
-});
-```
-
-## HTTP Proxy Mode
-
-Proxy mode also works with sync protocols:
-
-```typescript
-import { Client, HttpProtocol, Server, TestScenario, testCase } from 'testurio';
-
-interface ApiService {
+interface UserApi {
   getUser: {
     request: { method: 'GET'; path: '/users/{id}' };
     response: { code: 200; body: { id: number; name: string } };
   };
 }
 
-const backend = new Server('backend', {
-  protocol: new HttpProtocol<ApiService>(),
+const httpBackend = new Server('http-backend', {
+  protocol: new HttpProtocol<UserApi>(),
   listenAddress: { host: 'localhost', port: 3000 },
 });
 
-// HTTP proxy — listenAddress + targetAddress
-const proxy = new Server('proxy', {
-  protocol: new HttpProtocol<ApiService>(),
+const httpProxy = new Server('http-proxy', {
+  protocol: new HttpProtocol<UserApi>(),
   listenAddress: { host: 'localhost', port: 3001 },
   targetAddress: { host: 'localhost', port: 3000 },
 });
 
-const client = new Client('api', {
-  protocol: new HttpProtocol<ApiService>(),
-  targetAddress: { host: 'localhost', port: 3001 }, // connects to proxy
+const httpClient = new Client('http-client', {
+  protocol: new HttpProtocol<UserApi>(),
+  targetAddress: { host: 'localhost', port: 3001 },
 });
 
-const scenario = new TestScenario({
+const httpScenario = new TestScenario({
   name: 'HTTP Proxy',
-  components: [backend, proxy, client],
+  components: [httpBackend, httpProxy, httpClient],
 });
 
-const tc = testCase('HTTP proxy passthrough', (test) => {
-  const api = test.use(client);
-  const mock = test.use(backend);
+const throughProxy = testCase('through the proxy', (test) => {
+  const api = test.use(httpClient);
+  const gateway = test.use(httpProxy);
+  const mock = test.use(httpBackend);
 
   api.request('getUser', { method: 'GET', path: '/users/1' });
 
-  mock.onRequest('getUser').mockResponse(() => ({
-    code: 200,
-    body: { id: 1, name: 'Alice' },
-  }));
+  mock
+    .onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+    .mockResponse(() => ({ code: 200, body: { id: 1, name: 'Alice' } }));
 
-  api.onResponse('getUser').assert((res) => res.body.name === 'Alice');
+  // The answer of the backend, before the client gets it
+  gateway
+    .onResponse('getUser', { method: 'GET', path: '/users/{id}' })
+    .transform((res) => ({ ...res, body: { ...res.body, name: res.body.name.toUpperCase() } }));
+
+  api.onResponse('getUser').assert((res) => res.body.name === 'ALICE');
 });
+
+const forwarded = await httpScenario.run(throughProxy);
 ```
 
-## Selective Mocking
+## Mock Some Requests
 
-Mock some requests at the proxy, let others pass through:
+A hook with an answer keeps a request from the backend. All others go through:
 
 ```typescript
-const tc = testCase('Selective mocking', (test) => {
-  const api = test.use(client);
-  const proxyServer = test.use(proxy);
-  const mock = test.use(backend);
+const selective = testCase('mock one user', (test) => {
+  const api = test.use(httpClient);
+  const gateway = test.use(httpProxy);
+  const mock = test.use(httpBackend);
 
-  // Mock specific requests at the proxy level
-  proxyServer.onRequest('getUser', { method: 'GET', path: '/users/99' }).mockResponse(() => ({
-    code: 200,
-    body: { id: 99, name: 'Mocked User' },
-  }));
+  gateway
+    .onRequest('getUser', { method: 'GET', path: '/users/99' })
+    .mockResponse(() => ({ code: 200, body: { id: 99, name: 'From the proxy' } }));
 
-  // Other requests pass through to the real backend
-  mock.onRequest('getUser').mockResponse(() => ({
-    code: 200,
-    body: { id: 1, name: 'Real User' },
-  }));
+  mock
+    .onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+    .mockResponse(() => ({ code: 200, body: { id: 1, name: 'From the backend' } }));
+
+  api.request('getUser', { method: 'GET', path: '/users/99' }, 'mocked');
+  api.onResponse('getUser', 'mocked').assert((res) => res.body.name === 'From the proxy');
+
+  api.request('getUser', { method: 'GET', path: '/users/1' }, 'real');
+  api.onResponse('getUser', 'real').assert((res) => res.body.name === 'From the backend');
 });
+
+const mixed = await httpScenario.run(selective);
 ```
+
+See [Proxy Mode](/guide/proxy-mode) for the rules.

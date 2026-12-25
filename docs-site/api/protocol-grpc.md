@@ -1,27 +1,46 @@
 # @testurio/protocol-grpc
 
-gRPC protocol support for Testurio with unary (request/response) and streaming modes.
+gRPC for `Client` and `Server` (one answer), and for `AsyncClient` and `AsyncServer` (streams).
 
 ```bash
 npm install @testurio/protocol-grpc --save-dev
 ```
 
-**Peer dependency:** `@grpc/grpc-js`, `@grpc/proto-loader`
+<!-- snippet
+import { AsyncClient, AsyncServer, Client, Server, testCase } from 'testurio';
+import type { AsyncClientStepBuilder, AsyncServerStepBuilder, SyncClientStepBuilder, SyncServerStepBuilder } from 'testurio';
+import { userServiceSchema } from './service.schema';
+-->
 
 ## GrpcUnaryProtocol
-
-Synchronous gRPC unary calls. Used with `Client` and `Server` components.
 
 ```typescript
 import { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
 
-const protocol = new GrpcUnaryProtocol({
+interface UserService {
+  GetUser: {
+    request: { payload: { user_id: number } };
+    response: { payload: { user_id: number; name: string } };
+  };
+}
+
+const users = new GrpcUnaryProtocol<UserService>({
   protoPath: './proto/user.proto',
   serviceName: 'user.v1.UserService',
 });
+
+const client = new Client('grpc', {
+  protocol: users,
+  targetAddress: { host: 'localhost', port: 50051 },
+});
+
+const server = new Server('grpc-mock', {
+  protocol: users,
+  listenAddress: { host: 'localhost', port: 50051 },
+});
 ```
 
-### Constructor Options
+### Options
 
 | Option | Type | Description |
 |--------|------|-------------|
@@ -29,44 +48,7 @@ const protocol = new GrpcUnaryProtocol({
 | `serviceName` | `string` | Service that a client calls, with or without its package. Default: the first service of the files |
 | `timeout` | `number` | Limit for the response of a call in ms. Default: none |
 | `channelOptions` | `grpc.ChannelOptions` | Options of `@grpc/grpc-js` for clients and servers, such as `grpc.max_receive_message_length` |
-| `schema` | `SyncSchemaInput` | _(optional)_ Zod schemas for runtime validation |
-
-### Usage
-
-```typescript
-const client = new Client('grpc', {
-  protocol: new GrpcUnaryProtocol<MyService>({
-    protoPath: './proto/user.proto',
-    serviceName: 'user.v1.UserService',
-  }),
-  targetAddress: { host: 'localhost', port: 50051 },
-});
-
-const server = new Server('grpc-mock', {
-  protocol: new GrpcUnaryProtocol<MyService>({
-    protoPath: './proto/user.proto',
-    serviceName: 'user.v1.UserService',
-  }),
-  listenAddress: { host: 'localhost', port: 50051 },
-});
-```
-
-### Type Definition
-
-The message is always in `payload`:
-
-```typescript
-interface UserService {
-  GetUser: {
-    request: { payload: { user_id: number } };
-    response: { payload: { user_id: number; name: string; email: string } };
-  };
-  CreateUser: {
-    request: { payload: { name: string; email: string } };
-    response: { payload: { user_id: number; name: string; email: string } };
-  };
-}
-```
+| `schema` | `SyncSchemaInput` | [Schemas](/guide/schema-validation) of the messages |
 
 ### Requests and Responses
 
@@ -84,17 +66,22 @@ A status other than `OK` reaches the handlers of `onResponse()` and `waitRespons
 ```typescript
 import { status } from '@grpc/grpc-js';
 
+declare const api: SyncClientStepBuilder<GrpcUnaryProtocol<UserService>>;
+
 api.onResponse('GetUser').assert('NOT_FOUND', (res) => res.code === status.NOT_FOUND);
 ```
 
 A mock answers with a message or with a status:
 
 ```typescript
+declare const backend: SyncServerStepBuilder<GrpcUnaryProtocol<UserService>>;
+
 backend.onRequest('GetUser').mockResponse(({ payload }) => ({
-  payload: { user_id: payload.user_id, name: 'Alice', email: 'alice@example.com' },
+  payload: { user_id: payload.user_id, name: 'Alice' },
   metadata: { 'x-request-id': 'r-1' },
 }));
 
+// Another test case
 backend.onRequest('GetUser').mockResponse(() => ({ code: status.NOT_FOUND, details: 'no such user' }));
 ```
 
@@ -111,14 +98,29 @@ Streams of gRPC in all three shapes. Used with `AsyncClient` and `AsyncServer` c
 ```typescript
 import { GrpcStreamProtocol } from '@testurio/protocol-grpc';
 
-const protocol = new GrpcStreamProtocol({
+interface ChatMessages {
+  clientMessages: { text: { text: { value: string } } };
+  serverMessages: { text: { text: { value: string } } };
+}
+
+const chat = new GrpcStreamProtocol<ChatMessages>({
   protoPath: './proto/chat.proto',
   serviceName: 'chat.v1.ChatService',
   methodName: 'Chat',
 });
+
+const streamClient = new AsyncClient('stream', {
+  protocol: chat,
+  targetAddress: { host: 'localhost', port: 50051 },
+});
+
+const streamServer = new AsyncServer('stream-mock', {
+  protocol: chat,
+  listenAddress: { host: 'localhost', port: 50051 },
+});
 ```
 
-### Constructor Options
+### Options
 
 | Option | Type | Description |
 |--------|------|-------------|
@@ -127,7 +129,7 @@ const protocol = new GrpcStreamProtocol({
 | `methodName` | `string` | Method that a client calls. A server serves all streams of its files |
 | `timeout` | `number` | Limit for opening a stream in ms. Default: 5000 |
 | `channelOptions` | `grpc.ChannelOptions` | Options of `@grpc/grpc-js` for clients and servers |
-| `schema` | `AsyncSchemaInput` | _(optional)_ Zod schemas for runtime validation |
+| `schema` | `AsyncSchemaInput` | [Schemas](/guide/schema-validation) of the messages |
 
 ### Shapes
 
@@ -143,12 +145,14 @@ The type of a message is the field of its first `oneof` that is set, otherwise t
 
 ```typescript
 // message ClientMessage { oneof message { Text text = 1; Typing typing = 2; } }
-client.sendMessage('text', { text: { value: 'Hello' } });
+declare const stream: AsyncClientStepBuilder<GrpcStreamProtocol<ChatMessages>>;
+
+stream.sendMessage('text', { text: { value: 'Hello' } });
 ```
 
-### GrpcStreamConnectParams
+### Connection Parameters
 
-Connection parameters passed via `connect()` during stream establishment:
+`connect()` takes the metadata of the call:
 
 ```typescript
 stream.connect({
@@ -156,30 +160,13 @@ stream.connect({
 });
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `metadata` | `Record<string, value \| value[]>` | gRPC metadata for auth and routing: texts, and Buffers for names that end with `-bin` |
-
-### Usage
-
-```typescript
-const client = new AsyncClient('stream', {
-  protocol: new GrpcStreamProtocol<ChatMessages>({
-    protoPath: './proto/chat.proto',
-    serviceName: 'chat.v1.ChatService',
-    methodName: 'Chat',
-  }),
-  targetAddress: { host: 'localhost', port: 50051 },
-});
-```
+A value is a text, a list of texts, or a `Buffer` for a name that ends with `-bin`.
 
 ### Expected Status
 
 The disconnect hooks of `AsyncClient` receive the status that ends the stream:
 
 ```typescript
-import { status } from '@grpc/grpc-js';
-
 stream
   .waitDisconnect()
   .timeout(5000)
@@ -188,14 +175,16 @@ stream
 
 Without a disconnect hook, a status other than `OK` fails the test case.
 
-An `AsyncServer` ends a stream with a chosen status: `server.disconnect('link', { code: status.UNAVAILABLE, message: 'server stops' })`.
+An `AsyncServer` ends a stream with a status: `server.disconnect('link', { code: status.UNAVAILABLE, message: 'server stops' })`.
 
 ### Proxy
 
 An `AsyncServer` proxy opens the backend stream with the metadata of its client, and ends the stream of the client with the final status of the backend, after the events before it. A status other than `OK` fails the test case, unless a disconnect hook of an `AsyncClient` that is connected to the proxy expects it. For any other client, for example the program under test, `onBackendDisconnect()` of the proxy names the endings that are expected:
 
 ```typescript
-test.use(proxy).onBackendDisconnect({ matcher: ({ code }) => code === status.UNAVAILABLE });
+declare const proxy: AsyncServerStepBuilder<GrpcStreamProtocol<ChatMessages>>;
+
+proxy.onBackendDisconnect({ matcher: ({ code }) => code === status.UNAVAILABLE });
 ```
 
 It covers any number of endings and does not fail when none comes. The client sees the status in every case.
@@ -205,20 +194,15 @@ It covers any number of endings and does not fail when none comes. The client se
 The matcher of `onConnection()` and `waitConnection()` receives the metadata of the call (names in lower case):
 
 ```typescript
-server.onConnection('first', {
+import type { GrpcConnectionContext } from '@testurio/protocol-grpc';
+
+declare const mock: AsyncServerStepBuilder<GrpcStreamProtocol<ChatMessages>>;
+
+mock.onConnection('first', {
   matcher: (context) => (context as GrpcConnectionContext).metadata['client-id'] === 'c-1',
 });
 ```
 
-## Typing Modes
+## Limits
 
-```typescript
-// Loose — any method name accepted
-new GrpcUnaryProtocol({ protoPath: '...', serviceName: '...' });
-
-// Explicit generic — only defined methods accepted
-new GrpcUnaryProtocol<UserService>({ ... });
-
-// Schema-first — types inferred, runtime validation
-new GrpcUnaryProtocol({ ..., schema: userServiceSchema });
-```
+See [Known Limits](/guide/limits#grpc).

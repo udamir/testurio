@@ -59,9 +59,12 @@ const adapter = new PostgresAdapter({
   database: 'mydb',
   user: 'postgres',
   password: 'secret',
-  max: 10, // max pool size
+  max: 10,                       // Size of the pool
+  connectionTimeoutMillis: 5000, // Limit for connecting
 });
 ```
+
+Instead of `host` and `port` you can pass a `connectionString`.
 
 ## Client Type
 

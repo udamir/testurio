@@ -15,36 +15,35 @@ pnpm add @testurio/reporter-allure
 ### Basic Usage
 
 ```typescript
-import { TestScenario, testCase, Client, Server, HttpProtocol } from 'testurio';
+import { Client, HttpProtocol, TestScenario, testCase } from 'testurio';
 import { AllureReporter } from '@testurio/reporter-allure';
 
-const scenario = new TestScenario({
-  name: 'User API Tests',
-  components: [server, client],
+const client = new Client('api', {
+  protocol: new HttpProtocol(),
+  targetAddress: { host: 'localhost', port: 3000 },
 });
+
+const scenario = new TestScenario({ name: 'User API', components: [client] });
 scenario.addReporter(new AllureReporter({ resultsDir: 'allure-results' }));
 
-await scenario.run(getUserTest);
+const health = testCase('Service is healthy', (test) => {
+  const api = test.use(client);
+
+  api.request('health', { method: 'GET', path: '/health' });
+  api.onResponse('health').assert((res) => res.code === 200);
+});
+
+await scenario.run(health);
 ```
 
 ### With Metadata (BDD Hierarchy)
 
 ```typescript
-const getUserTest = testCase('Get user by ID', (test) => {
+const getUser = testCase('Get user by ID', (test) => {
   const api = test.use(client);
-  const mock = test.use(server);
 
-  // step 1 
   api.request('getUser', { method: 'GET', path: '/users/1' });
-
-  // step 2
-  mock.onRequest('getUser').mockResponse(() => ({
-    code: 200,
-    body: { id: 1, name: 'Alice' },
-  }));
-
-  // step 3
-  api.onResponse('getUser').assert((res) => res.body.name === 'Alice');
+  api.onResponse('getUser').assert((res) => res.code === 200);
 })
   .id('TC-001')
   .epic('User Management')
@@ -103,7 +102,7 @@ scenario.addReporter(
 | `issueUrlPattern` | `string` | - | URL pattern for issue links (use `{id}` placeholder) |
 | `defaultEpic` | `string` | - | Default epic for all tests |
 | `defaultFeature` | `string` | - | Default feature for all tests |
-| `includePayloads` | `boolean` \| `"attachments"` | `false` | Attach the request, response and message payloads of the steps |
+| `includePayloads` | `boolean` | `false` | Attach the request, response and message payloads of the steps |
 
 A wrong or unknown option throws an error with the code `ERR_INVALID_OPTION`.
 
@@ -121,10 +120,6 @@ Payloads per component:
 - **`Subscriber`** — `message` on `onMessage` / `waitMessage`
 - **`DataSource`** — `request` (description or `callback.toString()`) + `response` (callback return value) on `exec`
 
-### Per-Step Duration
-
-Every step in the report carries `start` and `stop` timestamps, so the Allure UI shows a duration badge per step and renders an accurate timeline. No configuration required.
-
 ### Statuses
 
 | Allure status | Meaning |
@@ -138,39 +133,17 @@ Every step in the report carries `start` and `stop` timestamps, so the Allure UI
 
 Allure finds the earlier results of a test case by the names of its scenario and of the test case. Test cases with the same name in one scenario are told apart by their order.
 
-### Per-Step Assertions
+### Assertions
 
-Every `.assert(predicate)` call across the framework now records pass and fail results onto the owning step. The report renders each as a nested sub-step under the parent with its own status, the assertion description as the name, and the failure message in `statusDetails.message` on failure — so a chain of multiple `.assert()` calls on the same hook is visible per-assertion, not collapsed into a single pass/fail.
+Each `.assert()` is a step of its own below the step it belongs to, with its description, status and error.
 
 If the files cannot be written, the run ends as it would without the reporter, and its result has a `WARN_REPORTER_FAILED` warning.
 
 ## Generating Reports
 
-After running tests, generate the HTML report using the Allure CLI:
-
 ```bash
-# Install Allure CLI (if not already installed)
-npm install -g allure-commandline
-
-# Generate HTML report from results
-allure generate allure-results -o allure-report
-
-# Open report in browser
-allure open allure-report
-
-# Or serve directly (generates and opens in one step)
-allure serve allure-results
+npx allure-commandline serve allure-results
 ```
-
-## Protocol Agnostic
-
-The reporter works identically across all Testurio protocols:
-
-- HTTP
-- WebSocket
-- TCP
-- gRPC
-- DataSource (Redis, PostgreSQL, etc.)
 
 ## Output Files
 

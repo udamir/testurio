@@ -1,147 +1,92 @@
 # @testurio/adapter-clickhouse
 
-ClickHouse integration for Testurio via the `DataSource` component. Wraps the
-official `@clickhouse/client` HTTP transport and exposes a thin
-`query` / `insert` / `command` / `ping` / `raw` helper to `exec` callbacks.
+ClickHouse as a `DataSource`, over HTTP.
 
 ```bash
-npm install @testurio/adapter-clickhouse @clickhouse/client --save-dev
+npm install @testurio/adapter-clickhouse --save-dev
 ```
-
-**Peer dependency:** `@clickhouse/client`
 
 ## ClickHouseAdapter
 
 ```typescript
-import { DataSource } from 'testurio';
+import { DataSource, TestScenario, testCase } from 'testurio';
 import { ClickHouseAdapter } from '@testurio/adapter-clickhouse';
 
-const ch = new DataSource('clickhouse', {
-  adapter: new ClickHouseAdapter({
-    url: 'http://localhost:8123',
-    username: 'default',
-    password: '',
-    database: 'default',
-  }),
+const clickhouse = new DataSource('clickhouse', {
+  adapter: new ClickHouseAdapter({ url: 'http://localhost:8123', database: 'default' }),
 });
-```
 
-### Constructor Options
+const scenario = new TestScenario({ name: 'Analytics', components: [clickhouse] });
 
-| Option               | Type                                        | Default           | Description                                                     |
-| -------------------- | ------------------------------------------- | ----------------- | --------------------------------------------------------------- |
-| `url`                | `string`                                    | —                 | Full ClickHouse HTTP URL. Takes precedence over `host`/`port`.  |
-| `host`               | `string`                                    | `"localhost"`     | Host (used when `url` is not set).                              |
-| `port`               | `number`                                    | `8123`            | HTTP port (used when `url` is not set).                         |
-| `tls`                | `boolean`                                   | `false`           | Use `https://` when building URL from `host`/`port`.            |
-| `username`           | `string`                                    | `"default"`       | Connection username.                                            |
-| `password`           | `string`                                    | `""`              | Connection password.                                            |
-| `database`           | `string`                                    | —                 | Default database for queries.                                   |
-| `requestTimeout`     | `number`                                    | —                 | Per-request timeout in ms.                                      |
-| `maxOpenConnections` | `number`                                    | `10`              | Maximum concurrent HTTP connections.                            |
-| `compression`        | `{ request?: boolean; response?: boolean }` | `{ false, true }` | Compression settings (request and response).                    |
-| `application`        | `string`                                    | —                 | Application name (sent for query log identification).           |
-| `clickhouseSettings` | `ClickHouseSettings`                        | —                 | Session-level ClickHouse settings.                              |
-| `options`            | `Partial<ClickHouseClientConfigOptions>`    | —                 | Escape hatch — extra `@clickhouse/client` config (merged last). |
+const countEvents = testCase('count events', (test) => {
+  const store = test.use(clickhouse);
 
-## Wrapper Helpers
+  store.exec('create the table', (db) =>
+    db.command({ query: 'CREATE TABLE events (id UInt32, name String) ENGINE = MergeTree() ORDER BY id' })
+  );
 
-The `exec` callback receives a `ClickHouseClientWrapper`, not the raw
-`ClickHouseClient`. The wrapper hides the `ResultSet` indirection of the
-underlying API for the common seed/assert path.
-
-### `query<T>(params)`
-
-Run a `SELECT`/`SHOW` query and return parsed rows. Format defaults to
-`"JSONEachRow"`, so the result is `T[]`.
-
-```typescript
-const tc = testCase('count events', (test) => {
-  const store = test.use(ch);
+  store.exec('insert events', (db) =>
+    db.insert({
+      table: 'events',
+      values: [
+        { id: 1, name: 'login' },
+        { id: 2, name: 'logout' },
+      ],
+    })
+  );
 
   store
-    .exec('count', async (db) => {
-      const rows = await db.query<{ c: string }>({
-        query: 'SELECT count() AS c FROM events',
-      });
-      return Number(rows[0].c);
-    })
-    .assert('has events', (n) => n > 0);
+    .exec('count', (db) => db.query<{ count: string }>({ query: 'SELECT count() AS count FROM events' }))
+    .assert('2 events', ([row]) => Number(row.count) === 2);
 });
 ```
 
-Parameterized queries use ClickHouse's `{name:Type}` placeholders:
+| Option | Default | Description |
+|---|---|---|
+| `url` | — | For example `http://localhost:8123`, instead of `host` and `port` |
+| `host`, `port` | `"localhost"`, `8123` | Address |
+| `tls` | `false` | Use `https`. Only with `host` and `port` |
+| `username`, `password` | `"default"`, `""` | Login |
+| `database` | — | Default database |
+| `requestTimeout` | that of `@clickhouse/client` | Limit for a request in ms |
+| `maxOpenConnections` | `10` | Connections at the same time |
+| `compression` | `{ request: false, response: true }` | Compression |
+| `application` | — | Name in the query log |
+| `clickhouseSettings` | — | Settings of ClickHouse for the session |
+| `options` | — | Other options of `@clickhouse/client` |
+
+A wrong or unknown option throws `ERR_INVALID_OPTION`.
+
+## Client
+
+`exec()` gets a `ClickHouseClientWrapper`:
+
+| Method | Description |
+|---|---|
+| `query<T>({ query, query_params?, format?, abort_signal? })` | Rows of a `SELECT` as `T[]` |
+| `insert<T>({ table, values, format? })` | Insert rows |
+| `command({ query, query_params? })` | A statement without a result, such as `CREATE TABLE` |
+| `ping()` | `true` when the server answers |
+| `raw()` | The `ClickHouseClient`, for streams and formats such as CSV |
 
 ```typescript
-const rows = await db.query<{ id: number; name: string }>({
-  query: 'SELECT id, name FROM events WHERE id = {id:UInt32}',
-  query_params: { id: 1 },
-});
-```
+const queries = testCase('queries', (test) => {
+  const store = test.use(clickhouse);
 
-### `insert<T>(params)`
+  store
+    .exec('find an event', (db) =>
+      db.query<{ id: number; name: string }>({
+        query: 'SELECT id, name FROM events WHERE id = {id:UInt32}',
+        query_params: { id: 1 },
+      })
+    )
+    .assert('is a login', (rows) => rows[0].name === 'login');
 
-Bulk insert into a table. Format defaults to `"JSONEachRow"`.
-
-```typescript
-store.exec('seed', async (db) => {
-  await db.insert<{ id: number; name: string }>({
-    table: 'events',
-    values: [
-      { id: 1, name: 'login' },
-      { id: 2, name: 'logout' },
-    ],
+  store.exec('export as CSV', async (db) => {
+    const result = await db.raw().query({ query: 'SELECT id, name FROM events', format: 'CSV' });
+    return result.text();
   });
 });
 ```
 
-### `command(params)`
-
-Execute DDL or any no-result statement.
-
-```typescript
-store.exec('ddl', async (db) => {
-  await db.command({
-    query: 'CREATE TABLE events (id UInt32, name String) ENGINE = MergeTree() ORDER BY id',
-  });
-});
-```
-
-### `ping()`
-
-Health check; returns `true` on success.
-
-```typescript
-store
-  .exec('health', async (db) => db.ping())
-  .assert('alive', (ok) => ok === true);
-```
-
-### Escape Hatch — `raw()` and `getClickHouseClient()`
-
-If you need a format that doesn't return rows (CSV, Parquet, raw `JSON`,
-streaming), drop down to the underlying `@clickhouse/client`:
-
-```typescript
-store.exec('stream csv', async (db) => {
-  const raw = db.raw();
-  const rs = await raw.query({
-    query: 'SELECT id, name FROM events',
-    format: 'CSV',
-  });
-  const csv = await rs.text();
-  return csv;
-});
-```
-
-The adapter also exposes `getClickHouseClient()` for the same purpose, useful
-when you need direct access outside of an `exec` callback.
-
-## Features
-
-- Direct access to a typed `query<T>` / `insert<T>` wrapper.
-- DDL and parameterized queries with `query_params`.
-- Default `"JSONEachRow"` format for ergonomic row arrays.
-- Connection lifecycle managed by `TestScenario`.
-- `connected` / `disconnected` / `error` events on the adapter.
-- Escape hatch (`raw()` / `getClickHouseClient()`) for advanced/streaming use.
+`getClickHouseClient()` of the adapter returns the `ClickHouseClient` outside of `exec()`.

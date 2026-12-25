@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **BREAKING: Node.js 24 or newer is required.**
+- **Breaking:** Node.js 24 is required, wrong options throw, and some hooks and messages behave differently. The [migration page](https://udamir.github.io/testurio/migration/1.0.html) shows each change.
+- **Error codes:** every error has a stable `code`, its place in the test and a hint how to fix it. All of them are in the [reference](https://udamir.github.io/testurio/api/errors).
+- **Warnings:** results tell about hooks that were never called and messages that nobody expected. `failOnWarnings` turns them into failures.
+- **TLS:** clients, servers and proxies of all protocols take `tls` with their own certificates and authorities.
+- **Reporters:** they get the start of each step and the payloads, with passwords and tokens replaced by `***`.
+- **Fixed:** test cases that run at the same time no longer get each other's messages, and errors of a mock always fail the test.
 
 ## [0.8.1] - 2026-12-24
 

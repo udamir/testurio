@@ -15,7 +15,7 @@ Testurio's architecture is organized into six distinct layers, each with a singl
 │  Translates user DSL into Step objects                   │
 ├──────────────────────────────────────────────────────────┤
 │  Hook Layer                                              │
-│  HookRegistry, Hook matching                             │
+│  Hook index, matching                                    │
 │  Intercepts, transforms, and mocks messages              │
 ├──────────────────────────────────────────────────────────┤
 │  Component Layer                                         │
@@ -29,7 +29,7 @@ Testurio's architecture is organized into six distinct layers, each with a singl
 ├──────────────────────────────────────────────────────────┤
 │  Adapter Layer                                           │
 │  HTTP, gRPC, WebSocket, TCP, Kafka, RabbitMQ,            │
-│  Redis, PostgreSQL, MongoDB adapters                     │
+│  Redis, PostgreSQL, MongoDB, ClickHouse adapters         │
 │  Protocol-specific I/O operations                        │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -42,46 +42,33 @@ Testurio's architecture is organized into six distinct layers, each with a singl
 
 Orchestrates the entire test lifecycle:
 
-- **TestScenario** — Manages component lifecycle (start/stop) and runs test cases
-- **TestCase** — Collects steps via the builder DSL
-- **StepExecutor** — Executes steps in the correct three-phase order
-
-The execution layer starts components in order (non-network first, then servers, then clients), runs each test case through three phases, and shuts down in reverse order.
+- **TestScenario** — Starts and stops the components and runs the test cases
+- **TestCase** — Collects its steps from the builders
+- **StepExecutor** — Runs the steps one after another
 
 ### Builder Layer
 
-**Location:** `packages/core/src/components/*/builders/`
+**Location:** `packages/core/src/components/*/*.step-builder.ts`
 
-Translates the user's declarative DSL into internal `Step` objects:
+`test.use(component)` returns the step builder of the component. Each call of it adds a step; nothing runs yet. A step that has handlers returns a hook builder for the chain after it.
 
-```typescript
-// User writes this fluent API:
-api.request('getUser', { method: 'GET', path: '/users/1' });
-mock.onRequest('getUser').mockResponse(() => ({ code: 200, body: {} }));
-
-// Builder converts to Step objects internally
-```
-
-Each component type has its own builder:
-- `SyncClientBuilder` — for `Client` (request, onResponse)
-- `SyncServerBuilder` — for `Server` (onRequest)
-- `AsyncClientBuilder` — for `AsyncClient` (sendMessage, waitEvent)
-- `AsyncServerBuilder` — for `AsyncServer` (onMessage, waitMessage)
-- `DataSourceBuilder` — for `DataSource` (exec)
-- `PublisherBuilder` — for `Publisher` (publish)
-- `SubscriberBuilder` — for `Subscriber` (waitMessage)
+| Component | Step builder |
+|---|---|
+| `Client` | `SyncClientStepBuilder` |
+| `Server` | `SyncServerStepBuilder` |
+| `AsyncClient` | `AsyncClientStepBuilder` |
+| `AsyncServer` | `AsyncServerStepBuilder` |
+| `DataSource` | `DataSourceStepBuilder` |
+| `Publisher` | `PublisherStepBuilder` |
+| `Subscriber` | `SubscriberStepBuilder` |
 
 ### Hook Layer
 
 **Location:** `packages/core/src/components/base/`
 
-Handles message interception, transformation, and mocking:
+Each component keeps the hooks of the test cases that are running. A message goes to the hooks of its operation or type whose matcher accepts it, and their handlers run in the order in which they are written. The hooks of a test case are removed when it ends.
 
-- **HookRegistry** — Stores hooks per component, scoped by `testCaseId`
-- **Hook matching** — Routes messages to the correct hook based on message type and matcher
-- **Hook handlers** — assert, mockResponse, mockEvent, transform, delay, drop, proxy, validate, timeout
-
-Each component has its own `HookRegistry` for test isolation. Hooks are registered in Phase 1 and cleaned up in Phase 3.
+[Matching and Waiting](/guide/matching-and-waiting) has the rules.
 
 ### Component Layer
 
@@ -117,7 +104,7 @@ Protocol-specific I/O operations. Each adapter handles the actual network commun
 
 | Adapter | Technology |
 |---------|------------|
-| HTTP Server/Client | Express / Node fetch |
+| HTTP Server/Client | Node.js http |
 | gRPC Unary/Stream | @grpc/grpc-js |
 | WebSocket Server/Client | ws |
 | TCP Server/Client | Node.js net |
@@ -126,6 +113,7 @@ Protocol-specific I/O operations. Each adapter handles the actual network commun
 | Redis | ioredis |
 | PostgreSQL | pg |
 | MongoDB | mongodb |
+| ClickHouse | @clickhouse/client |
 
 ## Design Principles
 
@@ -139,9 +127,9 @@ Components own their adapters and manage start/stop. `TestScenario` calls `start
 
 ### 3. Hook Isolation
 
-Each component has its own `HookRegistry`. Hooks are scoped by `testCaseId`, ensuring test cases don't interfere with each other.
+Hooks belong to a component and to a test case, so test cases do not see the hooks of each other.
 
-In parallel runs, a `Client` resolves only the response hooks of its own test case, and errors are assigned to the test case that raised them. Components that receive messages from the network cannot do this — see [Parallel Execution and Isolation](../guide/test-lifecycle.md#parallel-execution-and-isolation).
+When test cases run at the same time, a response belongs to the test case that has sent the request. A message from the network does not tell its test case, see [Test Cases in Parallel](/guide/matching-and-waiting#test-cases-in-parallel).
 
 ### 4. Server as Proxy
 
@@ -149,31 +137,29 @@ When `Server` or `AsyncServer` has both `listenAddress` and `targetAddress`, it 
 
 ### 5. Declarative Only
 
-Inside `testCase()`, only builder methods are used. No imperative code, no async/await, no conditionals. This constraint enables the three-phase execution model.
+Inside `testCase()`, only builder methods are used. No async/await and no conditionals on results: the function only declares the steps, before any of them runs.
 
-### 6. Three-Phase Execution
+### 6. Hooks First
 
-Each test case runs in three phases:
-
-1. **Phase 1: Register hooks** — All builder calls register hooks in the HookRegistry
-2. **Phase 2: Execute steps** — Steps run in order, hooks intercept messages
-3. **Phase 3: Cleanup** — Hooks are removed for test isolation
+All hooks of a test case are registered before its first step runs. A mock therefore answers also when its step stands after the request.
 
 ## Test Execution Flow
 
 ```
 TestScenario.run(testCases)
-  ├── Start non-network components (DataSource)
-  ├── Start servers (sequential, in config order)
-  ├── Start clients (parallel)
+  ├── Start DataSource, Publisher, Subscriber (one by one)
+  ├── Start mock servers, then proxies from the backend to the front
+  ├── Start clients
+  ├── Steps of init()
   ├── For each TestCase:
-  │   ├── Phase 1: Register all hooks
-  │   ├── Phase 2: Execute steps in order
-  │   └── Phase 3: Cleanup hooks
-  ├── Stop clients (parallel)
-  ├── Stop servers (reverse order)
-  └── Stop non-network components
+  │   ├── Register all hooks
+  │   ├── Run the steps in order
+  │   └── Remove the hooks
+  ├── Steps of stop()
+  └── Stop the components in reverse order
 ```
+
+[Test Lifecycle](/guide/test-lifecycle) describes this in detail.
 
 ## Validation Flow
 
@@ -206,8 +192,10 @@ packages/
 ├── adapter-rabbitmq/  # @testurio/adapter-rabbitmq
 ├── adapter-mongo/     # @testurio/adapter-mongo
 ├── adapter-pg/        # @testurio/adapter-pg
+├── adapter-clickhouse/ # @testurio/adapter-clickhouse
+├── codec-protobuf/    # @testurio/codec-protobuf
 ├── cli/               # @testurio/cli
 └── reporter-allure/   # @testurio/reporter-allure
 ```
 
-All protocol, adapter, and reporter packages depend on the core package.
+The protocol, adapter, codec and reporter packages have `testurio` as a peer dependency.

@@ -136,7 +136,7 @@ export function emitGrpcSchema(
 				const resSchema = names.schema(method.responseType);
 				const metadataSchema = method.requiredHeaders.length > 0 ? names.metadataSchema(svc, method) : undefined;
 
-				let entry = `  ${propertyKey(method.name)}: {\n    request: z.infer<typeof ${reqSchema}>;\n    response: z.infer<typeof ${resSchema}>;`;
+				let entry = `  ${propertyKey(method.name)}: {\n    request: { payload: z.infer<typeof ${reqSchema}> };\n    response: { payload: z.infer<typeof ${resSchema}> };`;
 				if (metadataSchema) {
 					entry += `\n    metadata: z.infer<typeof ${metadataSchema}>;`;
 				}

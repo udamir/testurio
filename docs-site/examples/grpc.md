@@ -2,14 +2,6 @@
 
 Practical examples for testing gRPC services with Testurio.
 
-## Type-Safe Service Definition
-
-gRPC service definitions follow the sync `request` / `response` shape, with RPC method names as the operation IDs and the message in `payload`. The same `interface` powers both the client (typed `request(...)` payloads) and the server (typed `mockResponse((req) => ...)` callbacks).
-
-`GrpcStreamProtocol` uses the async `clientMessages` / `serverMessages` shape — see the streaming section below for an example.
-
-If you're generating schemas from `.proto`, jump to [Schema-First gRPC](#schema-first-grpc) at the bottom of the page.
-
 ## Unary RPC
 
 ```typescript
@@ -55,7 +47,7 @@ const scenario = new TestScenario({
 ### Get User
 
 ```typescript
-const tc = testCase('Get user by ID', (test) => {
+const getUser = testCase('Get user by ID', (test) => {
   const client = test.use(grpcClient);
   const server = test.use(grpcServer);
 
@@ -74,7 +66,7 @@ const tc = testCase('Get user by ID', (test) => {
 ### Create User
 
 ```typescript
-const tc = testCase('Create new user', (test) => {
+const createUser = testCase('Create new user', (test) => {
   const client = test.use(grpcClient);
   const server = test.use(grpcServer);
 
@@ -95,7 +87,7 @@ const tc = testCase('Create new user', (test) => {
 ```typescript
 import { status } from '@grpc/grpc-js';
 
-const tc = testCase('Unknown user', (test) => {
+const unknownUser = testCase('Unknown user', (test) => {
   const client = test.use(grpcClient);
   const server = test.use(grpcServer);
 
@@ -107,7 +99,7 @@ const tc = testCase('Unknown user', (test) => {
 });
 ```
 
-### Shared Mock Responses with `init()`
+### Shared Mocks
 
 ```typescript
 scenario.init((test) => {
@@ -123,7 +115,7 @@ scenario.init((test) => {
 });
 
 // Test cases use the shared mocks
-const tc = testCase('Get user by ID', (test) => {
+const withSharedMock = testCase('Get user by ID', (test) => {
   const client = test.use(grpcClient);
 
   client.request('GetUser', { payload: { user_id: 1 } });
@@ -179,7 +171,7 @@ const streamClient = new AsyncClient('chat-client', {
   targetAddress: { host: 'localhost', port: 50052 },
 });
 
-const tc = testCase('Chat stream', (test) => {
+const chat = testCase('Chat stream', (test) => {
   const client = test.use(streamClient);
   const server = test.use(streamServer);
 
@@ -194,7 +186,7 @@ const tc = testCase('Chat stream', (test) => {
 });
 ```
 
-## Schema-First gRPC
+## Generated Schemas
 
 ```bash
 testurio generate user-service.proto -o ./generated/user-service.schema.ts
@@ -203,7 +195,7 @@ testurio generate user-service.proto -o ./generated/user-service.schema.ts
 ```typescript
 import { userServiceSchema } from './generated/user-service.schema';
 
-const grpcServer = new Server('grpc-backend', {
+const checkedServer = new Server('grpc-backend', {
   protocol: new GrpcUnaryProtocol({
     protoPath: PROTO_PATH,
     serviceName: SERVICE_NAME,

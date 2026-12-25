@@ -42,6 +42,8 @@ Client ←── Proxy ←── Backend
 The difference between **Mock** and **Proxy** is just configuration — a `Server` with only `listenAddress` is a mock; add `targetAddress` and it becomes a proxy:
 
 ```typescript
+import { HttpProtocol, Server } from 'testurio';
+
 // Mock — handles requests directly
 const mock = new Server('mock', {
   protocol: new HttpProtocol(),
@@ -76,18 +78,7 @@ Test HTTP, gRPC (unary and streaming), WebSocket, and TCP protocols with a unifi
 
 ### Declarative API
 
-Write test steps in the order messages flow through your system. No imperative setup, teardown, or callback management:
-
-```typescript
-const tc = testCase('Get users', (test) => {
-  const api = test.use(client);
-  const mock = test.use(server);
-
-  api.request('getUsers', { method: 'GET', path: '/users' });
-  mock.onRequest('getUsers').mockResponse(() => ({ code: 200, body: [] }));
-  api.onResponse('getUsers').assert((res) => res.code === 200);
-});
-```
+Write test steps in the order messages flow through your system. Setup, teardown and waiting are done for you. See the [example below](#how-it-works).
 
 ### Type-Safe
 
@@ -99,7 +90,7 @@ Use Zod-compatible schemas for runtime payload validation. Schemas serve double 
 
 ### Message Queue & DataSource Support
 
-First-class Publisher, Subscriber, and DataSource components for testing message-driven architectures with Kafka, RabbitMQ, Redis, PostgreSQL, and MongoDB.
+Publisher and Subscriber components for Kafka, RabbitMQ, and Redis Pub/Sub, and DataSource components for Redis, PostgreSQL, MongoDB, and ClickHouse.
 
 ### Proxy Mode
 
@@ -137,7 +128,7 @@ const tc = testCase('health check', (test) => {
   const mock = test.use(server);
 
   api.request('health', { method: 'GET', path: '/health' });
-  mock.onRequest('health').mockResponse(() => ({ code: 200, body: { status: 'ok' } }));
+  mock.onRequest('health', { method: 'GET', path: '/health' }).mockResponse(() => ({ code: 200, body: { status: 'ok' } }));
   api.onResponse('health').assert((res) => res.code === 200);
 });
 

@@ -40,12 +40,12 @@ const tc = testCase('should use cached data', (test) => {
 
   // Setup cache
   redis.exec('populate cache', async (client) => {
-    await client.set('user:123', { id: 123, name: 'John' });
+    await client.set('user:123', JSON.stringify({ id: 123, name: 'John' }));
   });
 
   // API request
   api.request('getUser', { method: 'GET', path: '/users/123' });
-  mock.onRequest('getUser').mockResponse(() => ({
+  mock.onRequest('getUser', { method: 'GET', path: '/users/123' }).mockResponse(() => ({
     code: 200,
     body: { id: 123, name: 'John' },
   }));
@@ -59,7 +59,7 @@ const tc = testCase('should use cached data', (test) => {
 ### Configuration
 
 ```typescript
-const adapter = new RedisAdapter({
+const configured = new RedisAdapter({
   host: 'localhost',       // Required
   port: 6379,
   password: 'secret',
@@ -86,7 +86,7 @@ const adapter = new RedisPubSubAdapter({
   host: 'localhost',   // Required
   port: 6379,
   usePatterns: true,   // Topics of subscribers are patterns, such as orders.*
-  redisOptions: {},    // Other ioredis options
+  redisOptions: {},    // Other ioredis options. commandTimeout replaces the 10 s limit of publish()
 });
 
 interface Topics {

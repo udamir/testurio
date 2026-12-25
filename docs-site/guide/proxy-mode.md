@@ -1,45 +1,55 @@
 # Proxy Mode
 
-When a `Server` or `AsyncServer` has both `listenAddress` and `targetAddress`, it operates as a **transparent proxy**. Messages from clients are forwarded to the backend, and responses flow back through the proxy.
-
-## How It Works
+A `Server` or `AsyncServer` with both `listenAddress` and `targetAddress` is a **proxy**. It forwards the messages of its clients to the backend and the answers back.
 
 ```
-Client → Proxy (hooks intercept here) → Backend Server
-                      ↕
-              inspect / transform / mock / drop
+Client → Proxy (hooks) → Backend
+Client ← Proxy (hooks) ← Backend
 ```
 
-The proxy sits between the client and backend. Hooks can:
-- **Inspect** messages without modifying them
-- **Transform** messages before forwarding
-- **Mock** responses without forwarding to the backend
-- **Drop** messages entirely
-- **Add delays** to simulate network latency
+Without hooks everything passes unchanged. A hook changes only what its handlers say:
 
-## Setting Up a Proxy
+| Handlers | Effect |
+|---|---|
+| `assert()`, `validate()` | The message is checked and forwarded |
+| `transform()`, `proxy(fn)` | The changed message is forwarded |
+| `delay()` | The message is forwarded later |
+| `mockResponse()`, `mockEvent()` | The proxy answers, the backend sees nothing |
+| `drop()` | Nothing is forwarded or answered |
 
-### Sync Proxy (HTTP, gRPC Unary)
+## HTTP and gRPC Unary
 
 ```typescript
-import { Client, Server, HttpProtocol, TestScenario, testCase } from 'testurio';
+import { Client, HttpProtocol, Server, TestScenario, testCase } from 'testurio';
 
-// Real backend
+interface UserApi {
+  getUser: {
+    request: { method: 'GET'; path: '/users/{id}'; headers?: Record<string, string | string[]> };
+    response: { code: 200; body: { id: number; name: string } };
+  };
+  deleteUser: {
+    request: { method: 'DELETE'; path: '/users/{id}' };
+    response: { code: 204 } | { code: 403; body: { error: string } };
+  };
+}
+
+const getUser = { method: 'GET', path: '/users/{id}' } as const;
+
 const backend = new Server('backend', {
-  protocol: new HttpProtocol<MyApi>(),
+  protocol: new HttpProtocol<UserApi>(),
   listenAddress: { host: 'localhost', port: 4000 },
 });
 
-// Proxy (both listenAddress AND targetAddress)
+// listenAddress and targetAddress make it a proxy
 const proxy = new Server('proxy', {
-  protocol: new HttpProtocol<MyApi>(),
+  protocol: new HttpProtocol<UserApi>(),
   listenAddress: { host: 'localhost', port: 3000 },
   targetAddress: { host: 'localhost', port: 4000 },
 });
 
-// Client connects to the proxy
+// The client talks to the proxy
 const client = new Client('api', {
-  protocol: new HttpProtocol<MyApi>(),
+  protocol: new HttpProtocol<UserApi>(),
   targetAddress: { host: 'localhost', port: 3000 },
 });
 
@@ -47,207 +57,210 @@ const scenario = new TestScenario({
   name: 'Proxy Test',
   components: [backend, proxy, client],
 });
+
+scenario.init((test) => {
+  test.use(backend).onRequest('getUser', getUser).mockResponse((req) => ({
+    code: 200,
+    body: { id: Number(req.params.id), name: 'Alice' },
+  }));
+});
 ```
 
-### Async Proxy (WebSocket, TCP, gRPC Stream)
+The backend of a real test is usually the service under test instead of a mock.
+
+### Inspect
+
+```typescript
+const inspect = testCase('inspect traffic', (test) => {
+  const api = test.use(client);
+  const px = test.use(proxy);
+
+  api.request('getUser', { method: 'GET', path: '/users/1' });
+
+  px.onRequest('getUser', getUser).assert('user 1 is asked for', (req) => req.params.id === '1');
+  // onResponse() of a proxy gets the response of the backend
+  px.onResponse('getUser', getUser).assert('backend knows the user', (res) => res.code === 200);
+
+  api.onResponse('getUser').assert((res) => res.body.name === 'Alice');
+});
+```
+
+### Change
+
+```typescript
+const change = testCase('change request and response', (test) => {
+  const api = test.use(client);
+  const px = test.use(proxy);
+
+  api.request('getUser', { method: 'GET', path: '/users/1' });
+
+  px.onRequest('getUser', getUser).transform((req) => ({
+    ...req,
+    headers: { ...req.headers, 'x-trace-id': 'test-123' },
+  }));
+  px.onResponse('getUser', getUser).transform((res) => ({
+    ...res,
+    body: { ...res.body, name: 'Bob' },
+  }));
+
+  api.onResponse('getUser').assert('changed by the proxy', (res) => res.body.name === 'Bob');
+});
+```
+
+### Mock Some Requests
+
+```typescript
+const mockSome = testCase('answer deletes in the proxy', (test) => {
+  const api = test.use(client);
+
+  test
+    .use(proxy)
+    .onRequest('deleteUser', { method: 'DELETE', path: '/users/{id}' })
+    .mockResponse(() => ({ code: 403, body: { error: 'Forbidden' } }));
+
+  api.request('deleteUser', { method: 'DELETE', path: '/users/1' });
+  api.onResponse('deleteUser').assert('is refused', (res) => res.code === 403);
+
+  // Everything else reaches the backend
+  api.request('getUser', { method: 'GET', path: '/users/1' });
+  api.onResponse('getUser').assert('is served', (res) => res.code === 200);
+});
+```
+
+### When the Backend Fails
+
+If the backend cannot be reached, the client gets `502`, on a timeout `504` (gRPC: `UNAVAILABLE` or `DEADLINE_EXCEEDED`), and the test case fails with `ERR_UPSTREAM`.
+
+## WebSocket, TCP and gRPC Streams
+
+An `AsyncServer` opens a connection to the backend for each client. `onMessage()` gets what the client sends, `onEvent()` what the backend sends.
 
 ```typescript
 import { AsyncClient, AsyncServer } from 'testurio';
 import { TcpProtocol } from '@testurio/protocol-tcp';
 
-const backend = new AsyncServer('backend', {
-  protocol: new TcpProtocol<MyService>(),
+interface JobService {
+  clientMessages: { Job: { id: string; data: string } };
+  serverMessages: { Result: { id: string; status: string; data: string } };
+}
+
+const jobBackend = new AsyncServer('job-backend', {
+  protocol: new TcpProtocol<JobService>(),
   listenAddress: { host: 'localhost', port: 9100 },
 });
 
-const proxy = new AsyncServer('proxy', {
-  protocol: new TcpProtocol<MyService>(),
+const jobProxy = new AsyncServer('job-proxy', {
+  protocol: new TcpProtocol<JobService>(),
   listenAddress: { host: 'localhost', port: 9101 },
   targetAddress: { host: 'localhost', port: 9100 },
 });
 
-const client = new AsyncClient('client', {
-  protocol: new TcpProtocol<MyService>(),
+const jobClient = new AsyncClient('job-client', {
+  protocol: new TcpProtocol<JobService>(),
   targetAddress: { host: 'localhost', port: 9101 },
 });
-```
 
-## Proxy Patterns
-
-### Passthrough
-
-Forward all messages without modification. The backend handles the request and the response flows back through the proxy:
-
-```typescript
-const tc = testCase('passthrough', (test) => {
-  const api = test.use(client);
-  const be = test.use(backend);
-
-  // Backend handles requests normally
-  be.onRequest('getUser').mockResponse(() => ({
-    code: 200,
-    body: { id: 1, name: 'Alice' },
-  }));
-
-  // Client sends request (goes through proxy to backend)
-  api.request('getUser', { method: 'GET', path: '/users/1' });
-
-  api.onResponse('getUser').assert((res) => res.code === 200);
+const jobs = new TestScenario({
+  name: 'Jobs',
+  components: [jobBackend, jobProxy, jobClient],
 });
-```
 
-### Inspection
+const changeBothWays = testCase('change both directions', (test) => {
+  const tcp = test.use(jobClient);
+  const px = test.use(jobProxy);
 
-Observe messages passing through the proxy without modifying them:
-
-```typescript
-const tc = testCase('inspect traffic', (test) => {
-  const api = test.use(client);
-  const px = test.use(proxy);
-  const be = test.use(backend);
-
-  be.onRequest('getUser').mockResponse(() => ({
-    code: 200,
-    body: { id: 1, name: 'Alice' },
-  }));
-
-  // Assert on the request at the proxy level
-  px.waitRequest('getUser').assert((req) => {
-    return req.path === '/users/1';
-  });
-
-  api.request('getUser', { method: 'GET', path: '/users/1' });
-  api.onResponse('getUser').assert((res) => res.code === 200);
-});
-```
-
-### Transformation
-
-Modify messages in flight:
-
-```typescript
-const tc = testCase('transform request', (test) => {
-  const api = test.use(client);
-  const px = test.use(proxy);
-  const be = test.use(backend);
-
-  // Proxy adds a header before forwarding
-  px.onRequest('getUser').proxy((req) => ({
-    ...req,
-    headers: { ...req.headers, 'X-Trace-Id': 'test-123' },
-  }));
-
-  be.onRequest('getUser').mockResponse(() => ({
-    code: 200,
-    body: { id: 1, name: 'Alice' },
-  }));
-
-  api.request('getUser', { method: 'GET', path: '/users/1' });
-  api.onResponse('getUser').assert((res) => res.code === 200);
-});
-```
-
-### Selective Mocking
-
-Mock some requests at the proxy while forwarding others to the backend:
-
-```typescript
-const tc = testCase('selective mock', (test) => {
-  const px = test.use(proxy);
-
-  // Block delete requests at the proxy
-  px.onRequest('deleteUser').mockResponse(() => ({
-    code: 403,
-    body: { error: 'Forbidden' },
-  }));
-
-  // All other requests pass through to the backend
-});
-```
-
-### Message Transformation (Async)
-
-For async protocols, transform messages flowing through the proxy:
-
-```typescript
-const tc = testCase('async transform', (test) => {
-  const api = test.use(client);
-  const px = test.use(proxy);
-  const be = test.use(backend);
-
-  // Proxy transforms messages before forwarding
-  px.onMessage('Request').transform((msg) => ({
-    ...msg,
-    data: `[ENRICHED] ${msg.data}`,
-  }));
-
-  be.onMessage('Request').mockEvent('Response', (payload) => ({
-    id: payload.id,
-    result: payload.data,
-    timestamp: Date.now(),
-  }));
-
-  api.sendMessage('Request', { id: 'req-1', action: 'get', data: 'item-123' });
-
-  api.waitEvent('Response').timeout(2000).assert((msg) => {
-    return msg.result.includes('[ENRICHED]');
-  });
-});
-```
-
-### Backend Event Interception (Async)
-
-In async proxy mode, events from the backend flow back through the proxy to the client. Use `onEvent` (non-strict) or `waitEvent` (strict) to intercept and transform these events:
-
-```typescript
-const tc = testCase('intercept backend events', (test) => {
-  const api = test.use(client);
-  const px = test.use(proxy);
-  const be = test.use(backend);
-
-  // Backend responds with event
-  be.onMessage('GetData').mockEvent('DataResponse', (p) => ({
-    id: p.id,
+  test.use(jobBackend).onMessage('Job').mockEvent('Result', (job) => ({
+    id: job.id,
     status: 'pending',
-    value: 50,
+    data: job.data,
   }));
 
-  // Client sends request (must come before waitEvent since it blocks)
-  api.sendMessage('GetData', { id: 'req-1' });
+  tcp.connect();
+  tcp.sendMessage('Job', { id: 'j-1', data: 'item' });
 
-  // Proxy intercepts backend event with strict ordering and transforms it
-  px.waitEvent('DataResponse')
-    .timeout(2000)
-    .assert((p) => p.status === 'pending')
-    .proxy((p) => ({
-      ...p,
-      status: 'completed',
-      value: p.value * 2,
-    }));
+  px.onMessage('Job').transform((job) => ({ ...job, data: `[checked] ${job.data}` }));
+  px.onEvent('Result').transform((event) => ({ ...event, status: 'done' }));
 
-  // Client receives the transformed event
-  api.onEvent('DataResponse').assert((p) => {
-    return p.status === 'completed' && p.value === 100;
+  tcp.waitEvent('Result').assert('changed twice', (event) => {
+    return event.status === 'done' && event.data === '[checked] item';
   });
+});
+
+const jobResult = await jobs.run(changeBothWays);
+```
+
+Use `.drop()` for a message that must not reach the other side:
+
+```typescript
+const lostJob = testCase('a job gets lost', (test) => {
+  const tcp = test.use(jobClient);
+
+  test.use(jobProxy).onMessage('Job').assert('job arrives', (job) => job.id === 'j-2').drop();
+
+  tcp.connect();
+  tcp.sendMessage('Job', { id: 'j-2', data: 'item' });
 });
 ```
 
-Use `onEvent` when timing doesn't matter, and `waitEvent` when you want to enforce that the proxy is actively waiting before the event arrives.
+A message that does not match the schema of a proxy fails the test case and is still forwarded.
 
 ## Choosing the Backend per Connection
 
-`targetAddress` of an `AsyncServer` can be a function. It receives the protocol context of the client connection and returns the address of the backend, or a reason to refuse the client:
+`targetAddress` of an `AsyncServer` can be a function. It gets the context of the client connection and returns the address of the backend:
 
 ```typescript
+import type { TcpConnectionContext } from '@testurio/protocol-tcp';
+
+const isLocal = (context: unknown) => (context as TcpConnectionContext).remoteAddress === '127.0.0.1';
+
 const router = new AsyncServer('router', {
-  protocol: new GrpcStreamProtocol({ protoPath, serviceName, methodName }),
+  protocol: new TcpProtocol<JobService>(),
+  listenAddress: { host: 'localhost', port: 9102 },
+  targetAddress: (context) => ({ host: 'localhost', port: isLocal(context) ? 9100 : 9200 }),
+});
+```
+
+| Protocol | Context |
+|---|---|
+| gRPC streams | `metadata` |
+| WebSocket | `path`, `query`, `headers`, `protocol`, `remoteAddress` |
+| TCP | `remoteAddress`, `remotePort`, `certificate` |
+
+Return a reason instead of an address to refuse the client. gRPC sends it as the status of the call, WebSocket as the close code and text:
+
+```typescript
+import { status } from '@grpc/grpc-js';
+import { GrpcStreamProtocol, type GrpcConnectionContext } from '@testurio/protocol-grpc';
+
+const backends = new Map([['client-1', { host: 'localhost', port: 50051 }]]);
+
+const grpcRouter = new AsyncServer('grpc-router', {
+  protocol: new GrpcStreamProtocol({ protoPath: 'chat.proto', serviceName: 'ChatService', methodName: 'Chat' }),
   listenAddress: { host: 'localhost', port: 50050 },
-  targetAddress: async (context) => {
+  targetAddress: (context) => {
     const { metadata } = context as GrpcConnectionContext;
-    const address = await lookup(metadata['client-id']);
+    const address = backends.get(String(metadata['client-id']));
     return address ?? { code: status.UNAVAILABLE, message: 'no backend for this client' };
   },
 });
 ```
 
-Only gRPC streams have a context so far: for WebSocket and TCP the function receives `undefined`, so it can choose for example by time or in turn, but not by client. A function that throws fails the test case; a gRPC client then sees `INTERNAL`.
+A function that throws fails the test case; a gRPC client then sees `INTERNAL`.
+
+`targetAddress` of a `Client`, `Server` or `AsyncClient` may be a function without arguments. It is called when the address is needed, so it can read the port of a server that was started with port `0`:
+
+```typescript
+const anyPort = new Server('any-port', {
+  protocol: new HttpProtocol<UserApi>(),
+  listenAddress: { host: 'localhost', port: 0 },
+});
+
+const follower = new Client('follower', {
+  protocol: new HttpProtocol<UserApi>(),
+  targetAddress: () => anyPort.address,
+});
+```
+
+## TLS
+
+`tls` of a proxy is for its clients, `targetTls` for its backend. Without `targetTls` the proxy uses `tls` for both sides.

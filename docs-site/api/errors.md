@@ -1,29 +1,27 @@
-# Errors and warnings
+# Errors and Warnings
 
-Every error of Testurio has a stable `code`, the fields of its message in `details` and, when there is one, the original error in `cause`. Compare `code` in your own code: the texts may change between versions.
+Every error has a stable `code`, the values of its text in `details` and, if there is one, the original error in `cause`. Compare the code: the texts may change between versions.
+
+<!-- snippet
+import { Client, HttpProtocol, TestScenario, testCase } from 'testurio';
+
+const client = new Client('api', { protocol: new HttpProtocol(), targetAddress: { host: 'localhost', port: 3000 } });
+const scenario = new TestScenario({ name: 'Users', components: [client] });
+const tc = testCase('get a user', () => {});
+-->
 
 ```typescript
-import { TesturioError } from 'testurio';
+const result = await scenario.run(tc);
+const failure = result.testCases[0].failure;
 
-if (error instanceof TesturioError && error.code === 'ERR_WAIT_TIMEOUT') {
-  console.log(error.details.awaited);
+if (failure?.code === 'ERR_WAIT_TIMEOUT') {
+  console.log(failure.component, failure.step, failure.error);
 }
 ```
 
-## Classes
+The classes are in the [core reference](/api/core#errors). [Errors and Warnings](/guide/errors-and-warnings) in the guide shows how to work with them.
 
-| Class | Meaning |
-|---|---|
-| `TesturioError` | Base class: `code`, `details`, `cause` |
-| `UsageError` | The test or the configuration is wrong |
-| `TransportError` | Network, broker or process |
-| `AssertionFailedError` | A check of the test failed |
-| `ExpectAssertionError` | A matcher of `expect()` failed: `operator`, `expected`, `actual`, `sourceLocation` |
-| `ValidationError` | A payload does not match its schema: `componentName`, `operationId`, `direction` |
-| `CodecError` | A message cannot be encoded or decoded: `codecName`, `data` |
-| `TimeoutError` | Something did not happen in time |
-| `RetryTimeoutError` | `retry()` reached its limit: `attempts`, `lastResult`, `lastError` |
-| `ConsumerJoinTimeoutError` | A Kafka consumer did not join its group, from `@testurio/adapter-kafka` |
+A line of a text is left out when its values are missing.
 
 ## Definition and usage
 
@@ -55,9 +53,8 @@ Two different component objects with one name are visible to a test case: both i
 
 ```text
 Two different components are named "{name}" ({typeA} and {typeB}).
+  Fix: give every component its own name, or pass the same object to use().
 ```
-
-**Fix:** Give every component its own name, or pass the same object to use().
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -67,9 +64,8 @@ The function given to testCase(), before(), after(), init() or stop() is async o
 
 ```text
 The function given to {method}("{name}") returned a promise. Steps are declared synchronously; an await inside it runs before any step does.
+  Fix: remove async, and do asynchronous work in a step, for example dataSource.exec("seed", async (client) => ...).
 ```
-
-**Fix:** Remove async, and do asynchronous work in a step, for example dataSource.exec("seed", async (client) => ...).
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -79,9 +75,8 @@ run() of a scenario that is already running, in parallel or from inside one of i
 
 ```text
 Scenario "{scenario}" is already running{nested}.
+  Fix: await the first run(), or pass all test cases to one call: run(a, b) runs them in parallel, run([a, b]) one after another.
 ```
-
-**Fix:** Await the first run(), or pass all test cases to one call: run(a, b) runs them in parallel, run([a, b]) one after another.
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -91,9 +86,8 @@ A component, or an adapter object, belongs to a scenario that is running at the 
 
 ```text
 {componentType} "{component}" of scenario "{scenario}" is in use by scenario "{otherScenario}", which is still running.
+  Fix: create one component for each scenario, or run the scenarios one after another.
 ```
-
-**Fix:** Create one component for each scenario, or run the scenarios one after another.
 
 Class `UsageError`, thrown when the scenario starts.
 
@@ -103,9 +97,8 @@ A step or hook is declared through a captured builder after the test case was bu
 
 ```text
 {method}("{operation}") was called while test case "{testCase}" was already running. Steps can only be declared inside the function given to testCase(), before() and after().
+  Fix: move the call out of the handler.
 ```
-
-**Fix:** Move the call out of the handler.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -115,9 +108,8 @@ A Subscriber hook or wait in init() or stop().
 
 ```text
 Subscriber "{component}": {method}("{topic}") is declared in {phase}(). Hooks of a Subscriber must be registered inside testCase() bodies.
+  Fix: move it into the function given to testCase(), before() or after().
 ```
-
-**Fix:** Move it into the function given to testCase(), before() or after().
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -127,9 +119,8 @@ onResponse() or waitResponse() without an earlier request() of the same operatio
 
 ```text
 Client "{component}": {method}("{operation}"{traceId}) has no request before it. Requests declared so far: {declared}.
+  Fix: call request("{operation}", ...) before it, or correct the name.
 ```
-
-**Fix:** Call request("{operation}", ...) before it, or correct the name.
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -139,9 +130,8 @@ A handler is added after mockResponse(), mockEvent() or drop() in the same chain
 
 ```text
 {componentType} "{component}": {handler}() after {answer}() in {hook}("{operation}") would never run.
+  Fix: put {handler}() before {answer}().
 ```
-
-**Fix:** Put {handler}() before {answer}().
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -151,9 +141,8 @@ Two running test cases declare hooks on one Server or AsyncServer that match the
 
 ```text
 Test cases "{testCaseA}" and "{testCaseB}" run in parallel and both handle {kind} "{operation}" on {componentType} "{component}". The message cannot be assigned to one of them.
+  Fix: give each hook a matcher that only its own message passes, use one server for each test case, or run them one after another: run([a, b]).
 ```
-
-**Fix:** Give each hook a matcher that only its own message passes, use one server for each test case, or run them one after another: run([a, b]).
 
 Class `UsageError`, thrown while the test runs.
 
@@ -175,9 +164,8 @@ A method that is no HTTP token or a path that is no valid template (no leading s
 
 ```text
 Server "{component}": invalid route "{method} {path}" for "{operation}": {reason}.
+  Fix: write the path as /users/{id}.
 ```
-
-**Fix:** Write the path as /users/{id}.
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -187,9 +175,8 @@ The schema option is no object of entries, or an entry has no parse() function.
 
 ```text
 Invalid schema for {owner}: "{path}" has no parse() function, received {received}.
+  Fix: pass schema objects (for example zod). Paths of .proto files belong to the option protoPath.
 ```
-
-**Fix:** Pass schema objects (for example zod). Paths of .proto files belong to the option protoPath.
 
 Class `UsageError`, thrown when the test is defined.
 
@@ -199,21 +186,19 @@ cert, key or ca is no PEM text, looks like a file path, does not match, or is mi
 
 ```text
 {componentType} "{component}": option "tls.{field}" {reason}.
+  Fix: pass the PEM text, for example readFileSync("server.crt", "utf8").
 ```
-
-**Fix:** Pass the PEM text, for example readFileSync("server.crt", "utf8").
 
 Class `UsageError`, thrown when the scenario starts.
 
 ### ERR_PROXY_LOOP
 
-targetAddress of a proxy is its own listenAddress, or the proxies of a scenario form a ring. Checked again when a targetAddress function returns.
+targetAddress of a proxy is its own listenAddress, or the proxies of a scenario form a ring. Checked again when a `targetAddress` function returns.
 
 ```text
 Proxy "{component}" would send its traffic back to itself: {ring}.
+  Fix: set targetAddress to the real backend.
 ```
-
-**Fix:** Set targetAddress to the real backend.
 
 Class `UsageError`, thrown when the scenario starts.
 
@@ -277,9 +262,8 @@ A step or getClient() on a component that is not started or already stopped.
 
 ```text
 {componentType} "{component}" is not started (state: {state}), {method}() needs a running component.
+  Fix: list it in components of the scenario, or call use() inside the test case.
 ```
-
-**Fix:** List it in components of the scenario, or call use() inside the test case.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -312,9 +296,8 @@ No connection within the timeout of the protocol, including the TLS handshake.
 
 ```text
 {componentType} "{component}" got no connection to {address} within {timeout} ms.
+  Fix: check host, port and firewall, or raise the option "timeout" of the protocol.
 ```
-
-**Fix:** Check host, port and firewall, or raise the option "timeout" of the protocol.
 
 Class `TimeoutError`, thrown while the test runs.
 
@@ -324,9 +307,8 @@ The certificate of the peer is not trusted, or the peer speaks no TLS.
 
 ```text
 {componentType} "{component}" does not trust the certificate of {address}: {reason}.
+  Fix: pass the certificate authority as tls.ca, or set tls.insecureSkipVerify: true for a test server.
 ```
-
-**Fix:** Pass the certificate authority as tls.ca, or set tls.insecureSkipVerify: true for a test server.
 
 Class `TransportError`, thrown while the test runs.
 
@@ -336,9 +318,8 @@ sendMessage(), a wait or a server action on a connection that was never opened o
 
 ```text
 {componentType} "{component}" is not connected, {method}("{operation}") needs an open connection{ending}.
+  Fix: call connect() before it, or set autoConnect: true.
 ```
-
-**Fix:** Call connect() before it, or set autoConnect: true.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -348,9 +329,8 @@ connect() on an AsyncClient that has an open connection, in the same or in a par
 
 ```text
 AsyncClient "{component}" is already connected{owner}.
+  Fix: call disconnect() first, or use one client for each connection.
 ```
-
-**Fix:** Call disconnect() first, or use one client for each connection.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -416,9 +396,8 @@ The message arrived before its wait step began.
 
 ```text
 Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started.
+  Fix: use {alternative}() to accept it at any time, or move {method}() directly after the step that causes it.
 ```
-
-**Fix:** Use {alternative}() to accept it at any time, or move {method}() directly after the step that causes it.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -504,9 +483,8 @@ validate() without argument and no schema is registered for the operation.
 
 ```text
 No schema registered for {direction} "{operation}" of {componentType} "{component}", validate() needs one.
+  Fix: pass it to validate(schema) or to the schema option of the protocol. Registered: {known}
 ```
-
-**Fix:** Pass it to validate(schema) or to the schema option of the protocol. Registered: {known}
 
 Class `ValidationError`, thrown while the test runs.
 
@@ -517,6 +495,7 @@ A function of the user throws or rejects: predicate, transform, mock, payload fa
 ```text
 {reason}
   Thrown by: {function} of {componentType} "{component}" ({errorName})
+  The answer was: {answer}
 ```
 
 Class `TesturioError`, thrown while the test runs.
@@ -574,9 +553,8 @@ A decoded message is no object with a string `type`.
 {componentType} "{component}" received a message without a type from codec "{codec}".
   Expected: { type: string, payload: unknown }
   Received: {actual}
+  Fix: use a codec whose decode() returns that shape.
 ```
-
-**Fix:** Use a codec whose decode() returns that shape.
 
 Class `CodecError`, thrown while the test runs.
 
@@ -597,9 +575,8 @@ A TCP or WebSocket message is larger than maxLength, or larger than the length f
 
 ```text
 {componentType} "{component}": message of {size} bytes is larger than {limit} bytes ({limitName}).
+  Fix: raise {limitName}, or check delimiter and lengthFieldLength on both sides.
 ```
-
-**Fix:** Raise {limitName}, or check delimiter and lengthFieldLength on both sides.
 
 Class `TransportError`, thrown while the test runs.
 
@@ -620,9 +597,8 @@ An action or wait names a linkId that no hook declares (found when the test case
 
 ```text
 AsyncServer "{component}": no connection is linked as "{linkId}". Links: {links}.
+  Fix: declare onConnection("{linkId}") or waitConnection("{linkId}") before this step.
 ```
-
-**Fix:** Declare onConnection("{linkId}") or waitConnection("{linkId}") before this step.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -632,9 +608,8 @@ A second connection takes a linkId that an open connection of the test case hold
 
 ```text
 AsyncServer "{component}": two open connections match the link "{linkId}".
+  Fix: use one linkId for each connection and tell them apart with a matcher.
 ```
-
-**Fix:** Use one linkId for each connection and tell them apart with a matcher.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -646,9 +621,8 @@ A .proto file is missing, has a syntax error, or none was given.
 
 ```text
 {owner}: cannot load {file}: {reason}.
+  Fix: check protoPath; imports are searched relative to {dirs}.
 ```
-
-**Fix:** Check protoPath; imports are searched relative to {dirs}.
 
 Class `UsageError`, thrown when the scenario starts.
 
@@ -667,10 +641,9 @@ Class `UsageError`, thrown when the scenario starts.
 A gRPC request or mock answer is not { payload, metadata? }, or a field has the wrong type.
 
 ```text
-{componentType} "{component}": "{operation}" needs { payload, metadata? }, received an object with the keys {keys}.
+{componentType} "{component}": "{operation}" needs {expected}, received {received}.
+  Fix: {hint}
 ```
-
-**Fix:** Write { payload: { ... } }.
 
 Class `UsageError`, thrown while the test runs.
 
@@ -703,9 +676,8 @@ A Kafka consumer does not join its group in time.
 
 ```text
 Subscriber "{component}": consumer group "{groupId}" was not joined within {timeout} ms for {topics}.
+  Fix: raise groupJoinTimeoutMs, or lower group.initial.rebalance.delay.ms on the test broker.
 ```
-
-**Fix:** Raise groupJoinTimeoutMs, or lower group.initial.rebalance.delay.ms on the test broker.
 
 Class `ConsumerJoinTimeoutError`, thrown while the test runs.
 
@@ -717,11 +689,10 @@ No config file, a config path that does not exist, or invalid content.
 
 ```text
 {file}: {reason}
+  Fix: run "testurio init" to create a config, or pass --config <path>.
 ```
 
-**Fix:** Run "testurio init" to create a config, or pass --config &lt;path>.
-
-Class `CliError`, thrown when the test is defined.
+Class `CliError`, exit code `1`.
 
 ### CLI_INPUT
 
@@ -731,7 +702,7 @@ An input does not exist, has an unknown extension, or the directory holds no spe
 Cannot read input "{input}": {reason}. Supported: .yaml, .yml, .json (OpenAPI), .proto (gRPC).
 ```
 
-Class `CliError`, thrown when the test is defined.
+Class `CliError`, exit code `1`.
 
 ### CLI_PARSE
 
@@ -742,7 +713,7 @@ Failed to parse {language} at {file}:{line}:{column}
   {reason}
 ```
 
-Class `CliError`, thrown when the test is defined.
+Class `CliError`, exit code `1`.
 
 ### CLI_INVALID_SPEC
 
@@ -751,10 +722,11 @@ The file is no OpenAPI document or breaks its rules, also a path parameter that 
 ```text
 Invalid OpenAPI spec.
   Input: {file}
+
   {issues}
 ```
 
-Class `CliError`, thrown when the test is defined.
+Class `CliError`, exit code `1`.
 
 ### CLI_NAME_CONFLICT
 
@@ -762,21 +734,21 @@ Two operations get one id, or two generated constants one name that cannot be re
 
 ```text
 "{name}" is generated twice in {file}: from {first} and from {second}.
+  {reason}
+  Fix: rename one of them, add an explicit operationId, or generate the packages into separate files.
 ```
 
-**Fix:** Add an explicit operationId, or generate the packages into separate files.
-
-Class `CliError`, thrown when the test is defined.
+Class `CliError`, exit code `1`.
 
 ### CLI_OUTPUT
 
-Two inputs write one output file, or --output is an existing file for several inputs.
+The output is a folder or cannot be written, two inputs write one output file, or `--output` is an existing file for several inputs.
 
 ```text
 Cannot write {output}: {reason}.
 ```
 
-Class `CliError`, thrown when the test is defined.
+Class `CliError`, exit code `1`.
 
 ## Warnings
 
@@ -808,9 +780,8 @@ A second mock of one test case for the same route or type, while the first has n
 
 ```text
 {componentType} "{component}": the mock for "{operation}" in step {second} can never answer, step {first} answers every call.
+  Fix: give both a matcher, or return different answers from one mock.
 ```
-
-**Fix:** Give both a matcher, or return different answers from one mock.
 
 Reported when the test is defined.
 
