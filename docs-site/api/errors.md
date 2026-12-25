@@ -19,7 +19,7 @@ if (failure?.code === 'ERR_WAIT_TIMEOUT') {
 }
 ```
 
-The classes are in the [core reference](/api/core#errors), the errors of the command line in the [CLI reference](/api/cli#errors). [Errors and Warnings](/guide/errors-and-warnings) in the guide shows how to work with them.
+The classes are in the [core reference](/api/core#errors). [Errors and Warnings](/guide/errors-and-warnings) in the guide shows how to work with them.
 
 A line of a text is left out when its values are missing.
 
@@ -680,6 +680,75 @@ Subscriber "{component}": consumer group "{groupId}" was not joined within {time
 ```
 
 Class `ConsumerJoinTimeoutError`, thrown while the test runs.
+
+## Command line
+
+### CLI_CONFIG
+
+No config file, a config path that does not exist, or invalid content.
+
+```text
+{file}: {reason}
+  Fix: run "testurio init" to create a config, or pass --config <path>.
+```
+
+Class `CliError`, exit code `1`.
+
+### CLI_INPUT
+
+An input does not exist, has an unknown extension, or the directory holds no specification.
+
+```text
+Cannot read input "{input}": {reason}. Supported: .yaml, .yml, .json (OpenAPI), .proto (gRPC).
+```
+
+Class `CliError`, exit code `1`.
+
+### CLI_PARSE
+
+A specification has a syntax error or an import that does not exist.
+
+```text
+Failed to parse {language} at {file}:{line}:{column}
+  {reason}
+```
+
+Class `CliError`, exit code `1`.
+
+### CLI_INVALID_SPEC
+
+The file is no OpenAPI document or breaks its rules, also a path parameter that is not declared.
+
+```text
+Invalid OpenAPI spec.
+  Input: {file}
+
+  {issues}
+```
+
+Class `CliError`, exit code `1`.
+
+### CLI_NAME_CONFLICT
+
+Two operations get one id, or two generated constants one name that cannot be resolved.
+
+```text
+"{name}" is generated twice in {file}: from {first} and from {second}.
+  {reason}
+  Fix: rename one of them, add an explicit operationId, or generate the packages into separate files.
+```
+
+Class `CliError`, exit code `1`.
+
+### CLI_OUTPUT
+
+The output is a folder or cannot be written, two inputs write one output file, or `--output` is an existing file for several inputs.
+
+```text
+Cannot write {output}: {reason}.
+```
+
+Class `CliError`, exit code `1`.
 
 ## Warnings
 
