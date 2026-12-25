@@ -34,7 +34,7 @@ const http = new HttpProtocol<UserApi>({ timeout: 10_000 });
 | Option | Default | Description |
 |---|---|---|
 | `schema` | — | [Schemas](/guide/schema-validation) of the operations |
-| `timeout` | `30000` | Limit for a request in ms, `0` for none |
+| `timeout` | `30000` | Limit for a request in ms, `0` for none. `timeout` in the data of a request replaces it |
 | `maxConnections` | `128` | Connections of a client to its server at the same time |
 
 The requests and responses are described in the [API reference](/api/core#httpprotocol).

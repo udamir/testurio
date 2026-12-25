@@ -32,7 +32,7 @@ import type { AsyncSchemaInput, SchemaLike } from "../../validation";
 import type { ComponentAddresses, ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
 import {
-	checkAddressOrFunction,
+	addressOrFunctionCheck,
 	checkBooleanOrObject,
 	checkComponentOptions,
 	checkedLater,
@@ -149,7 +149,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	constructor(name: string, options: AsyncClientOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
 			protocol: protocolCheck("async", "createClient"),
-			targetAddress: required(checkAddressOrFunction),
+			targetAddress: required(addressOrFunctionCheck(options?.protocol)),
 			tls: checkedLater,
 			validation: switchesCheck("validateMessages", "validateEvents"),
 			autoConnect: checkBooleanOrObject,

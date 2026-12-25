@@ -83,7 +83,7 @@ const client = new Client('api', {
 | Option | Description |
 |---|---|
 | `protocol` | `HttpProtocol` or `GrpcUnaryProtocol` |
-| `targetAddress` | `{ host, port }`, or a function that returns it when the component starts |
+| `targetAddress` | `{ host, port }`, or a function that returns it when the component starts. Paths belong in the requests |
 | `tls` | [TLS options](/api/core#tls) |
 | `validation` | `{ validateRequests, validateResponses }`, see [Schema Validation](/guide/schema-validation) |
 

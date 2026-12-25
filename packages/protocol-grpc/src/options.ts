@@ -17,6 +17,8 @@ const checkChannelOptions: OptionCheck = (owner, path, value) => {
 	if (!isObject(value)) throw invalidOption(owner, path, "an object with options of @grpc/grpc-js", value);
 };
 
+export const NO_PATH_HINT = "remove it, the service and its method are the path of a call.";
+
 export const COMMON_RULES: OptionRules = {
 	protoPath: checkPaths,
 	serviceName: checkName,

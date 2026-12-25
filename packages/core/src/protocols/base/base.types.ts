@@ -37,7 +37,7 @@ export interface Address {
 	host: string;
 	/** Port number */
 	port: number;
-	/** Optional path (for HTTP/WebSocket) */
+	/** Path of the connection, only for WebSocket. HTTP has its paths in the requests and routes. */
 	path?: string;
 	/** Optional TLS configuration */
 	tls?: TlsConfig;
@@ -173,7 +173,10 @@ export type ClientProtocolConfig = {
  * Protocols can extend this with protocol-specific options.
  */
 export type SyncRequestOptions<TReq = unknown> = {
-	/** Request timeout in milliseconds */
+	/**
+	 * Limit in ms for this request with its complete response, instead of `timeout` of the protocol. It is
+	 * not sent. After it the request fails with `ERR_REQUEST_TIMEOUT`. A response step has its own limit.
+	 */
 	timeout?: number;
 } & TReq;
 
@@ -246,6 +249,12 @@ export interface IBaseProtocol<M = unknown, TServerAdapter = unknown, TClientAda
 
 	/** Runtime validation schema (optional) */
 	readonly schema?: SyncSchemaInput | AsyncSchemaInput;
+
+	/**
+	 * For a protocol that has no use for `path` of an address: what to do instead. Such a path is refused
+	 * with this text as the hint. Without it the protocol gets the path.
+	 */
+	readonly noPathHint?: string;
 
 	/**
 	 * Check a message of the user before it is sent, when only the protocol knows its form. It throws for
@@ -326,6 +335,12 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 
 	/** The form in which the schema of an operation describes a request. Default: the request itself */
 	requestForSchema?(operation: string, request: unknown): unknown;
+
+	/**
+	 * The opposite for `validate()` of a hook: the result of the schema with the parts of the request that
+	 * `requestForSchema()` had replaced. Default: the result itself
+	 */
+	requestFromSchema?(operation: string, result: unknown, request: unknown): unknown;
 }
 
 /** A part of a request or an answer that cannot be sent */

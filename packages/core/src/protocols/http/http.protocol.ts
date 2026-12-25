@@ -10,7 +10,7 @@
 import { checkDuration, checkOptions, checkSchemaMap, type OptionCheck, type OptionRules } from "../../errors/checks";
 import { createError } from "../../errors/create-error";
 import { describeValue } from "../../errors/shorten";
-import type { InferSyncService, SyncSchemaInput } from "../../validation/validation.types";
+import type { SyncSchemaInput } from "../../validation/validation.types";
 import type {
 	ClientProtocolConfig,
 	InvalidPart,
@@ -27,9 +27,10 @@ import type {
 	HttpRequest,
 	HttpRequestOptions,
 	HttpResponse,
+	HttpServiceOfSchema,
 	TransformHttpService,
 } from "./http.types";
-import { checkAnswer, checkRequest, requestForSchema } from "./message-checks";
+import { checkAnswer, checkRequest, requestForSchema, requestFromSchema } from "./message-checks";
 import { createRouteMatcher, type Route, routeOfSchema } from "./routes";
 
 /**
@@ -63,13 +64,13 @@ const OPTION_RULES: OptionRules = {
  *
  * Three cases:
  * 1. S = never → TransformHttpService<DefaultHttpOperations> (loose mode)
- * 2. S = SyncSchemaInput → InferSyncService<S> (schema inference)
+ * 2. S = SyncSchemaInput → HttpServiceOfSchema<S> (schema inference with path expansion)
  * 3. S = explicit type → TransformHttpService<S> (backward compat with path expansion)
  */
 type ResolveHttpType<S> = [S] extends [never]
 	? TransformHttpService<DefaultHttpOperations>
 	: S extends SyncSchemaInput
-		? InferSyncService<S>
+		? HttpServiceOfSchema<S>
 		: TransformHttpService<S>;
 
 /**
@@ -93,6 +94,7 @@ export class HttpProtocol<S = never>
 {
 	readonly type = "http";
 	readonly needsRoute = true;
+	readonly noPathHint = 'put the path into the requests and routes: { method: "GET", path: "/api/users" }.';
 	/** Phantom type of the route of a server hook: a schema can hold it, a service type is not there at runtime */
 	declare readonly $route: [S] extends [never] ? Route : S extends SyncSchemaInput ? Partial<Route> : Route;
 	/** Phantom type of what a client sends: its query is also a text or has other values than texts */
@@ -156,5 +158,9 @@ export class HttpProtocol<S = never>
 
 	requestForSchema(operation: string, request: unknown): unknown {
 		return requestForSchema(this.schema?.[operation]?.request, request);
+	}
+
+	requestFromSchema(operation: string, result: unknown, request: unknown): unknown {
+		return requestFromSchema(this.schema?.[operation]?.request, result, request);
 	}
 }

@@ -87,6 +87,16 @@ mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).mockResponse((
 }));
 ```
 
+### Timeout of One Request
+
+Every request of a `Client` also takes `timeout`, the limit in ms for this request, instead of the one of the protocol. It is not sent to the server:
+
+```typescript
+api.request('getUser', { method: 'GET', path: '/users/1', timeout: 500 });
+```
+
+If your service type has a field `timeout` of its own, that one stays as it is.
+
 ### Several Responses
 
 With literal codes TypeScript knows the body that belongs to a code:
@@ -190,7 +200,7 @@ import { z } from 'zod';
 
 const userApiSchema = {
   getUser: {
-    request: z.object({ method: z.literal('GET'), path: z.string() }),
+    request: z.object({ method: z.literal('GET'), path: z.literal('/users/{id}') }),
     response: z.object({ code: z.literal(200), body: z.object({ id: z.number(), name: z.string() }) }),
   },
 };
@@ -207,6 +217,8 @@ const checked = testCase('typed by a schema', (test) => {
   api.onResponse('getUser').assert((res) => res.body.name === 'Alice');
 });
 ```
+
+A path with `{param}` works as in a service type: the client writes a path that fits, and a server hook gets the values in `params`.
 
 See [Schema Validation](/guide/schema-validation). The [CLI](/guide/cli) generates schemas from OpenAPI documents and `.proto` files.
 

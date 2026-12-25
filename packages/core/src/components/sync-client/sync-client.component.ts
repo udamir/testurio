@@ -25,7 +25,7 @@ import { describeComponent } from "../base/arguments";
 import type { ComponentAddresses, ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
 import {
-	checkAddressOrFunction,
+	addressOrFunctionCheck,
 	checkComponentOptions,
 	checkedLater,
 	protocolCheck,
@@ -75,7 +75,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	constructor(name: string, options: ClientOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
 			protocol: protocolCheck("sync", "createClient"),
-			targetAddress: required(checkAddressOrFunction),
+			targetAddress: required(addressOrFunctionCheck(options?.protocol)),
 			tls: checkedLater,
 			validation: switchesCheck("validateRequests", "validateResponses"),
 		});

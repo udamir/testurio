@@ -80,10 +80,23 @@ export function switchesCheck(...names: string[]): OptionCheck {
 	};
 }
 
-/** The address of a server or client, or a function that chooses it */
-export const checkAddressOrFunction: OptionCheck = (owner, path, value) => {
-	if (typeof value !== "function") checkAddress(owner, path, value);
-};
+/** The address of a server or client. Its path is refused when the protocol would ignore it. */
+export function addressCheck(protocol: unknown): OptionCheck {
+	const hint = isObject(protocol) ? protocol.noPathHint : undefined;
+	return (owner, path, value) => {
+		checkAddress(owner, path, value);
+		if (typeof hint !== "string" || !isObject(value) || value.path === undefined) return;
+		throw invalidOption(owner, `${path}.path`, "no path", value.path, hint);
+	};
+}
+
+/** The address, or a function that chooses it */
+export function addressOrFunctionCheck(protocol: unknown): OptionCheck {
+	const check = addressCheck(protocol);
+	return (owner, path, value) => {
+		if (typeof value !== "function") check(owner, path, value);
+	};
+}
 
 /** `true`, `false` or an object with parameters */
 export const checkBooleanOrObject: OptionCheck = (owner, path, value) => {

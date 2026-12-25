@@ -5,6 +5,7 @@
 import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
 import { Client, Server, type TestCaseBuilder } from "testurio";
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { z } from "zod";
 
 interface Users {
 	GetUser: {
@@ -16,6 +17,9 @@ interface Users {
 const address = { host: "127.0.0.1", port: 0 };
 const client = new Client("client", { protocol: new GrpcUnaryProtocol<Users>(), targetAddress: address });
 const server = new Server("server", { protocol: new GrpcUnaryProtocol<Users>(), listenAddress: address });
+const request = z.object({ payload: z.object({ id: z.number(), timeout: z.string() }) });
+const schemaProtocol = new GrpcUnaryProtocol({ schema: { GetUser: { request } } });
+const schemaClient = new Client("schema", { protocol: schemaProtocol, targetAddress: address });
 const looseClient = new Client("loose", { protocol: new GrpcUnaryProtocol(), targetAddress: address });
 const looseServer = new Server("loose", { protocol: new GrpcUnaryProtocol(), listenAddress: address });
 
@@ -23,6 +27,9 @@ const looseServer = new Server("loose", { protocol: new GrpcUnaryProtocol(), lis
 function declare(test: TestCaseBuilder): void {
 	const api = test.use(client);
 	api.request("GetUser", { payload: { id: 1 } });
+	api.request("GetUser", { payload: { id: 1 }, timeout: 100 });
+	// @ts-expect-error a limit is a number
+	api.request("GetUser", { payload: { id: 1 }, timeout: "100" });
 	// @ts-expect-error the message has to be in payload
 	api.request("GetUser", { id: 1 });
 	// @ts-expect-error a field with the wrong type
@@ -43,6 +50,8 @@ function declare(test: TestCaseBuilder): void {
 		expectTypeOf(code).toEqualTypeOf<number | undefined>();
 		return trailers?.["x-time"] === "1";
 	});
+
+	test.use(schemaClient).request("GetUser", { payload: { id: 1, timeout: "a field of the service" }, timeout: 100 });
 
 	const loose = test.use(looseClient);
 	loose.request("Any", { payload: { id: 1 }, metadata: { "x-id": ["1", "2"], "x-bin": Buffer.from("a") } });

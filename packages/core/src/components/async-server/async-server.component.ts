@@ -16,7 +16,7 @@
  * - A proxy sends every message on, unless a hook drops or answers it
  */
 
-import { checkAddress, checkTls, isObject, required } from "../../errors/checks";
+import { checkTls, isObject, required } from "../../errors/checks";
 import { createError, createWarning, type TestWarning } from "../../errors/create-error";
 import { addPlace } from "../../errors/place";
 import type { ErrorDetails } from "../../errors/render";
@@ -38,7 +38,8 @@ import { describeComponent } from "../base/arguments";
 import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
 import {
-	checkAddressOrFunction,
+	addressCheck,
+	addressOrFunctionCheck,
 	checkComponentOptions,
 	checkedLater,
 	protocolCheck,
@@ -155,8 +156,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	constructor(name: string, options: AsyncServerOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
 			protocol: protocolCheck("async", "createServer"),
-			listenAddress: required(checkAddress),
-			targetAddress: checkAddressOrFunction,
+			listenAddress: required(addressCheck(options?.protocol)),
+			targetAddress: addressOrFunctionCheck(options?.protocol),
 			tls: checkedLater,
 			targetTls: checkedLater,
 			validation: switchesCheck("validateMessages", "validateEvents"),
@@ -922,7 +923,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		}
 		// Without an address it is the reason why the client is refused
 		if (isObject(route) && !("host" in route) && !("port" in route)) return route;
-		checkAddress(describeComponent(this), "targetAddress()", route);
+		addressCheck(this.protocol)(describeComponent(this), "targetAddress()", route);
 		const address = route as Address;
 		const ring = this.findRing(address);
 		if (ring) throw createError("ERR_PROXY_LOOP", { component: this.name, ring });

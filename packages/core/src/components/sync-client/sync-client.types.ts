@@ -10,7 +10,7 @@
  * - Strict mode: Returns typed request/response from service definition
  */
 
-import type { IsSyncLooseMode, ProtocolService, WithStatus } from "../../protocols/base";
+import type { IsSyncLooseMode, ProtocolService, SyncRequestOptions, WithStatus } from "../../protocols/base";
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
@@ -30,6 +30,17 @@ type ProtocolRawRequest<A> = A extends { readonly $clientRequest: infer C }
 type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
 
 /**
+ * A request with the options that every client takes. A field `timeout` of the service itself stays as it is.
+ */
+type WithRequestOptions<T> = unknown extends T
+	? T
+	: T extends unknown
+		? "timeout" extends keyof T
+			? T
+			: SyncRequestOptions<T>
+		: never;
+
+/**
  * Extract request data type from protocol service definition.
  *
  * In loose mode (no type parameter on protocol):
@@ -39,6 +50,8 @@ type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
  * In strict mode (with type parameter):
  * - Returns the typed request from service definition
  * - Provides full type safety for the specific operation
+ *
+ * Both also take `timeout`, see `SyncRequestOptions`.
  *
  * @template A - Protocol type
  * @template K - Operation/method key
@@ -52,14 +65,15 @@ type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
  * type StrictReq = ExtractRequestData<HttpProtocol<MyApi>, "getUsers">; // { method: "GET"; path: "/users" }
  * ```
  */
-export type ExtractRequestData<A, K> =
+export type ExtractRequestData<A, K> = WithRequestOptions<
 	IsSyncLooseMode<ProtocolService<A>> extends true
 		? ProtocolRawRequest<A>
 		: K extends keyof ProtocolService<A>
 			? ProtocolService<A>[K] extends { request: infer R }
 				? R
 				: ProtocolService<A>[K]
-			: ProtocolRawRequest<A>;
+			: ProtocolRawRequest<A>
+>;
 
 /**
  * Extract client response type from protocol.

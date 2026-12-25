@@ -44,7 +44,7 @@ import type {
 import { BaseSyncProtocol } from "testurio";
 import { checkOptions, checkSchemaMap, type OptionRules } from "testurio/internal";
 import { checkAnswer, checkFields, checkRequest, describeStatus, toAnswer, toRequest } from "./message-checks";
-import { COMMON_RULES } from "./options";
+import { COMMON_RULES, NO_PATH_HINT } from "./options";
 import { refuseStream, SchemaRegistry } from "./schema-loader";
 import type {
 	DefaultGrpcUnaryOperations,
@@ -100,6 +100,7 @@ export class GrpcUnaryProtocol<S = never>
 	implements ISyncProtocol<ResolveGrpcUnaryType<S>, GrpcOperationRequest, GrpcOperationResponse>
 {
 	readonly type = "grpc-unary";
+	readonly noPathHint = NO_PATH_HINT;
 	override readonly schema?: SyncSchemaInput;
 	/** Phantom types of what every response has besides its message, and of a mock that ends a call with a status */
 	declare readonly $statusFields: GrpcStatusFields;

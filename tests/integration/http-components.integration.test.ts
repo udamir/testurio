@@ -368,6 +368,78 @@ describe("routes, schemas and answers of a mock", () => {
 		});
 	});
 
+	describe("a path template in a schema", () => {
+		const request = z.object({
+			method: z.literal("GET"),
+			path: z.literal("/users/{id}"),
+			query: z.object({ page: z.number() }).optional(),
+			headers: z.object({ "X-Tenant": z.string() }),
+		});
+		const schema = { getUser: { request, response: z.object({ code: z.number(), body: z.unknown() }) } };
+		const good = { method: "GET", path: "/users/7", headers: { "X-Tenant": "t" } } as const;
+
+		const run = async (data: object, validation?: { validateRequests: boolean }) => {
+			const protocol = new HttpProtocol({ schema });
+			const server = new Server("users", { protocol, listenAddress: local(0) });
+			const client = new Client("api", { protocol, targetAddress: () => server.address, validation });
+			const seen: unknown[] = [];
+			const result = await runCase([server, client], (test) => {
+				test
+					.use(server)
+					.onRequest("getUser")
+					.assert(({ path, params }) => seen.push(path, params.id))
+					.mockResponse(() => ({ code: 200, body: null }));
+				test.use(client).request("getUser", data as typeof good);
+				test.use(client).onResponse("getUser");
+			});
+			return { seen, code: result.failure?.code, error: result.error ?? "" };
+		};
+
+		it("a real path fits on both sides", async () => {
+			expect(await run(good)).toEqual({ seen: ["/users/7", "7"], code: undefined, error: "" });
+		});
+
+		it.each([
+			["another path", { path: "/orders/7" }, "path"],
+			["a longer path", { path: "/users/7/posts" }, "path"],
+			["a path without the parameter", { path: "/users/" }, "path"],
+			["another method", { method: "POST" }, "method"],
+			["a wrong query", { query: { page: "x" } }, "query.page"],
+			["a missing header", { headers: {} }, "headers.X-Tenant"],
+		])("%s is refused by the client", async (_, change, field) => {
+			const { seen, code, error } = await run({ ...good, ...change });
+			expect({ seen, code }).toEqual({ seen: [], code: "ERR_VALIDATION" });
+			expect(error).toMatch(/request "getUser" of Client "api"/);
+			expect(error).toContain(`${field}: `);
+		});
+
+		it("the server checks the other fields of a request whose path fits", async () => {
+			const { seen, code, error } = await run({ ...good, headers: {} }, { validateRequests: false });
+			expect({ seen, code }).toEqual({ seen: [], code: "ERR_VALIDATION" });
+			expect(error).toMatch(/request "getUser" of Server "users"[\s\S]*headers\.X-Tenant: /);
+		});
+
+		it("validate() keeps the path and its parameters, also for the backend of a proxy", async () => {
+			const { port, seen: forwarded } = await startBackend();
+			const protocol = new HttpProtocol({ schema });
+			const proxy = new Server("users", { protocol, listenAddress: local(0), targetAddress: local(port) });
+			const seen: unknown[] = [];
+			const result = await runCase([proxy], (test) => {
+				test
+					.use(proxy)
+					.onRequest("getUser")
+					.validate()
+					.assert(({ path, params, query }) => seen.push(path, params, query))
+					.proxy((data) => ({ ...data, headers: { ...data.headers, "x-a": "1" } }));
+				const headers = { "x-tenant": "t" };
+				act(test, () => call({ port: proxy.address.port, path: "/users/7?page=2", headers }));
+			});
+			expect(seen).toEqual(["/users/7", { id: "7" }, { page: 2 }]);
+			expect(forwarded.map(({ url }) => url)).toEqual(["/users/7?page=2"]);
+			expect(result.failure?.code, result.error).toBeUndefined();
+		});
+	});
+
 	it("T-HTS-12: bodies that look like a message of testurio stay as they are", async () => {
 		const { server, client, components } = createPair();
 		const bodies: unknown[] = [];
