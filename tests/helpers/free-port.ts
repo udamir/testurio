@@ -1,22 +1,22 @@
 /**
- * Free TCP ports for tests.
+ * Free TCP ports for tests. No two tests get the same one, also not in different processes.
  */
 
+import { once } from "node:events";
+import { createServer } from "node:net";
 import getPort, { portNumbers } from "get-port";
 
-// Two processes that look for a free port at the same time get the same one. So every test file has a block
-// of ports for itself: Vitest runs each file in its own process and numbers those that run at the same time.
-// The parent process id keeps other test runs on the same machine away. The range is below the ephemeral
-// ports, which outgoing connections take.
+// A port that is free now can be taken before the test uses it. So every process has blocks of ports for
+// itself: it listens on the first port of a block until it ends, and the system allows that only once. The
+// range is below the ephemeral ports, which outgoing connections take.
 const FIRST_PORT = 10_000;
 const BLOCK_SIZE = 100;
-const BLOCKS_PER_RUN = 40;
-const RUNS = 5;
-const run = process.ppid % RUNS;
-const file = Number(process.env.VITEST_POOL_ID ?? process.pid) % BLOCKS_PER_RUN;
-const blockStart = FIRST_PORT + (run * BLOCKS_PER_RUN + file) * BLOCK_SIZE;
+const BLOCK_COUNT = 200;
 
-let nextPort = blockStart;
+/** Vitest gives every test file of a run its own number, so each one starts with another block */
+let nextBlock = Number(process.env.VITEST_WORKER_ID ?? process.pid);
+let nextPort = 1;
+let lastPort = 0;
 let last: Promise<unknown> = Promise.resolve();
 
 /** Returns a port that nothing listens on, a different one on every call. */
@@ -29,9 +29,33 @@ export function getFreePort(): Promise<number> {
 }
 
 async function takePort(): Promise<number> {
-	const lastPort = blockStart + BLOCK_SIZE - 1;
-	if (nextPort > lastPort) nextPort = blockStart;
-	const port = await getPort({ port: portNumbers(nextPort, lastPort) });
-	nextPort = port + 1;
-	return port;
+	while (true) {
+		if (nextPort > lastPort) await claimBlock();
+		const port = await getPort({ port: portNumbers(nextPort, lastPort) });
+		const isOfBlock = port >= nextPort && port <= lastPort;
+		nextPort = isOfBlock ? port + 1 : lastPort + 1;
+		if (isOfBlock) return port;
+	}
+}
+
+async function claimBlock(): Promise<void> {
+	for (let i = 0; i < BLOCK_COUNT; i++) {
+		const firstPort = FIRST_PORT + (nextBlock++ % BLOCK_COUNT) * BLOCK_SIZE;
+		if (!(await holdPort(firstPort))) continue;
+		nextPort = firstPort + 1;
+		lastPort = firstPort + BLOCK_SIZE - 1;
+		return;
+	}
+	throw new Error(`All ${BLOCK_COUNT} blocks of ports are in use`);
+}
+
+/** Listens until the process ends, without keeping it alive */
+async function holdPort(port: number): Promise<boolean> {
+	const server = createServer().unref();
+	try {
+		await once(server.listen(port, "127.0.0.1"), "listening");
+		return true;
+	} catch {
+		return false;
+	}
 }

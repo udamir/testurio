@@ -24,7 +24,7 @@ describe("AsyncServerHookBuilder validate() direction", () => {
 	beforeEach(() => {
 		server = new AsyncServer("ws-server", {
 			protocol: new WebSocketProtocol<TestMessages>(),
-			listenAddress: { host: "localhost", port: 19000 },
+			listenAddress: { host: "localhost", port: 0 },
 		});
 
 		const components = new Map();
