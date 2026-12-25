@@ -91,13 +91,16 @@ function namesOf(code: string) {
 	};
 	visit(file);
 
-	const addBinding = (name: ts.BindingName): void => {
-		if (ts.isIdentifier(name)) declared.add(name.text);
-		else for (const element of name.elements) if (ts.isBindingElement(element)) addBinding(element.name);
+	const addBinding = (name: ts.BindingName, names: Set<string>): void => {
+		if (ts.isIdentifier(name)) names.add(name.text);
+		else for (const element of name.elements) if (ts.isBindingElement(element)) addBinding(element.name, names);
 	};
 	for (const statement of file.statements) {
 		if (ts.isVariableStatement(statement)) {
-			for (const declaration of statement.declarationList.declarations) addBinding(declaration.name);
+			for (const { name } of statement.declarationList.declarations) {
+				addBinding(name, declared);
+				if (statement.modifiers?.some(isExport)) addBinding(name, exported);
+			}
 		} else if (ts.isImportDeclaration(statement)) {
 			const { importClause: clause } = statement;
 			const names = clause?.namedBindings;
@@ -117,7 +120,7 @@ function namesOf(code: string) {
 	return { used, declared, exported, types };
 }
 
-const isExport = (modifier: ts.Modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword;
+const isExport = (modifier: ts.ModifierLike) => modifier.kind === ts.SyntaxKind.ExportKeyword;
 
 function isNamedDeclaration(node: ts.Statement) {
 	return (

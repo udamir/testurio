@@ -1,36 +1,27 @@
 # @testurio/adapter-redis
 
-Redis integration for Testurio providing both DataSource (direct SDK access) and Pub/Sub (message queue) modes.
+Redis as a `DataSource`, and Redis Pub/Sub for `Publisher` and `Subscriber`.
 
 ```bash
-npm install @testurio/adapter-redis ioredis --save-dev
+npm install @testurio/adapter-redis --save-dev
 ```
-
-**Peer dependency:** `ioredis`
 
 ## RedisAdapter
 
-### DataSource Mode
-
-Direct access to Redis commands via the `DataSource` component. The adapter exposes the `ioredis` `Redis` client.
+For a `DataSource`. `exec()` gets the `Redis` client of `ioredis`.
 
 ```typescript
-import { DataSource } from 'testurio';
+import { DataSource, testCase } from 'testurio';
 import { RedisAdapter } from '@testurio/adapter-redis';
 
 const redis = new DataSource('cache', {
-  adapter: new RedisAdapter({ url: 'redis://localhost:6379' }),
+  adapter: new RedisAdapter({ host: 'localhost', port: 6379 }),
 });
-```
 
-#### Usage in Tests
-
-```typescript
 const tc = testCase('cache test', (test) => {
   const cache = test.use(redis);
 
   cache.exec('seed data', async (client) => {
-    // client is an ioredis Redis instance
     await client.set('user:1', JSON.stringify({ name: 'Alice' }));
   });
 
@@ -39,27 +30,54 @@ const tc = testCase('cache test', (test) => {
 });
 ```
 
-### Pub/Sub Mode
+| Option | Default | Description |
+|---|---|---|
+| `host` | required | Host. Not needed when `options` has a `path` or `sentinels` |
+| `port` | `6379` | Port |
+| `password` | — | Password |
+| `db` | `0` | Number of the database |
+| `name` | — | Name of the connection |
+| `tls` | `false` | Use TLS |
+| `connectTimeout` | `5000` | Limit for the first connection in ms |
+| `commandTimeout` | none | Limit for a command in ms |
+| `maxRetriesPerRequest` | `3` | How often a command waits for a new connection |
+| `options` | — | Other options of `ioredis` |
 
-Message publishing and subscribing via `Publisher` and `Subscriber` components.
+## RedisPubSubAdapter
+
+For `Publisher` and `Subscriber`.
 
 ```typescript
-import { Publisher, Subscriber } from 'testurio';
-import { RedisAdapter } from '@testurio/adapter-redis';
+import { Publisher, Subscriber, TestScenario } from 'testurio';
+import { RedisPubSubAdapter } from '@testurio/adapter-redis';
 
-const pub = new Publisher('redis-pub', {
-  adapter: new RedisAdapter({ url: 'redis://localhost:6379' }),
-});
+interface OrderTopics {
+  'orders.created': { orderId: string };
+  'orders.*': { orderId: string };
+}
 
-const sub = new Subscriber('redis-sub', {
-  adapter: new RedisAdapter({ url: 'redis://localhost:6379' }),
+const pubsub = new RedisPubSubAdapter({ host: 'localhost', usePatterns: true });
+
+const publisher = new Publisher<OrderTopics>('pub', { adapter: pubsub });
+const subscriber = new Subscriber<OrderTopics>('sub', { adapter: pubsub });
+
+const scenario = new TestScenario({ name: 'Orders', components: [publisher, subscriber] });
+
+const announced = testCase('order is announced', (test) => {
+  test.use(publisher).publish('orders.created', { orderId: 'ORD-1' });
+  test.use(subscriber).waitMessage('orders.*').assert((message) => message.payload.orderId === 'ORD-1');
 });
 ```
 
-### Constructor Options
+| Option | Default | Description |
+|---|---|---|
+| `host` | required | Host. Not needed when `redisOptions` has a `path` or `sentinels` |
+| `port`, `password`, `db`, `name`, `tls` | | As for `RedisAdapter` |
+| `usePatterns` | `false` | The topics of subscribers are patterns, such as `orders.*` |
+| `redisOptions` | — | Other options of `ioredis` |
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `url` | `string` | Redis connection URL (e.g., `redis://localhost:6379`) |
-| `host` | `string` | Redis host (alternative to `url`) |
-| `port` | `number` | Redis port (alternative to `url`) |
+- Redis has no headers and keys. The message on the channel is therefore `{ payload, key?, headers?, timestamp }`, and a subscriber reads messages of other programs only in this form.
+- Redis keeps no messages: one that is published while nobody is subscribed is lost, and the test case has the warning `WARN_NO_RECEIVER`.
+- `publish()` fails with `ERR_PUBLISH` after 10 s without an answer. `commandTimeout` in `redisOptions` replaces this limit.
+
+A wrong or unknown option throws `ERR_INVALID_OPTION`.

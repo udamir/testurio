@@ -1,18 +1,15 @@
-# Kafka test broker configuration
+# Kafka Broker for Tests
 
-Recommended broker setup for running testurio's per-test-case Kafka tests. Every test case opens its own consumer group and goes through a coordinator-join handshake. The broker defaults are tuned for production stability, not test parallelism — these settings cut the common bottlenecks.
+Every test case with a `Subscriber` joins a consumer group of its own. With its default settings a broker waits 3 s before a new group may start, so each of these test cases takes 3 s longer. Two settings of the broker make the difference:
 
-## Why broker-side?
+| Setting | Default | For tests | Why |
+|---|---|---|---|
+| `group.initial.rebalance.delay.ms` | `3000` | `0` | No pause for a new group |
+| `offsets.topic.replication.factor` | `3` | `1` | Needed for a single broker |
 
-`KafkaJS` exposes most consumer/producer knobs via `ConsumerConfig` / `ProducerConfig`, but a handful of latency-critical settings are **broker-side only** and CANNOT be set via the kafkajs client. Notably:
+They cannot be set by a client.
 
-- `group.initial.rebalance.delay.ms` — default `3000`. Tells the broker how long to wait after the first member of a new group joins before triggering the initial rebalance, so additional members have a chance to join in the same generation. For testurio (one-consumer-per-TC), this is dead weight — every TC pays the 3 second wait. Setting it to `0` removes the penalty.
-
-The settings below are passed as broker environment variables via Docker Compose. The `KAFKA_` prefix maps to the `server.properties` key by lowercasing and replacing `_` with `.` (e.g. `KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS` → `group.initial.rebalance.delay.ms`).
-
-## Reference docker-compose for tests
-
-The following one-broker configuration is recommended for local + CI testing against testurio's `@testurio/adapter-kafka`. It uses Confluent's Kafka image; Redpanda has equivalent settings (see below).
+## Docker Compose
 
 ```yaml
 # docker-compose.kafka-tests.yml
@@ -22,14 +19,10 @@ services:
     ports:
       - "9092:9092"
     environment:
-      # --- testurio-critical ---
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
-      # Single-broker replication factors
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      # --- standard single-broker setup ---
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: "broker,controller"
       KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
@@ -41,19 +34,7 @@ services:
       CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
 ```
 
-### What each setting does
-
-| Setting | Default | Recommended for tests | Why |
-| --- | --- | --- | --- |
-| `group.initial.rebalance.delay.ms` | `3000` | `0` | Removes the per-group join penalty. With per-TC isolation, every test case pays this — at default, a 30-TC suite eats 90 s in join delays alone. |
-| `auto.create.topics.enable` | `true` (since 2.6) | `true` | Tests publish to ad-hoc topic names; broker-side auto-create avoids needing to pre-provision. |
-| `offsets.topic.replication.factor` | `3` | `1` | Single-broker setup; the default 3 would block startup waiting for non-existent replicas. |
-| `transaction.state.log.replication.factor` | `3` | `1` | Same as offsets — needed for single-broker. |
-| `transaction.state.log.min.isr` | `2` | `1` | Same — single-broker tolerates 0 replicas. |
-
-### Redpanda equivalent
-
-Redpanda accepts the same `group.initial.rebalance.delay.ms` knob but reads it from `redpanda.yaml` (or env vars prefixed `REDPANDA_`):
+### Redpanda
 
 ```yaml
 services:
@@ -65,25 +46,20 @@ services:
       - --kafka-addr=PLAINTEXT://0.0.0.0:9092
       - --advertise-kafka-addr=PLAINTEXT://localhost:9092
       - --set redpanda.group_initial_rebalance_delay=0ms
-      - --set redpanda.auto_create_topics_enabled=true
     ports:
       - "9092:9092"
 ```
 
-## Parallel-TC cap
+Topics need no preparation: the adapter creates them.
 
-With `KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0`:
+## Testurio
 
-- **8 – 16 parallel TCs** on a single broker partition leader is a good starting point.
-- Beyond that, coordinator-join contention starts to dominate test wall-clock; consider sharding across brokers or using the **shared groupId opt-out** (`new KafkaAdapter({ defaultSubscribeParams: { groupId: 'shared' } })`).
+Use `testMode` for a local broker, so that a wrong address or a broker that hangs is reported sooner:
 
-With default `group.initial.rebalance.delay.ms=3000`:
+```typescript
+import { KafkaAdapter } from '@testurio/adapter-kafka';
 
-- **~3 parallel TCs** is the comfortable ceiling before the delay-induced serialization causes excessive timeouts.
+const kafka = new KafkaAdapter({ brokers: ['localhost:9092'], testMode: true });
+```
 
-See the [Subscriber Performance section](../api/core.md#subscriber) for the full guidance.
-
-## Cross-references
-
-- Subscriber API docs: [docs-site/api/core.md](../api/core.md#subscriber)
-- Kafka adapter docs: [docs-site/api/adapter-kafka.md](../api/adapter-kafka.md)
+If joining still takes too long for many parallel test cases, run fewer at the same time or raise `groupJoinTimeoutMs`. See [@testurio/adapter-kafka](/api/adapter-kafka) for all options.

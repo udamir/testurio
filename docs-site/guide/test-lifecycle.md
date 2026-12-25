@@ -1,136 +1,117 @@
 # Test Lifecycle
 
-This page describes the full lifecycle of a Testurio test execution, from scenario startup to result collection.
+What happens between `scenario.run()` and its result.
+
+<!-- snippet
+import { Client, DataSource, HttpProtocol, Server, TestScenario, testCase } from 'testurio';
+import type { TestCase } from 'testurio';
+import { RedisAdapter } from '@testurio/adapter-redis';
+
+const redis = new DataSource('cache', { adapter: new RedisAdapter({ host: 'localhost' }) });
+const backend = new Server('backend', { protocol: new HttpProtocol(), listenAddress: { host: 'localhost', port: 3000 } });
+const proxy = new Server('proxy', {
+  protocol: new HttpProtocol(),
+  listenAddress: { host: 'localhost', port: 3001 },
+  targetAddress: { host: 'localhost', port: 3000 },
+});
+const client = new Client('api', { protocol: new HttpProtocol(), targetAddress: { host: 'localhost', port: 3001 } });
+declare const testCase1: TestCase;
+declare const testCase2: TestCase;
+-->
 
 ## Overview
 
 ```
 TestScenario.run(testCases)
   │
-  ├── 1. Component Startup
-  │     ├── Non-network components (DataSource, Publisher, Subscriber)
-  │     ├── Servers (sequential, in config order)
-  │     └── Clients (parallel)
+  ├── 1. Start the components
+  │     ├── DataSource, Publisher, Subscriber (one by one)
+  │     ├── Mock servers, then proxies
+  │     └── Clients
   │
-  ├── 2. Init Hook (if defined)
+  ├── 2. Steps of init()
   │
-  ├── 3. For each TestCase:
-  │     ├── Before hook (if defined)
-  │     ├── Phase 1: Register all hooks
-  │     ├── Phase 2: Execute steps sequentially
-  │     ├── Phase 3: Cleanup hooks
-  │     ├── After hook (if defined)
-  │     └── Collect results
+  ├── 3. For each test case:
+  │     ├── Register its hooks
+  │     ├── Steps of before(), of the test case and of after()
+  │     └── Remove its hooks
   │
-  ├── 4. Stop Hook (if defined)
+  ├── 4. Steps of stop()
   │
-  └── 5. Component Shutdown
-        ├── Clients (parallel)
-        ├── Servers (reverse order)
-        └── Non-network components
+  └── 5. Stop the components in reverse order
 ```
 
-## Component Startup
-
-Components start in a specific order to ensure servers are ready before clients connect:
-
-1. **Non-network components** start first — DataSource, Publisher, and Subscriber establish their database/broker connections
-2. **Servers** start sequentially in the order defined in the `components` array — sequential startup prevents port conflicts
-3. **Clients** start in parallel after all servers are ready
+## Components
 
 ```typescript
 const scenario = new TestScenario({
   name: 'Test',
-  components: [
-    redis,      // DataSource - starts 1st
-    mockServer, // Server - starts 2nd
-    proxy,      // Server - starts 3rd (after mockServer)
-    client,     // Client - starts 4th (parallel with other clients)
-  ],
+  components: [redis, backend, proxy, client],
 });
 ```
 
-## Init and Stop Hooks
+The order in `components` does not matter for servers and clients: mock servers start before the proxies, a proxy after the one it forwards to, and clients last. `DataSource`, `Publisher` and `Subscriber` come before all of them, one by one in the order of the list.
 
-Optional setup and teardown that run at the scenario level:
+A component that is not in the list can be passed to `test.use()` as well. It starts for this test case and stops after it.
+
+If a component does not start, no test case runs. Each of them ends as `broken` with `ERR_COMPONENT_START`.
+
+## Init and Stop
+
+Steps that run once for a run:
 
 ```typescript
-// Runs after all components start, before any test case
+// After all components have started, before the first test case
 scenario.init((test) => {
-  const db = test.use(redis);
-  db.exec('seed database', async (client) => {
+  test.use(redis).exec('seed database', async (client) => {
     await client.set('config', JSON.stringify({ feature: true }));
   });
 });
 
-// Runs after all test cases, before component shutdown
+// After the last test case, before the components stop
 scenario.stop((test) => {
-  const db = test.use(redis);
-  db.exec('cleanup', async (client) => {
-    await client.flushall();
+  test.use(redis).exec('clean up', async (client) => {
+    await client.flushdb();
   });
 });
 ```
 
-## Test Case Execution
+Hooks that `init()` declares stay for all test cases. `init()` and `stop()` can be called several times, every call adds its steps. If a step of `init()` fails, the test cases do not run; the steps of `stop()` do.
 
-Each test case executes in three phases:
+## Test Cases
 
-### Phase 1: Register Hooks
+1. **All hooks are registered** before the first step runs, so a mock may stand after the request it answers.
+2. **The steps run one after another.** An action (`request()`, `publish()`, `exec()`) ends when it is done, a wait step when its message has arrived. After a failed step the rest is skipped.
+3. **Handlers that are still running** after the last step get up to 1 s to end.
+4. **The hooks are removed.**
 
-All hooks from all steps are registered on their respective components **before** any step executes. This ensures handlers are in place when messages arrive.
+[Matching and Waiting](/guide/matching-and-waiting) describes how long each step waits.
 
-### Phase 2: Execute Steps
-
-Steps execute sequentially in registration order:
-
-| Step Type | Behavior |
-|-----------|----------|
-| `action` | Executes immediately (sends request, publishes message) |
-| `hook` | Already registered in Phase 1 — skipped (no-op) |
-| `wait` | Blocks until the corresponding hook resolves or times out |
-
-### Phase 3: Cleanup
-
-After all steps complete (or on failure):
-- All hooks are cleared from components
-- Pending promises are rejected if unresolved
-- Results are collected
-
-### Before/After Hooks
-
-Per-test-case setup and teardown:
+### Before and After
 
 ```typescript
 const tc = testCase('my test', (test) => {
-  // ... test steps
+  test.use(client).request('health', { method: 'GET', path: '/health' });
+  test.use(backend).onRequest('health', { method: 'GET', path: '/health' }).mockResponse(() => ({ code: 200 }));
 })
   .before((test) => {
-    const db = test.use(redis);
-    db.exec('setup', async (client) => { /* seed data */ });
+    test.use(redis).exec('set up', (client) => client.set('user:1', 'Alice'));
   })
   .after((test) => {
-    const db = test.use(redis);
-    db.exec('cleanup', async (client) => { /* delete data */ });
+    test.use(redis).exec('clean up', (client) => client.del('user:1'));
   });
 ```
 
-The steps of `after` run also when an earlier step failed, and each of them is tried. The error of the test case is always the first one.
+The steps of `after()` run also when an earlier step failed, and each of them is tried. The error of the test case is always the first one.
 
-## Component Shutdown
+### Metadata
 
-Components stop in reverse order:
-
-1. **Clients** stop in parallel (close connections)
-2. **Servers** stop in reverse config order (stop listening)
-3. **Non-network components** stop last (disconnect from databases/brokers)
-
-## Test Case Metadata
-
-Test cases support metadata for reporting:
+Reporters show this data:
 
 ```typescript
-const tc = testCase('Get user', (test) => { /* ... */ })
+const described = testCase('Get user', (test) => {
+  test.use(client).request('getUser', { method: 'GET', path: '/users/1' });
+})
   .id('TC-001')
   .epic('User Management')
   .feature('User API')
@@ -144,61 +125,87 @@ const tc = testCase('Get user', (test) => { /* ... */ })
 ## Running Tests
 
 ```typescript
-// Run a single test case
-const result = await scenario.run(testCase1);
-
-// Run multiple test cases
-const result = await scenario.run(testCase1, testCase2, testCase3);
+await scenario.run(testCase1); // one test case
+await scenario.run(testCase1, testCase2); // at the same time
+await scenario.run([testCase1, testCase2]); // one after another
 ```
 
-### Parallel Execution and Isolation
+Test cases that run at the same time share the components. See [Test Cases in Parallel](/guide/matching-and-waiting#test-cases-in-parallel).
 
-`run(tcA, tcB)` runs the test cases **in parallel** against the same components; `run([tcA, tcB])` runs them one after another.
+## Results
 
-- **`Client`:** `onResponse` / `waitResponse` see only the responses to requests of their own test case. Hooks from `scenario.init()` see all.
-- **Unhandled errors** count only for the test case that raised them, if it is known.
-- **`Server`, `AsyncServer`, `AsyncClient`** cannot tell which test case an incoming message belongs to. Parallel test cases that need different behavior for the same message need their own component instance or address.
-
-## Result Types
+`run()` resolves with a `TestResult`, also when a test fails:
 
 ```typescript
-interface TestResult {
-  name: string;           // Scenario name
-  passed: boolean;        // All test cases passed
-  testCases: TestCaseResult[];
-  duration: number;       // Total duration in ms
-}
+const result = await scenario.run(testCase1);
 
-interface TestCaseResult {
-  name: string;           // Test case name
-  passed: boolean;
-  steps: TestStepResult[];
-  duration: number;
-  error?: Error;
-}
-
-interface TestStepResult {
-  stepNumber: number;
-  type: string;
-  description: string;
-  passed: boolean;
-  duration: number;
-  error?: string;
+if (!result.passed) {
+  for (const { name, status, error, steps } of result.testCases) {
+    console.log(name, status, error);
+    for (const step of steps) console.log(step.stepNumber, step.description, step.status, step.duration);
+  }
 }
 ```
 
-## Error Handling
+**`TestResult`**
 
-| Error Type | Description |
-|------------|-------------|
-| **Assertion failure** | Test case fails, remaining steps may be skipped |
-| **Timeout** | Wait step fails with timeout error |
-| **Strict ordering violation** | Error if message arrives before `waitX` step starts |
-| **ValidationError** | Schema validation failed on a payload |
+| Field | Description |
+|---|---|
+| `passed` | All test cases passed, and nothing failed while starting, stopping or in `init()` and `stop()` |
+| `testCases` | A `TestCaseResult` for each test case |
+| `passedTests`, `failedTests`, `totalTests` | Counts |
+| `duration`, `startTime`, `endTime` | In ms |
+| `error`, `stackTrace` | Text of an error outside of the test cases |
+| `warnings` | [Warnings](/guide/errors-and-warnings#warnings) of the run |
+| `name` | Name of the scenario |
+| `summary` | Totals of the steps, the average duration and the pass rate |
 
-## Timeout Configuration
+**`TestCaseResult`**
 
-| Scope | Default | Configuration |
-|-------|---------|---------------|
-| Wait step | 5000ms | `.timeout(10000)` on any wait step |
-| Request | None | N/A |
+| Field | Description |
+|---|---|
+| `name`, `testCaseId` | Name of the test case, and an id that is unique in the run |
+| `status` | `passed`, `failed` (a check) or `broken` (any other error) |
+| `passed` | `true` for the status `passed` |
+| `error` | Text of the first error |
+| `failure` | The error as an object, with `code`, `step`, `component`, `expected` and `actual` |
+| `steps` | A `TestStepResult` for each step |
+| `passedSteps`, `failedSteps`, `skippedSteps`, `totalSteps` | Counts |
+| `duration`, `startTime`, `endTime` | In ms |
+| `warnings`, `testCaseMetadata` | Warnings and metadata of the test case |
+
+**`TestStepResult`**
+
+| Field | Description |
+|---|---|
+| `stepNumber`, `type`, `description` | For example `1`, `request` and a text about it |
+| `componentName`, `messageType` | Component and operation of the step |
+| `status` | `passed`, `failed`, `broken` or `skipped` |
+| `passed`, `duration`, `error` | `error` is a text |
+| `assertions` | Every `assert()` that ran, with its description and result |
+| `metadata` | The payloads of the step |
+
+## Time Limits
+
+| What | Default | Change it with |
+|---|---|---|
+| Wait step, response step | 5 s | `.timeout(ms)` of the step |
+| HTTP request | 30 s | `timeout` of `HttpProtocol` |
+| gRPC unary call | none | `timeout` of `GrpcUnaryProtocol` |
+| Connection of WebSocket, TCP and gRPC streams | 5 s | `timeout` of the protocol |
+| `exec()` of a `DataSource` | none | `.timeout(ms)` of the step |
+| `retry()` | 5 s | `timeout` of `retry()` |
+| `publish()`, `publishBatch()` | 10 s | cannot be changed, except for [Redis](/api/adapter-redis) |
+| Whole test case, steps of `init()`, steps of `stop()` | none | `timeout` of the scenario |
+| Stop of one component | 5 s | `stopTimeout` of the scenario, `0` for none |
+
+```typescript
+const limited = new TestScenario({
+  name: 'Limited',
+  components: [backend, proxy, client],
+  timeout: 30_000,
+  stopTimeout: 10_000,
+});
+```
+
+A test case that reaches `timeout` ends as `broken` with `ERR_TEST_TIMEOUT`, and the text names the step that was running.

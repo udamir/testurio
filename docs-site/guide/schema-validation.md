@@ -1,14 +1,17 @@
 # Schema Validation
 
-Testurio supports runtime payload validation using Zod-compatible schemas. Schemas serve a dual purpose: **TypeScript type inference** (eliminating manual generic parameters) and **runtime validation** at I/O boundaries.
+A schema gives a protocol its types and checks the messages while the test runs.
 
-## Schema-First Protocols
+<!-- snippet
+import { AsyncClient, Client, HttpProtocol, Publisher, Server, Subscriber, ValidationError, testCase } from 'testurio';
+import { KafkaAdapter } from '@testurio/adapter-kafka';
+-->
 
-Pass a schema map to the protocol constructor. TypeScript infers all types automatically — no manual generic parameter needed:
+## Protocols with a Schema
 
 ```typescript
 import { z } from 'zod';
-import { Client, Server, HttpProtocol } from 'testurio';
+import { Client, HttpProtocol, Server } from 'testurio';
 
 const userApiSchema = {
   getUsers: {
@@ -20,14 +23,14 @@ const userApiSchema = {
   },
 };
 
-// Types are inferred from schema — no generic needed
+// The types come from the schema
 const client = new Client('api', {
   protocol: new HttpProtocol({ schema: userApiSchema }),
   targetAddress: { host: 'localhost', port: 3000 },
 });
 ```
 
-This works across all protocol types:
+The other protocols work in the same way. Protocols with connections have `clientMessages` and `serverMessages`:
 
 ```typescript
 import { WebSocketProtocol } from '@testurio/protocol-ws';
@@ -47,93 +50,74 @@ const wsClient = new AsyncClient('ws', {
 });
 ```
 
-## Auto-Validation
+## Automatic Validation
 
-When schemas are registered, outgoing requests/messages and incoming responses/events are **automatically validated** at I/O boundaries. Invalid payloads throw a `ValidationError`.
+With a schema every message is checked where it is sent and where it arrives. A message that does not fit fails the test case with `ERR_VALIDATION`. The check does not change the message: it is sent and handled as it is, without defaults or conversions of the schema.
+
+| Component | Checks | Switch |
+|---|---|---|
+| `Client` | the requests it sends | `validateRequests` |
+| `Client` | the responses it gets | `validateResponses` |
+| `Server` | the requests it gets | `validateRequests` |
+| `Server` | the answers of its mocks | `validateResponses` |
+| `AsyncClient`, `AsyncServer` | the messages of the client | `validateMessages` |
+| `AsyncClient`, `AsyncServer` | the events of the server | `validateEvents` |
+| `Publisher`, `Subscriber` | the payloads | `validateMessages` |
+
+All switches are on by default. Turn one off to send a wrong message on purpose:
 
 ```typescript
-// Auto-validation is ON by default when schemas are provided
-const client = new Client('api', {
+const wrongRequests = new Client('wrong', {
   protocol: new HttpProtocol({ schema: userApiSchema }),
   targetAddress: { host: 'localhost', port: 3000 },
+  validation: { validateRequests: false },
 });
 ```
 
-### Disabling Auto-Validation
+## Validation in a Step
 
-You can selectively disable auto-validation:
+`.validate()` checks the message in a chain of handlers. It is meant for components without a schema, or for a stricter one:
 
 ```typescript
-// Sync components (Client, Server)
-const client = new Client('api', {
-  protocol: new HttpProtocol({ schema: userApiSchema }),
+const looseClient = new Client('loose', {
+  protocol: new HttpProtocol(),
   targetAddress: { host: 'localhost', port: 3000 },
-  validation: {
-    validateRequests: false,   // Skip outgoing request validation
-    validateResponses: false,  // Skip incoming response validation
-  },
 });
 
-// Async components (AsyncClient, AsyncServer)
-const ws = new AsyncClient('ws', {
-  protocol: new WebSocketProtocol({ schema: chatSchema }),
-  targetAddress: { host: 'localhost', port: 4000 },
-  validation: {
-    validateMessages: false,  // Skip outgoing message validation
-    validateEvents: false,    // Skip incoming event validation
-  },
+const UsersResponse = z.object({
+  code: z.literal(200),
+  body: z.array(z.object({ id: z.number(), name: z.string().min(1) })),
 });
 
-// MQ components (Publisher, Subscriber)
-const pub = new Publisher('pub', {
-  adapter: new KafkaAdapter({ brokers: ['localhost:9092'] }),
-  schema: orderSchema,
-  validation: {
-    validateMessages: false,  // Skip message validation
-  },
-});
-```
-
-## Explicit `.validate()` Builder Method
-
-Use `.validate()` on hook builders for per-step validation:
-
-```typescript
-const tc = testCase('validate response', (test) => {
-  const api = test.use(client);
-  const mock = test.use(server);
+const tc = testCase('validate the response', (test) => {
+  const api = test.use(looseClient);
 
   api.request('getUsers', { method: 'GET', path: '/users' });
-  mock.onRequest('getUsers').mockResponse(() => ({
-    code: 200,
-    body: [{ id: 1, name: 'Alice' }],
-  }));
-
-  // Validate using the protocol's registered schema
-  api.onResponse('getUsers').validate();
-
-  // Or validate with an explicit schema
-  const UserListSchema = z.array(z.object({ id: z.number(), name: z.string() }));
-  api.onResponse('getUsers').validate(UserListSchema);
+  api
+    .onResponse('getUsers')
+    .validate(UsersResponse)
+    // From here on the response has the type of the schema
+    .assert('first is Alice', (res) => res.body[0].name === 'Alice');
 });
 ```
 
-## ValidationError
+The schema is one for the **whole message**: `{ code, body, headers }` for HTTP, `{ topic, payload, ... }` for a `Subscriber`. In contrast to the automatic validation, the next handlers get the result of the schema, with its defaults and conversions.
 
-When validation fails, a `ValidationError` is thrown with context:
+`.validate()` without an argument uses the schema of the component, for a `Subscriber` the one of the topic for the payload. Without one it throws `ERR_NO_SCHEMA`.
+
+## Errors
+
+A `ValidationError` has the code `ERR_VALIDATION` and the fields `componentName`, `operationId` and `direction`. The error of the schema is in `cause`. The text names the component, the message and each wrong field:
 
 ```typescript
-class ValidationError extends Error {
-  componentName: string;   // e.g., 'api'
-  operationId: string;     // e.g., 'getUsers'
-  direction: string;       // 'request' | 'response' | 'message' | 'event'
-  cause: Error;            // The underlying Zod error
-}
+const showCause = (error: unknown) => {
+  if (error instanceof ValidationError) console.log(error.componentName, error.operationId, error.cause);
+};
 ```
 
-## SchemaLike Interface
+## Other Schema Libraries
 
-Testurio is not tightly coupled to Zod. Any object with a `.parse()` method works:
+A schema is any object with a synchronous `parse()` that returns the value or throws:
 
 ```typescript
 interface SchemaLike<T> {
@@ -141,11 +125,9 @@ interface SchemaLike<T> {
 }
 ```
 
-This is compatible with Zod, Yup (with a `.parse()` wrapper), or any custom validation library.
+## Message Queues
 
-## Message Queue Schemas
-
-Publisher and Subscriber components accept schemas at the component level:
+A `Publisher` and a `Subscriber` have the schema themselves. It describes the payload of each topic:
 
 ```typescript
 const orderSchema = {
@@ -153,35 +135,29 @@ const orderSchema = {
   'order-shipped': z.object({ orderId: z.string(), trackingNumber: z.string() }),
 };
 
-const publisher = new Publisher('pub', {
-  adapter: new KafkaAdapter({ brokers: ['localhost:9092'] }),
-  schema: orderSchema,
-});
+const kafka = new KafkaAdapter({ brokers: ['localhost:9092'] });
 
-const subscriber = new Subscriber('sub', {
-  adapter: new KafkaAdapter({ brokers: ['localhost:9092'], groupId: 'test' }),
-  schema: orderSchema,
-});
+const publisher = new Publisher('pub', { adapter: kafka, schema: orderSchema });
+const subscriber = new Subscriber('sub', { adapter: kafka, schema: orderSchema });
 ```
 
-## Three Typing Modes
+## Typing Modes
 
 | Mode | Usage | Runtime Validation |
 |------|-------|--------------------|
-| **Schema-first** | `new HttpProtocol({ schema: zodSchema })` | Yes — types inferred from schema |
-| **Explicit generic** | `new HttpProtocol<ServiceDef>()` | No — compile-time types only |
-| **Loose** | `new HttpProtocol()` | No — any string accepted |
+| **Schema-first** | `new HttpProtocol({ schema: zodSchema })` | Yes |
+| **Service type** | `new HttpProtocol<ServiceDef>()` | No |
+| **Loose** | `new HttpProtocol()` | No — any name accepted |
 
-## CLI-Generated Schemas
+## Generated Schemas
 
-The `@testurio/cli` package generates `.schema.ts` files from OpenAPI specs and `.proto` files that are ready for schema-first usage:
+`@testurio/cli` generates schemas from OpenAPI documents and `.proto` files:
 
 ```bash
 testurio generate openapi.yaml
 ```
 
 ```typescript
-// Generated file includes the protocol schema bridge
 import { petStoreSchema } from './petstore.schema';
 
 const protocol = new HttpProtocol({ schema: petStoreSchema });
