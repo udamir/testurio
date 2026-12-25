@@ -734,7 +734,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 		}
 
 		/** client -> proxy -> backend; the backend ends the stream after the first message. */
-		async function runThroughProxy(proxyPort: number, code: grpc.status, details: string) {
+		async function runThroughProxy(code: grpc.status, details: string) {
+			const proxyPort = await getFreePort();
 			let reason: DisconnectReason | undefined;
 			const proxy = createProxy(proxyPort, await startServer(endAfterMessage(code, details)));
 			const client = createClient(proxyPort);
@@ -775,14 +776,14 @@ describe("gRPC Stream Disconnect Reason", () => {
 		}
 
 		it("should pass an error status on to a client whose disconnect hook expects it", async () => {
-			const { result, reason } = await runThroughProxy(28100, grpc.status.ABORTED, "second session");
+			const { result, reason } = await runThroughProxy(grpc.status.ABORTED, "second session");
 
 			expect(result.passed, result.testCases[0].error).toBe(true);
 			expect(reason).toMatchObject({ code: grpc.status.ABORTED, message: "second session" });
 		});
 
 		it("should not fail when the backend ends with OK", async () => {
-			const { result, reason } = await runThroughProxy(28101, grpc.status.OK, "");
+			const { result, reason } = await runThroughProxy(grpc.status.OK, "");
 
 			expect(result.passed, result.testCases[0].error).toBe(true);
 			expect(reason?.code).toBe(grpc.status.OK);
@@ -868,7 +869,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		/** Another program goes through the proxy; the proxy expects endings with the code `expected`. */
-		async function runWithExpectation(port: number, expected: grpc.status) {
+		async function runWithExpectation(expected: grpc.status) {
+			const port = await getFreePort();
 			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
 			let status: grpc.StatusObject | undefined;
 			const result = await new TestScenario({ name: "Proxy expects", components: [proxy] }).run(
@@ -885,14 +887,14 @@ describe("gRPC Stream Disconnect Reason", () => {
 		}
 
 		it("should not fail when the proxy expects the endings that another program gets", async () => {
-			const { error, status } = await runWithExpectation(28114, grpc.status.ABORTED);
+			const { error, status } = await runWithExpectation(grpc.status.ABORTED);
 
 			expect(error).toBeUndefined();
 			expect(status).toMatchObject({ code: grpc.status.ABORTED, details: "second session" });
 		});
 
 		it("should fail when the proxy expects another ending", async () => {
-			const { error } = await runWithExpectation(28115, grpc.status.UNAVAILABLE);
+			const { error } = await runWithExpectation(grpc.status.UNAVAILABLE);
 
 			expect(error).toContain("10 ABORTED: second session");
 		});
