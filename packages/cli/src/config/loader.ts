@@ -40,7 +40,7 @@ export async function loadConfig(configPath?: string): Promise<{ config: Config;
 	const parsed = configSchema.safeParse(expandedConfig);
 
 	if (!parsed.success) {
-		const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+		const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "config"}: ${issue.message}`);
 		throw configError(result.filepath, `Invalid config\n${issues.map((issue) => `  - ${issue}`).join("\n")}`, issues);
 	}
 

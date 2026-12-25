@@ -42,15 +42,15 @@ export function resolveInputs(inputs: string[]): string[] {
 // --- Zod schemas ---
 
 const zodOptionsSchema = z
-	.object({
+	.strictObject({
 		strict: z
-			.object({
+			.strictObject({
 				response: z.boolean().optional(),
 				body: z.boolean().optional(),
 			})
 			.optional(),
 		coerce: z
-			.object({
+			.strictObject({
 				query: z.boolean().optional(),
 				params: z.boolean().optional(),
 			})
@@ -58,30 +58,29 @@ const zodOptionsSchema = z
 	})
 	.optional();
 
-const openApiSourceSchema = z.object({
+const openApiSourceSchema = z.strictObject({
 	type: z.literal("openapi"),
 	input: z.string(),
 	output: z.string().optional(),
 	options: z
-		.object({
+		.strictObject({
 			zod: zodOptionsSchema,
 			operationsMap: z.boolean().default(true),
-			errorSchemaName: z.string().optional(),
 		})
 		.optional(),
 });
 
-const grpcSourceSchema = z.object({
+const grpcSourceSchema = z.strictObject({
 	type: z.literal("grpc"),
 	input: z.union([z.string(), z.array(z.string())]),
 	output: z.string().optional(),
 	options: z
-		.object({
+		.strictObject({
 			services: z.array(z.string()).optional(),
 			streaming: z.boolean().default(true),
 			includeDirs: z.array(z.string()).optional(),
 			metadata: z
-				.object({
+				.strictObject({
 					optionName: z.string().default("required_headers"),
 				})
 				.optional(),
@@ -113,11 +112,11 @@ const sourceWithAutoDetect = z.preprocess(
 	z.discriminatedUnion("type", [openApiSourceSchema, grpcSourceSchema])
 );
 
-const generateConfigSchema = z.object({
+const generateConfigSchema = z.strictObject({
 	sources: z.array(sourceWithAutoDetect),
 });
 
-export const configSchema = z.object({
+export const configSchema = z.strictObject({
 	generate: generateConfigSchema.optional(),
 	// Future: run config for test runner
 });

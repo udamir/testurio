@@ -46,6 +46,8 @@ export default defineConfig({
 | `output` | File, or folder if `input` is one. Default: `{input}.schema.ts` |
 | `options` | See below |
 
+Unknown fields and options are refused with `CLI_CONFIG`.
+
 ### OpenAPI Options
 
 | Option | Default | Description |

@@ -418,7 +418,6 @@ describe("CLI Config Schema", () => {
 									coerce: { query: true, params: true },
 								},
 								operationsMap: true,
-								errorSchemaName: "apiErrorSchema",
 							},
 						},
 					],
@@ -427,6 +426,34 @@ describe("CLI Config Schema", () => {
 
 			const result = configSchema.safeParse(config);
 			expect(result.success).toBe(true);
+		});
+
+		it.each([
+			["the config", { genrate: {} }, "", "genrate"],
+			["generate", { generate: { sources: [], source: 1 } }, "generate", "source"],
+			["a source", { generate: { sources: [{ input: "a.yaml", out: "b" }] } }, "generate.sources.0", "out"],
+			[
+				"OpenAPI options",
+				{ generate: { sources: [{ input: "a.yaml", options: { errorSchemaName: "apiErrorSchema" } }] } },
+				"generate.sources.0.options",
+				"errorSchemaName",
+			],
+			[
+				"zod options",
+				{ generate: { sources: [{ input: "a.yaml", options: { zod: { strict: { query: true } } } }] } },
+				"generate.sources.0.options.zod.strict",
+				"query",
+			],
+			[
+				"gRPC options",
+				{ generate: { sources: [{ input: "a.proto", options: { operationsMap: true } }] } },
+				"generate.sources.0.options",
+				"operationsMap",
+			],
+		])("refuses an unknown option of %s and names it", (_, config, place, name) => {
+			const issues = configSchema.safeParse(config).error?.issues ?? [];
+			expect(issues.map(({ path }) => path.join("."))).toEqual([place]);
+			expect(issues[0].message).toContain(`"${name}"`);
 		});
 
 		it("accepts grpc source with full options", () => {

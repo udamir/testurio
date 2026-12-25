@@ -212,6 +212,13 @@ describe("testurio command", () => {
 				JSON.stringify({ generate: { sources: [{ input: "a.yaml", options: { operationsMap: "yes" } }] } })
 			);
 			expectError(await testurio("generate"), "CLI_CONFIG", "generate.sources.0.options.operationsMap");
+			const options = { errorSchemaName: "apiErrorSchema" };
+			await write("testurio.config.json", JSON.stringify({ generate: { sources: [{ input: "a.yaml", options }] } }));
+			expectError(
+				await testurio("generate"),
+				"CLI_CONFIG",
+				/generate\.sources\.0\.options: Unrecognized key: "errorSchemaName"/
+			);
 			await write("testurio.config.json", JSON.stringify({ generate: { sources: [{ inptu: "a.yaml" }] } }));
 			expectError(await testurio("generate"), "CLI_CONFIG", "generate.sources.0.input");
 		});
