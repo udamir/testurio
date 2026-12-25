@@ -2,6 +2,23 @@
   "name": "@testurio/cli",
   "version": "0.8.1",
   "description": "CLI for Testurio - Generate type-safe schemas from OpenAPI and gRPC specs",
+  "keywords": [
+    "testurio",
+    "cli",
+    "codegen",
+    "openapi",
+    "grpc",
+    "protobuf",
+    "zod",
+    "testing"
+  ],
+  "author": "Damir Yusipov",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/udamir/testurio.git",
+    "directory": "packages/cli"
+  },
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -10,11 +27,17 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     }
   },
+  "sideEffects": false,
   "files": [
     "dist"
   ],
@@ -26,12 +49,10 @@
     "test": "vitest run",
     "lint": "biome check src",
     "typecheck": "tsc --noEmit",
-    "lint:fix": "biome check --write .",
-    "prepublish": "V=$(node -p \"require('../../package.json').version\") && npm pkg set version=$V peerDependencies.testurio=^$V && pnpm run lint && pnpm run build"
+    "lint:fix": "biome check --write ."
   },
   "dependencies": {
     "@apidevtools/swagger-parser": "^10.1.0",
-    "@biomejs/biome": "^2.4.7",
     "api-ref-bundler": "^0.5.0",
     "commander": "^14.0.3",
     "cosmiconfig": "^9.0.0",
@@ -42,9 +63,10 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "testurio": "^0.8.1"
+    "testurio": "workspace:^"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.4.7",
     "@types/node": "^24.19.5",
     "testurio": "workspace:*",
     "tsup": "^8.5.1",

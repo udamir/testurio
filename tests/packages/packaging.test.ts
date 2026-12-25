@@ -1,0 +1,201 @@
+/**
+ * Builds and packs the packages, and uses the archives like a project that installs them from npm.
+ */
+
+import { execFile } from "node:child_process";
+import { cpSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { SmokeOutput } from "../fixtures/packages/smoke";
+
+const run = promisify(execFile);
+
+const ROOT_DIR = path.resolve(import.meta.dirname, "../..");
+/** Below temp/ of the repository, which git ignores */
+const WORK_DIR = path.join(ROOT_DIR, "temp", `packages-${process.pid}`);
+const ARCHIVES_DIR = path.join(WORK_DIR, "archives");
+const folders = globSync("packages/*/package.json", { cwd: ROOT_DIR }).map((file) => path.dirname(file));
+
+interface Manifest {
+	name: string;
+	version: string;
+	devDependencies?: Record<string, string>;
+	peerDependencies?: Record<string, string>;
+}
+
+function manifestOf(folder: string, root = ROOT_DIR): Manifest {
+	return JSON.parse(readFileSync(path.join(root, folder, "package.json"), "utf-8"));
+}
+
+/** The archive that `pnpm pack` writes for a package */
+function archiveOf(folder: string): string {
+	const { name, version } = manifestOf(folder);
+	return path.join(ARCHIVES_DIR, `${name.replace("@", "").replace("/", "-")}-${version}.tgz`);
+}
+
+/** Runs a command of a development dependency, or pnpm itself; an error has the output of the command */
+async function runIn(cwd: string, command: string, ...args: string[]): Promise<string> {
+	const bin = command === "pnpm" ? command : path.join(ROOT_DIR, "node_modules/.bin", command);
+	try {
+		return (await run(bin, args, { cwd, maxBuffer: 64 * 1024 * 1024 })).stdout;
+	} catch (error) {
+		if (!(error instanceof Error && "stdout" in error && "stderr" in error)) throw error;
+		throw new Error(`${command} ${args.join(" ")} failed:\n${error.stdout}\n${error.stderr}`);
+	}
+}
+
+/** A project that has the archives installed */
+async function createProject(name: string, type: "module" | "commonjs", archives: string[]): Promise<string> {
+	const dir = path.join(WORK_DIR, name);
+	mkdirSync(dir, { recursive: true });
+	const dependencies = {
+		"@types/node": manifestOf(".").devDependencies?.["@types/node"],
+		...Object.fromEntries(folders.map((folder, index) => [manifestOf(folder).name, `file:${archives[index]}`])),
+	};
+	writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, private: true, type, dependencies }));
+	writeFileSync(
+		path.join(dir, "tsconfig.json"),
+		JSON.stringify({
+			compilerOptions: {
+				target: "es2024",
+				module: "NodeNext",
+				strict: true,
+				sourceMap: false,
+				types: ["node"],
+			},
+			files: ["smoke.ts"],
+		})
+	);
+	cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/smoke.ts"), path.join(dir, "smoke.ts"));
+	await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
+	return dir;
+}
+
+async function runSmoke(dir: string): Promise<SmokeOutput> {
+	const { stdout } = await run(process.execPath, ["smoke.js"], { cwd: dir, timeout: 30_000 });
+	return JSON.parse(stdout);
+}
+
+beforeAll(async () => {
+	mkdirSync(ARCHIVES_DIR, { recursive: true });
+	await runIn(ROOT_DIR, "pnpm", "build");
+	await runIn(ROOT_DIR, "pnpm", "--recursive", "--filter", "./packages/*", "pack", "--pack-destination", ARCHIVES_DIR);
+}, 180_000);
+
+afterAll(() => rmSync(WORK_DIR, { recursive: true, force: true }));
+
+describe("Packed packages", () => {
+	it.each(folders)("T-PKG-01: publint and attw find nothing in %s", { timeout: 60_000 }, async (folder) => {
+		await runIn(ROOT_DIR, "publint", "run", archiveOf(folder), "--strict");
+		await runIn(ROOT_DIR, "attw", archiveOf(folder));
+	});
+
+	it.each(["module", "commonjs"] as const)("T-PKG-02: compile and run in a project of type %s", {
+		timeout: 180_000,
+	}, async (type) => {
+		const dir = await createProject(type, type, folders.map(archiveOf));
+		await runIn(dir, "tsc");
+		const output = await runSmoke(dir);
+
+		expect(output).toMatchObject({ missing: [] });
+		expect(output.http).toBeUndefined();
+		expect(output.ws).toBeUndefined();
+		// T-PKG-04: without helpers of the compiler between the handler and its caller
+		const frames = output.stack.filter((line) => line.startsWith("    at "));
+		expect(frames.slice(0, 5).join("\n")).toContain(path.join(dir, "smoke.js"));
+		// The bundler must not rename classes: errors have their names
+		expect(output.stack.join("\n")).toContain('of Server "server"');
+		expect(await runIn(dir, "pnpm", "exec", "testurio", "--version")).toBe(`${manifestOf("packages/cli").version}\n`);
+		// Without Biome, which only the repository has
+		cpSync(path.join(ROOT_DIR, "tests/fixtures/petstore.yaml"), path.join(dir, "petstore.yaml"));
+		await runIn(dir, "pnpm", "exec", "testurio", "generate", "petstore.yaml");
+		expect(readFileSync(path.join(dir, "petstore.schema.ts"), "utf-8")).toContain("z.object(");
+	});
+
+	it("T-PKG-02: a package without its dist fails", { timeout: 180_000 }, async () => {
+		const broken = path.join(WORK_DIR, "broken-core");
+		mkdirSync(broken, { recursive: true });
+		writeFileSync(path.join(broken, "package.json"), JSON.stringify({ ...manifestOf("packages/core"), files: [] }));
+		await runIn(broken, "pnpm", "--ignore-workspace", "pack", "--out", "broken.tgz");
+
+		const archives = folders.map((folder) =>
+			folder === "packages/core" ? path.join(broken, "broken.tgz") : archiveOf(folder)
+		);
+		const dir = await createProject("without-dist", "module", archives);
+		await expect(runIn(dir, "tsc")).rejects.toThrow("Cannot find module 'testurio'");
+		await expect(runSmoke(dir)).rejects.toThrow("ERR_MODULE_NOT_FOUND");
+		await expect(runIn(ROOT_DIR, "publint", "run", archives[folders.indexOf("packages/core")])).rejects.toThrow(
+			"does not exist"
+		);
+	});
+
+	it("T-PKG-04: the build has no helpers for async functions and class fields", () => {
+		const files = globSync("packages/*/dist/*.{js,mjs}", { cwd: ROOT_DIR });
+		expect(new Set(files.map((file) => file.split(path.sep)[1])).size).toBe(folders.length);
+		const compiledDown = files.filter((file) =>
+			/\b__(?:async|awaiter|generator|publicField)\b/.test(readFileSync(path.join(ROOT_DIR, file), "utf-8"))
+		);
+		expect(compiledDown).toEqual([]);
+	});
+});
+
+describe("Release script", () => {
+	const VERSION = "0.9.0";
+	const copy = path.join(WORK_DIR, "release");
+	const files = ["package.json", ...folders.map((folder) => path.join(folder, "package.json"))];
+	const texts = () => files.map((file) => readFileSync(path.join(copy, file), "utf-8"));
+	const release = (...args: string[]) =>
+		run(process.execPath, [path.join(ROOT_DIR, "scripts/release.mjs"), ...args], { cwd: copy });
+
+	beforeAll(() => {
+		for (const file of [...files, "pnpm-workspace.yaml", "README.md", "packages/core/README.md"]) {
+			cpSync(path.join(ROOT_DIR, file), path.join(copy, file));
+		}
+	});
+
+	it("T-PKG-05: a dry run lists all packages and changes nothing", async () => {
+		const before = texts();
+		const { stdout } = await release(VERSION, "--dry-run");
+
+		for (const { name, version } of folders.map((folder) => manifestOf(folder))) {
+			expect(stdout).toContain(`\n${name}: ${version} → ${VERSION}\n`);
+		}
+		expect(texts()).toEqual(before);
+	});
+
+	it("T-PKG-05: sets the version everywhere, and a second run changes nothing", { timeout: 60_000 }, async () => {
+		writeFileSync(path.join(copy, "README.md"), "# New text\n");
+		await release(VERSION);
+
+		const after = texts();
+		expect(after.map((text) => JSON.parse(text).version)).toEqual(files.map(() => VERSION));
+		expect(readFileSync(path.join(copy, "packages/core/README.md"), "utf-8")).toBe("# New text\n");
+		await release(VERSION);
+		expect(texts()).toEqual(after);
+
+		// pnpm replaces the peer range when it packs
+		await runIn(copy, "pnpm", "install", "--offline", "--ignore-scripts");
+		const others = folders.filter((folder) => folder !== "packages/core");
+		for (const folder of others) {
+			await runIn(path.join(copy, folder), "pnpm", "pack", "--out", "packed.tgz");
+			await run("tar", ["xzf", "packed.tgz"], { cwd: path.join(copy, folder) });
+			expect(manifestOf(path.join(folder, "package"), copy)).toMatchObject({
+				version: VERSION,
+				peerDependencies: { testurio: `^${VERSION}` },
+			});
+		}
+	});
+
+	it.each([
+		[[]],
+		[["minor"]],
+		[["0.9"]],
+		[["0.9.0", "0.9.1"]],
+		[["0.9.0", "--publish"]],
+	])("T-PKG-05: refuses the arguments %j", async (args) => {
+		const before = texts();
+		await expect(release(...args)).rejects.toThrow();
+		expect(texts()).toEqual(before);
+	});
+});

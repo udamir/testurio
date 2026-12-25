@@ -154,14 +154,16 @@ function random(seed: number): (limit: number) => number {
 
 function indexedHook(id: number, type: string | undefined, testCaseId: string | undefined): Hook {
 	const step = { id: `step${id}` } as Step;
+	const isPrefix = type?.endsWith("/");
 	return {
 		id: `hook${id}`,
 		stepId: step.id,
 		step,
 		testCaseId,
 		persistent: testCaseId === undefined,
-		messageTypes: type === undefined ? undefined : [type],
-		isMatch: (value) => type === undefined || value === type,
+		messageTypes: type === undefined || isPrefix ? undefined : [type],
+		typePrefix: isPrefix ? type : undefined,
+		isMatch: (value) => type === undefined || (isPrefix ? String(value).startsWith(type) : value === type),
 	};
 }
 
@@ -176,14 +178,16 @@ describe("hook index", () => {
 			const index = new HookIndex();
 			let list: Hook[] = [];
 			for (let i = 0; i < size; i++) {
-				const type = next(10) === 0 ? undefined : `t${next(types)}`;
+				const name = `t${next(types)}`;
+				const type = [undefined, `GET /${name}/`, `GET /${name}/a/`, "GET /", `GET /${name}/a/1`][next(20)] ?? name;
 				const hook = indexedHook(i, type, next(10) === 0 ? undefined : `tc${next(testCases)}`);
 				index.add(hook);
 				list.push(hook);
 			}
 
 			for (let round = 0; round < 12; round++) {
-				const type = `t${next(types)}`;
+				const name = `t${next(types)}`;
+				const type = [name, `GET /${name}/1`, `GET /${name}/a/1`][next(3)];
 				const matching = (hooks: Iterable<Hook>) => [...hooks].filter((hook) => !hook.resolved && hook.isMatch(type));
 				expect(matching(index.candidates(type))).toEqual(matching(list));
 

@@ -1,0 +1,403 @@
+[
+	{
+		"title": "Empty HTTP scenario",
+		"bench": "scenario",
+		"cell": "empty x200",
+		"metric": "ms",
+		"kind": "time",
+		"unit": "ms",
+		"max": 10
+	},
+	{
+		"title": "Process exit after an HTTP scenario",
+		"bench": "scenario",
+		"cell": "exit http",
+		"metric": "exitMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 100
+	},
+	{
+		"title": "Process exit after a WebSocket scenario",
+		"bench": "scenario",
+		"cell": "exit ws",
+		"metric": "exitMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 100
+	},
+	{
+		"title": "Process exit after a TCP scenario",
+		"bench": "scenario",
+		"cell": "exit tcp",
+		"metric": "exitMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 100
+	},
+	{
+		"title": "Process exit after a gRPC unary scenario",
+		"bench": "scenario",
+		"cell": "exit grpc-unary",
+		"metric": "exitMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 100
+	},
+	{
+		"title": "Process exit after a gRPC stream scenario",
+		"bench": "scenario",
+		"cell": "exit grpc-stream",
+		"metric": "exitMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 100
+	},
+	{
+		"title": "1000 HTTP test cases one after another",
+		"bench": "scenario",
+		"cell": "sequential x1000",
+		"metric": "ms",
+		"kind": "time",
+		"unit": "ms",
+		"max": 400
+	},
+	{
+		"title": "1000 HTTP test cases one after another: failed",
+		"bench": "scenario",
+		"cell": "sequential x1000",
+		"metric": "failedCases",
+		"kind": "count",
+		"unit": "test cases",
+		"max": 0
+	},
+	{
+		"title": "4000 HTTP test cases in parallel",
+		"bench": "scenario",
+		"cell": "parallel x4000",
+		"metric": "ms",
+		"kind": "time",
+		"unit": "ms",
+		"max": 2000
+	},
+	{
+		"title": "4000 HTTP test cases in parallel: failed",
+		"bench": "scenario",
+		"cell": "parallel x4000",
+		"metric": "failedCases",
+		"kind": "count",
+		"unit": "test cases",
+		"max": 0
+	},
+	{
+		"title": "Stop of 10 idle HTTP servers",
+		"bench": "scenario",
+		"cell": "stop x10",
+		"metric": "ms",
+		"kind": "time",
+		"unit": "ms",
+		"max": 20
+	},
+	{
+		"title": "Connections for 200 parallel requests with a limit of 4",
+		"bench": "http",
+		"cell": "200 parallel, limit 4",
+		"metric": "sockets",
+		"kind": "count",
+		"unit": "connections",
+		"max": 4
+	},
+	{
+		"title": "200 parallel requests with a limit of 4: failed",
+		"bench": "http",
+		"cell": "200 parallel, limit 4",
+		"metric": "failedCases",
+		"kind": "count",
+		"unit": "test cases",
+		"max": 0
+	},
+	{
+		"title": "100 restarts on one port, 6 processes at once: failed",
+		"bench": "restart",
+		"cell": "100 restarts in 6 processes",
+		"metric": "failedScenarios",
+		"kind": "count",
+		"unit": "scenarios",
+		"max": 0
+	},
+	{
+		"title": "gRPC stream, time for 100,000 messages against 10,000",
+		"bench": "streams",
+		"cell": "grpc 100 B x100000",
+		"relativeTo": "grpc 100 B x10000",
+		"metric": "ms",
+		"kind": "ratio",
+		"unit": "times",
+		"max": 15
+	},
+	{
+		"title": "TCP with delimiter, time for a message of 40 MB against 10 MB",
+		"bench": "streams",
+		"cell": "tcp delimiter 40000000 B x1",
+		"relativeTo": "tcp delimiter 10000000 B x1",
+		"metric": "ms",
+		"kind": "ratio",
+		"unit": "times",
+		"max": 6
+	},
+	{
+		"title": "TCP with length field, time for a message of 40 MB against 10 MB",
+		"bench": "streams",
+		"cell": "tcp length 40000000 B x1",
+		"relativeTo": "tcp length 10000000 B x1",
+		"metric": "ms",
+		"kind": "ratio",
+		"unit": "times",
+		"max": 6
+	},
+	{
+		"title": "WebSocket stream, 1 KB messages",
+		"bench": "streams",
+		"cell": "ws 1000 B x50000",
+		"metric": "perSecond",
+		"kind": "rate",
+		"unit": "messages/s",
+		"baseline": 255215,
+		"cpu": "Apple M5 Pro"
+	},
+	{
+		"title": "WebSocket stream, 100 KB messages",
+		"bench": "streams",
+		"cell": "ws 100000 B x500",
+		"metric": "perSecond",
+		"kind": "rate",
+		"unit": "messages/s",
+		"baseline": 5057,
+		"cpu": "Apple M5 Pro"
+	},
+	{
+		"title": "Memory for 100 MB over TCP without a delimiter, with a limit of 1 MB",
+		"bench": "streams",
+		"cell": "tcp without delimiter",
+		"metric": "growthMb",
+		"kind": "memory",
+		"unit": "MB",
+		"max": 20
+	},
+	{
+		"title": "Start of the second gRPC client of one protocol",
+		"bench": "grpc",
+		"cell": "start",
+		"metric": "secondClientMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 5
+	},
+	{
+		"title": "Choice among 1000 HTTP hooks with literal paths",
+		"bench": "hooks",
+		"cell": "path, 1000 hooks",
+		"metric": "matchUs",
+		"kind": "time",
+		"unit": "µs",
+		"max": 10
+	},
+	{
+		"title": "Choice among 1000 HTTP hooks with path parameters",
+		"bench": "hooks",
+		"cell": "template, 1000 hooks",
+		"metric": "matchUs",
+		"kind": "time",
+		"unit": "µs",
+		"max": 10
+	},
+	{
+		"title": "Choice among 1000 message hooks",
+		"bench": "hooks",
+		"cell": "message, 1000 hooks",
+		"metric": "matchUs",
+		"kind": "time",
+		"unit": "µs",
+		"max": 10
+	},
+	{
+		"title": "4000 WebSocket steps in 100 parallel test cases",
+		"bench": "hooks",
+		"cell": "ws, 100 cases x40 steps",
+		"metric": "ms",
+		"kind": "time",
+		"unit": "ms",
+		"max": 400
+	},
+	{
+		"title": "4000 pairs of hooked and awaited WebSocket messages in one test case",
+		"bench": "hooks",
+		"cell": "ws, 1 cases x16000 steps",
+		"metric": "ms",
+		"kind": "time",
+		"unit": "ms",
+		"max": 400
+	},
+	{
+		"title": "Declaration of assert(), with the note of its place",
+		"bench": "hooks",
+		"cell": "assert()",
+		"metric": "declareUs",
+		"kind": "time",
+		"unit": "µs",
+		"max": 5
+	},
+	{
+		"title": "Stacks formatted for assertions that pass",
+		"bench": "hooks",
+		"cell": "assert()",
+		"metric": "formattedStacks",
+		"kind": "count",
+		"unit": "stacks",
+		"max": 0
+	},
+	{
+		"title": "Import of core",
+		"bench": "startup",
+		"cell": "import core",
+		"metric": "importMs",
+		"kind": "time",
+		"unit": "ms",
+		"max": 50
+	},
+	{
+		"title": "500 HTTP scenarios: memory growth per scenario",
+		"bench": "leak",
+		"cell": "http, 500 scenarios x1",
+		"metric": "growthKb",
+		"kind": "memory",
+		"unit": "KB",
+		"max": 5
+	},
+	{
+		"title": "500 WebSocket scenarios: memory growth per scenario",
+		"bench": "leak",
+		"cell": "ws, 500 scenarios x1",
+		"metric": "growthKb",
+		"kind": "memory",
+		"unit": "KB",
+		"max": 5
+	},
+	{
+		"title": "500 TCP scenarios: memory growth per scenario",
+		"bench": "leak",
+		"cell": "tcp, 500 scenarios x1",
+		"metric": "growthKb",
+		"kind": "memory",
+		"unit": "KB",
+		"max": 5
+	},
+	{
+		"title": "500 gRPC unary scenarios: memory growth per scenario",
+		"bench": "leak",
+		"cell": "grpc-unary, 500 scenarios x1",
+		"metric": "growthKb",
+		"kind": "memory",
+		"unit": "KB",
+		"max": 5
+	},
+	{
+		"title": "500 gRPC stream scenarios: memory growth per scenario",
+		"bench": "leak",
+		"cell": "grpc-stream, 500 scenarios x1",
+		"metric": "growthKb",
+		"kind": "memory",
+		"unit": "KB",
+		"max": 5
+	},
+	{
+		"title": "500 HTTP scenarios: hooks left",
+		"bench": "leak",
+		"cell": "http, 500 scenarios x1",
+		"metric": "hooksLeft",
+		"kind": "count",
+		"unit": "hooks",
+		"max": 0
+	},
+	{
+		"title": "500 WebSocket scenarios: hooks left",
+		"bench": "leak",
+		"cell": "ws, 500 scenarios x1",
+		"metric": "hooksLeft",
+		"kind": "count",
+		"unit": "hooks",
+		"max": 0
+	},
+	{
+		"title": "500 TCP scenarios: hooks left",
+		"bench": "leak",
+		"cell": "tcp, 500 scenarios x1",
+		"metric": "hooksLeft",
+		"kind": "count",
+		"unit": "hooks",
+		"max": 0
+	},
+	{
+		"title": "500 gRPC unary scenarios: hooks left",
+		"bench": "leak",
+		"cell": "grpc-unary, 500 scenarios x1",
+		"metric": "hooksLeft",
+		"kind": "count",
+		"unit": "hooks",
+		"max": 0
+	},
+	{
+		"title": "500 gRPC stream scenarios: hooks left",
+		"bench": "leak",
+		"cell": "grpc-stream, 500 scenarios x1",
+		"metric": "hooksLeft",
+		"kind": "count",
+		"unit": "hooks",
+		"max": 0
+	},
+	{
+		"title": "500 HTTP scenarios: connections left",
+		"bench": "leak",
+		"cell": "http, 500 scenarios x1",
+		"metric": "socketsLeft",
+		"kind": "count",
+		"unit": "connections",
+		"max": 0
+	},
+	{
+		"title": "500 WebSocket scenarios: connections left",
+		"bench": "leak",
+		"cell": "ws, 500 scenarios x1",
+		"metric": "socketsLeft",
+		"kind": "count",
+		"unit": "connections",
+		"max": 0
+	},
+	{
+		"title": "500 TCP scenarios: connections left",
+		"bench": "leak",
+		"cell": "tcp, 500 scenarios x1",
+		"metric": "socketsLeft",
+		"kind": "count",
+		"unit": "connections",
+		"max": 0
+	},
+	{
+		"title": "500 gRPC unary scenarios: connections left",
+		"bench": "leak",
+		"cell": "grpc-unary, 500 scenarios x1",
+		"metric": "socketsLeft",
+		"kind": "count",
+		"unit": "connections",
+		"max": 0
+	},
+	{
+		"title": "500 gRPC stream scenarios: connections left",
+		"bench": "leak",
+		"cell": "grpc-stream, 500 scenarios x1",
+		"metric": "socketsLeft",
+		"kind": "count",
+		"unit": "connections",
+		"max": 0
+	}
+]
