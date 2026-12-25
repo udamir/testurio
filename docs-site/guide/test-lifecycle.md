@@ -190,8 +190,8 @@ if (!result.passed) {
 | What | Default | Change it with |
 |---|---|---|
 | Wait step, response step | 5 s | `.timeout(ms)` of the step |
-| HTTP request | 30 s | `timeout` of `HttpProtocol` |
-| gRPC unary call | none | `timeout` of `GrpcUnaryProtocol` |
+| HTTP request | 30 s | `timeout` of `HttpProtocol`, or in the data of the request |
+| gRPC unary call | none | `timeout` of `GrpcUnaryProtocol`, or in the data of the request |
 | Connection of WebSocket, TCP and gRPC streams | 5 s | `timeout` of the protocol |
 | `exec()` of a `DataSource` | none | `.timeout(ms)` of the step |
 | `retry()` | 5 s | `timeout` of `retry()` |

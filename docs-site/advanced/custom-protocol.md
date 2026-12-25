@@ -129,7 +129,7 @@ const add = testCase('adds two numbers', (test) => {
 | `unhandled` | No hook wanted the request. Send the answer that your protocol has for this, as HTTP does with `404` |
 
 - `request()` rejects when there is no response. If your protocol regards some answers as failures, as gRPC does with every status except `OK`, resolve with `{ ok: false, response, reason, code? }`.
-- `request()` ends when `options.signal` is aborted, and after `options.timeout` ms if it is set.
+- `request()` ends when `options.signal` is aborted, and after `options.timeout` ms if it is set. `timeout` in the data of a request is the limit that the user set for it.
 - `close()` and `stop()` resolve when nothing is open any more.
 
 ### Optional Methods
@@ -141,6 +141,8 @@ const add = testCase('adds two numbers', (test) => {
 | `needsRoute` | `true` when a server does not learn the names of the operations, so that a hook needs these options |
 | `checkRequest(request)`, `checkAnswer(answer)` | Find what is wrong with a request or an answer before it is sent |
 | `checkMessage(operation, direction, message)` | Throw for a message that cannot be sent, and return the fields that would be lost |
+| `noPathHint` | Set it when your protocol has no use for `path` of an address. Such a path is then refused, with this text as the hint |
+| `requestForSchema(operation, request)`, `requestFromSchema(operation, result, request)` | The form in which a schema describes a request, and the way back after `.validate()` |
 | `describeFailure(response)` | Text of an answer that is a failure and that no schema describes |
 
 ## Connections

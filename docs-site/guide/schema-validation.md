@@ -30,6 +30,8 @@ const client = new Client('api', {
 });
 ```
 
+A path with parameters is a template, `path: z.literal('/users/{id}')`. Every path that fits it is valid, such as `/users/1`.
+
 The other protocols work in the same way. Protocols with connections have `clientMessages` and `serverMessages`:
 
 ```typescript

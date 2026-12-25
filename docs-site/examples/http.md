@@ -135,7 +135,7 @@ const slow = testCase('slow answer', (test) => {
 const answered = await scenario.run(slow);
 ```
 
-A client waits up to 30 s for a response. Change it with `new HttpProtocol({ timeout: 2000 })`.
+A client waits up to 30 s for a response. Change it with `new HttpProtocol({ timeout: 2000 })`, or for one request with `timeout` in its data.
 
 ## Polling Until Ready
 

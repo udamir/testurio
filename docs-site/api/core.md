@@ -168,7 +168,7 @@ const typed = new HttpProtocol<UserApi>();
 const validated = new HttpProtocol({
   schema: {
     getUser: {
-      request: z.object({ method: z.literal('GET'), path: z.string() }),
+      request: z.object({ method: z.literal('GET'), path: z.literal('/users/{id}') }),
       response: z.object({ code: z.literal(200), body: z.object({ id: z.number(), name: z.string() }) }),
     },
   },
@@ -181,7 +181,9 @@ const validated = new HttpProtocol({
 | `timeout` | `30000` | Limit for a request with its complete response in ms. `0`: no limit |
 | `maxConnections` | `128` | Limit for the open connections of one client |
 
-A request is `{ method, path, headers?, query?, body? }`, a response `{ code, headers?, body? }`. A handler of a server also gets `params`, the values of the `{name}` parts of the path, and `query` as an object.
+A request is `{ method, path, headers?, query?, body?, timeout? }`, a response `{ code, headers?, body? }`. A handler of a server also gets `params`, the values of the `{name}` parts of the path, and `query` as an object. `timeout` is the limit for this one request, see [Type Safety](/guide/type-safety#timeout-of-one-request).
+
+The address is `{ host, port }`. A `path` in it is refused, because paths belong in the requests and routes.
 
 ## TLS
 
