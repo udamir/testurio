@@ -11,7 +11,6 @@
 - HTTP/1.1 only.
 - Redirects are returned, not followed.
 - Compressed bodies are not decoded. Without your own `Accept-Encoding` header servers normally send none.
-
 - An address has no base path. Write the whole path in the requests and routes.
 - A path template is recognised in a schema object with one literal, `z.object({ path: z.literal('/users/{id}') })`, but not inside a `z.union()`.
 - A request schema that refuses unknown fields, such as `z.strictObject()`, also refuses the `timeout` of a request. Add `timeout: z.number().optional()` to it. This also applies to gRPC.
