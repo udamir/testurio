@@ -215,25 +215,25 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			testCaseId: step.testCaseId,
 			isMatch,
 			messageTypes: isMatch.messageTypes,
+			typePrefix: isMatch.typePrefix,
+			answerKey: this.exclusiveHooks && step.testCaseId !== undefined ? answerKey(step) : undefined,
 			step: step,
 			persistent: step.testCaseId === undefined,
 			pending: withPending ? createDeferred() : undefined,
 		};
-		if (this.exclusiveHooks) this.checkOverlap(hook);
+		this.checkOverlap(hook);
 		this.hooks.add(hook);
 		return hook;
 	}
 
 	/** Two test cases that answer every message of one type can never run in parallel */
 	private checkOverlap(hook: Hook): void {
-		const key = answerKey(hook.step);
-		if (key === undefined || hook.testCaseId === undefined) return;
-		for (const other of this.hooks) {
-			if (other.persistent || other.testCaseId === hook.testCaseId || answerKey(other.step) !== key) continue;
-			const error = this.overlapError(other, hook, stepOperation(hook.step));
-			this.trackUnhandledError(error, other.testCaseId);
-			throw error;
-		}
+		// All hooks with one key belong to one test case, because the others are refused here
+		const other = hook.answerKey === undefined ? undefined : this.hooks.byAnswerKey(hook.answerKey);
+		if (!other || other.testCaseId === hook.testCaseId) return;
+		const error = this.overlapError(other, hook, stepOperation(hook.step));
+		this.trackUnhandledError(error, other.testCaseId);
+		throw error;
 	}
 
 	private overlapError(first: Hook, second: Hook, operation: string | undefined): UsageError {

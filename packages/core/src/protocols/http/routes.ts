@@ -108,7 +108,8 @@ function literalMatcher(method: string, path: string): MessageMatcher<HttpReques
  * The matcher of a hook. It writes the path parameters into the request that it accepts, so a route
  * lives exactly as long as its hook, and hooks with different names for a parameter all get theirs.
  *
- * Its `messageTypes` tell which requests a path without parameters can match, see `requestType()`.
+ * Its `messageTypes` tell which requests a path without parameters can match, see `requestType()`. With
+ * parameters `typePrefix` has the segments before the first one.
  */
 export function createRouteMatcher(operation: string, route: Route): MessageMatcher<HttpRequest> {
 	const { path } = route;
@@ -123,13 +124,16 @@ export function createRouteMatcher(operation: string, route: Route): MessageMatc
 		const tokens = templateTokens(path);
 		if (!tokens.some(({ type }) => type === "param")) return literalMatcher(method, path);
 		const find = compileTokens(tokens);
-		return (_, request) => {
+		const isMatch = (_: string, request: HttpRequest) => {
 			// Nobody can tell what a path with a broken encoding means
 			if (request.method.toUpperCase() !== method || normalPath(request.path) === undefined) return false;
 			const params = find(request.path);
 			if (params) request.params = { ...request.params, ...params };
 			return params !== undefined;
 		};
+		const [start] = tokens;
+		const text = start.type === "text" ? start.value : "/";
+		return Object.assign(isMatch, { typePrefix: `${method} ${text.slice(0, text.lastIndexOf("/") + 1)}` });
 	} catch (cause) {
 		throw invalid(cause);
 	}

@@ -9,7 +9,7 @@ import { z } from "zod";
 import { compilePath, requestType } from "../../packages/core/src/protocols/http/routes";
 import { call, HOST, startServer } from "../helpers/http-peers";
 
-type RouteMatcher = MessageMatcher<HttpRequest> & { messageTypes?: string[] };
+type RouteMatcher = MessageMatcher<HttpRequest> & { messageTypes?: string[]; typePrefix?: string };
 
 function matcherOf(method: string, path: string): RouteMatcher {
 	const matcher = new HttpProtocol().createMessageTypeMatcher("op", { method, path });
@@ -117,6 +117,21 @@ describe("routes and hooks", () => {
 		const matcher = matcherOf("GET", "/café");
 		expect(matcher.messageTypes).toEqual([requestType({ method: "GET", path: "/caf%C3%A9" })]);
 		expect(matcherOf("GET", "/a/{id}").messageTypes).toBeUndefined();
+	});
+
+	it.each([
+		["/users/{id}", "/users/42", "GET /users/"],
+		["/{id}", "/42", "GET /"],
+		["/files/v-{name}.json", "/files/v-1.json", "GET /files/"],
+		["/a/{x}/b/{y}", "/a/1/b/2", "GET /a/"],
+		["/café/{id}", "/caf%c3%a9/1", "GET /caf%C3%A9/"],
+		["/a b/{id}", "/a%20b/x%2Fy", "GET /a%20b/"],
+	])("T-HTS-15: %s is found by the segments before its first parameter", (template, path, prefix) => {
+		const request: HttpRequest = { method: "GET", path };
+		const matcher = matcherOf("get", template);
+		expect(matcher("", request)).toBe(true);
+		expect(matcher.typePrefix).toBe(prefix);
+		expect(requestType(request).startsWith(prefix)).toBe(true);
 	});
 
 	it("T-HTS-15: 100 scenarios leave nothing on their protocol object", async () => {

@@ -72,6 +72,12 @@ export interface Hook {
 	/** Message types that the hook can match; undefined = every message has to be tried */
 	messageTypes?: readonly string[];
 
+	/** How all types begin that the hook can match, when `messageTypes` is not known */
+	typePrefix?: string;
+
+	/** Set for a mock that answers every message of a kind, see `answerKey()` */
+	answerKey?: string;
+
 	/** Position in the order of declaration, set by the index */
 	order?: number;
 

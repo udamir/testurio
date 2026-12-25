@@ -7,6 +7,8 @@ import type { Hook } from "./hook.types";
 export type HookMatcher = ((message: unknown) => boolean) & {
 	/** The only message types that the matcher can accept; without them it is asked for every message */
 	messageTypes?: readonly string[];
+	/** Without `messageTypes`: how all types begin that the matcher can accept. It ends with a slash. */
+	typePrefix?: string;
 };
 
 /** Tell the index which message types a matcher can accept */
@@ -30,7 +32,11 @@ export class HookIndex implements Iterable<Hook> {
 	private readonly steps = new Map<string, Hook>();
 	private readonly testCases = new Map<string | undefined, HookSet>();
 	private readonly types = new Map<string, HookSet>();
-	/** Hooks with a function as type, or with a route */
+	/** Hooks with a route: `GET /users/` for `GET /users/{id}` */
+	private readonly prefixes = new Map<string, HookSet>();
+	/** Hooks that answer all messages of a kind, by their `answerKey` */
+	private readonly answers = new Map<string, HookSet>();
+	/** Hooks with a function as type */
 	private readonly anyType: HookSet = new Set();
 
 	[Symbol.iterator](): IterableIterator<Hook> {
@@ -43,8 +49,10 @@ export class HookIndex implements Iterable<Hook> {
 		this.ids.set(hook.id, hook);
 		if (!this.steps.has(hook.stepId)) this.steps.set(hook.stepId, hook);
 		addTo(this.testCases, hook.testCaseId, hook);
-		if (!hook.messageTypes) this.anyType.add(hook);
-		for (const type of hook.messageTypes ?? []) addTo(this.types, type, hook);
+		if (hook.answerKey !== undefined) addTo(this.answers, hook.answerKey, hook);
+		if (hook.messageTypes) for (const type of hook.messageTypes) addTo(this.types, type, hook);
+		else if (hook.typePrefix !== undefined) addTo(this.prefixes, hook.typePrefix, hook);
+		else this.anyType.add(hook);
 	}
 
 	byId(id: string): Hook | undefined {
@@ -53,6 +61,11 @@ export class HookIndex implements Iterable<Hook> {
 
 	byStepId(stepId: string): Hook | undefined {
 		return this.steps.get(stepId);
+	}
+
+	/** The first hook that answers the same messages */
+	byAnswerKey(key: string): Hook | undefined {
+		return this.answers.get(key)?.values().next().value;
 	}
 
 	/** Test cases with hooks; undefined stands for init() */
@@ -71,8 +84,21 @@ export class HookIndex implements Iterable<Hook> {
 			return this.merge(this.testCases.get(testCaseId) ?? NONE, this.testCases.get(undefined) ?? NONE);
 		}
 		if (type === undefined) return this.active;
-		const typed = this.types.get(type);
-		return typed ? this.merge(typed, this.anyType) : this.anyType;
+		let hooks: Iterable<Hook> = this.anyType;
+		for (const set of [this.types.get(type), ...this.withPrefixOf(type)]) {
+			if (set) hooks = this.merge(set, hooks);
+		}
+		return hooks;
+	}
+
+	private withPrefixOf(type: string): HookSet[] {
+		const found: HookSet[] = [];
+		if (this.prefixes.size === 0) return found;
+		for (let end = type.indexOf("/"); end !== -1; end = type.indexOf("/", end + 1)) {
+			const hooks = this.prefixes.get(type.slice(0, end + 1));
+			if (hooks) found.push(hooks);
+		}
+		return found;
 	}
 
 	/** Take a hook out of matching, but keep it for its step, which still has to read how it ended */
@@ -80,6 +106,8 @@ export class HookIndex implements Iterable<Hook> {
 		this.active.delete(hook);
 		this.anyType.delete(hook);
 		for (const type of hook.messageTypes ?? []) removeFrom(this.types, type, hook);
+		if (hook.typePrefix !== undefined) removeFrom(this.prefixes, hook.typePrefix, hook);
+		if (hook.answerKey !== undefined) removeFrom(this.answers, hook.answerKey, hook);
 	}
 
 	remove(hook: Hook): void {
@@ -96,13 +124,13 @@ export class HookIndex implements Iterable<Hook> {
 	}
 
 	clear(): void {
-		for (const map of [this.ids, this.steps, this.testCases, this.types]) map.clear();
+		for (const map of [this.ids, this.steps, this.testCases, this.types, this.prefixes, this.answers]) map.clear();
 		this.active.clear();
 		this.anyType.clear();
 	}
 
-	private *merge(first: ReadonlySet<Hook>, second: ReadonlySet<Hook>): Generator<Hook> {
-		const [a, b] = [first.values(), second.values()];
+	private *merge(first: Iterable<Hook>, second: Iterable<Hook>): Generator<Hook> {
+		const [a, b] = [first[Symbol.iterator](), second[Symbol.iterator]()];
 		let [nextA, nextB] = [a.next(), b.next()];
 		while (!nextA.done || !nextB.done) {
 			const takeA = nextB.done || (!nextA.done && (nextA.value.order ?? 0) < (nextB.value.order ?? 0));

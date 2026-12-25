@@ -43,7 +43,7 @@ export function routeOf(
 	protocol: ISyncProtocol,
 	{ messageType, options }: ServerHookParams,
 	place: ErrorDetails = {}
-): string | (MessageMatcher<unknown> & { messageTypes?: readonly string[] }) {
+): string | (MessageMatcher<unknown> & Pick<HookMatcher, "messageTypes" | "typePrefix">) {
 	try {
 		return protocol.createMessageTypeMatcher?.(messageType, options) ?? messageType;
 	} catch (error) {
@@ -63,5 +63,8 @@ export function createRequestMatcher(protocol: ISyncProtocol, step: Step): HookM
 		return params.matcher ? params.matcher(request) : true;
 	};
 	const types = typeof route === "string" ? [route] : route.messageTypes;
-	return types ? typedMatcher(wantsResponse ? types.map(responseType) : types, isMatch) : isMatch;
+	if (types) return typedMatcher(wantsResponse ? types.map(responseType) : types, isMatch);
+	const prefix = typeof route === "string" ? undefined : route.typePrefix;
+	if (prefix === undefined) return isMatch;
+	return Object.assign(isMatch, { typePrefix: wantsResponse ? responseType(prefix) : prefix });
 }
