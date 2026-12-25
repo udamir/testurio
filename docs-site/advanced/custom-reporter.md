@@ -80,7 +80,7 @@ Name a package `testurio-reporter-*` and make `testurio` a peer dependency:
 ```json
 {
   "peerDependencies": {
-    "testurio": "^1.0.0"
+    "testurio": "^0.9.0"
   }
 }
 ```

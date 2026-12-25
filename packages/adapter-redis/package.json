@@ -1,6 +1,6 @@
 {
   "name": "@testurio/adapter-redis",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Redis adapter for testurio DataSource",
   "keywords": [
     "testurio",

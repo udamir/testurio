@@ -1,6 +1,6 @@
 {
   "name": "@testurio/cli",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "CLI for Testurio - Generate type-safe schemas from OpenAPI and gRPC specs",
   "keywords": [
     "testurio",

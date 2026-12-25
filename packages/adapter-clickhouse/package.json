@@ -1,6 +1,6 @@
 {
   "name": "@testurio/adapter-clickhouse",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "ClickHouse adapter for Testurio DataSource",
   "keywords": [
     "testurio",

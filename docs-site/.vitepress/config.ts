@@ -67,7 +67,7 @@ export default defineConfig({
         {
           text: 'Migration',
           items: [
-            { text: 'To 1.0', link: '/migration/1.0' },
+            { text: 'To 0.9', link: '/migration/0.9' },
             { text: 'gRPC Message Shape', link: '/migration/grpc-message-shape' },
             { text: 'Subscriber per Test Case', link: '/migration/subscriber-per-test-case' },
           ]

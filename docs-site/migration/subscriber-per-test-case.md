@@ -65,7 +65,7 @@ const tc = testCase('subscribes later', (test) => {
 });
 ```
 
-An empty list is an error since 1.0. Before, it meant all topics.
+An empty list is an error since 0.9. Before, it meant all topics.
 
 ## Hooks in `init()`
 
