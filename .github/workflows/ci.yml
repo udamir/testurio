@@ -56,6 +56,11 @@ jobs:
       - name: Package tests
         run: pnpm test:packages
 
+      # Shows which limits are missed, but does not fail the job
+      - name: Benchmarks (report only)
+        continue-on-error: true
+        run: pnpm bench:short
+
       # Starts Docker containers (Kafka, RabbitMQ, Redis, databases) through testcontainers
       - name: Integration tests
         run: pnpm test:integration
