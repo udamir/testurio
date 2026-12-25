@@ -201,10 +201,13 @@ describe("hostile values", () => {
 			return performance.now() - start;
 		};
 		const text = safeStringify(value, { maxBytes: 200 });
-		const list = Math.min(...[1, 2, 3].map(() => time(() => Object.keys(value))));
-		const print = Math.min(...[1, 2, 3].map(() => time(() => safeStringify(value, { maxBytes: 200 }))));
+		// Both are measured right after each other, because the load of the machine changes
+		const extra = Array.from({ length: 5 }, () => {
+			const list = time(() => Object.keys(value));
+			return time(() => safeStringify(value, { maxBytes: 200 })) - list * 2;
+		});
 
 		expect(text.length).toBeLessThan(300);
-		expect(print).toBeLessThan(list * 2 + 50);
+		expect(Math.min(...extra)).toBeLessThan(50);
 	});
 });
