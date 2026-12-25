@@ -52,6 +52,10 @@ jobs:
       - name: Unit tests
         run: pnpm test:unit
 
+      # Installs the packed packages in new projects, with this version of Node
+      - name: Package tests
+        run: pnpm test:packages
+
       # Starts Docker containers (Kafka, RabbitMQ, Redis, databases) through testcontainers
       - name: Integration tests
         run: pnpm test:integration
