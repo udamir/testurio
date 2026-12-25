@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cosmiconfig } from "cosmiconfig";
-import { configError, errorText, inputError } from "../errors.js";
+import { CliError, configError, errorText, inputError } from "../errors.js";
 import { type Config, configSchema, SUPPORTED_EXTENSIONS } from "./schema.js";
+import { loadTypeScript } from "./ts-loader.js";
 
 const MODULE_NAME = "testurio";
 
@@ -17,12 +18,14 @@ export async function loadConfig(configPath?: string): Promise<{ config: Config;
 			`${MODULE_NAME}.config.yaml`,
 			`${MODULE_NAME}.config.yml`,
 		],
+		loaders: { ".ts": loadTypeScript },
 	});
 
 	if (configPath && !fs.existsSync(configPath)) throw configError(configPath, "Config file not found");
 
 	const result = await (configPath ? explorer.load(path.resolve(configPath)) : explorer.search()).catch(
 		(error: unknown) => {
+			if (error instanceof CliError) throw error;
 			throw configError(filepathOf(error) ?? configPath ?? process.cwd(), errorText(error), [], error);
 		}
 	);

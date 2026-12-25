@@ -113,6 +113,31 @@ describe("Packed packages", () => {
 		expect(readFileSync(path.join(dir, "petstore.schema.ts"), "utf-8")).toContain("z.object(");
 	});
 
+	it.each(["module", "commonjs"] as const)("T-PKG-11: the command works in a project of type %s with TypeScript 7", {
+		timeout: 180_000,
+	}, async (type) => {
+		const dir = path.join(WORK_DIR, `typescript-7-${type}`);
+		const dependencies = {
+			typescript: "7.1.2",
+			testurio: `file:${archiveOf("packages/core")}`,
+			"@testurio/cli": `file:${archiveOf("packages/cli")}`,
+		};
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ts7", private: true, type, dependencies }));
+		await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
+		cpSync(path.join(ROOT_DIR, "tests/fixtures/petstore.yaml"), path.join(dir, "api/openapi.yaml"));
+		cpSync(path.join(ROOT_DIR, "tests/fixtures/chat-service.proto"), path.join(dir, "proto/service.proto"));
+
+		// The inputs are those of the config that init creates
+		await runIn(dir, "pnpm", "exec", "testurio", "init");
+		await runIn(dir, "pnpm", "exec", "testurio", "generate");
+		expect(readFileSync(path.join(dir, "api/openapi.schema.ts"), "utf-8")).toContain("z.object(");
+		expect(readFileSync(path.join(dir, "proto/service.schema.ts"), "utf-8")).toContain("z.object(");
+
+		writeFileSync(path.join(dir, "testurio.config.ts"), "enum A { B }\nexport default { generate: A.B };\n");
+		await expect(runIn(dir, "pnpm", "exec", "testurio", "generate")).rejects.toThrow("install TypeScript 5 or 6");
+	});
+
 	it("T-PKG-02: a package without its dist fails", { timeout: 180_000 }, async () => {
 		const broken = path.join(WORK_DIR, "broken-core");
 		mkdirSync(broken, { recursive: true });
