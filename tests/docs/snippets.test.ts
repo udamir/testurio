@@ -9,8 +9,6 @@ import { describe, expect, it } from "vitest";
 import { blocksOf, compile, documentationPages, modulesOf, ROOT_DIR, readPage } from "./snippets";
 
 const pages = documentationPages();
-/** The installation page is checked with the installed packages */
-const pagesWithExamples = pages.filter((page) => page !== "docs-site/getting-started/installation.md");
 /** Pages that show how a test was written before */
 const isHistory = (page: string) => page.startsWith("docs-site/migration/") || page === "docs-site/changelog.md";
 
@@ -19,7 +17,7 @@ const FRAGMENTS = 3;
 
 describe("examples of the documentation", () => {
 	it("T-PKG-06: compile against the packages", () => {
-		expect(compile(pagesWithExamples.flatMap((page) => modulesOf(page)))).toEqual([]);
+		expect(compile(pages.flatMap((page) => modulesOf(page)))).toEqual([]);
 	}, 120_000);
 
 	it("T-PKG-06: a wrong option name is an error with its page and line", () => {
