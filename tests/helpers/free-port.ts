@@ -16,7 +16,22 @@ const run = process.ppid % RUNS;
 const file = Number(process.env.VITEST_POOL_ID ?? process.pid) % BLOCKS_PER_RUN;
 const blockStart = FIRST_PORT + (run * BLOCKS_PER_RUN + file) * BLOCK_SIZE;
 
+let nextPort = blockStart;
+let last: Promise<unknown> = Promise.resolve();
+
 /** Returns a port that nothing listens on, a different one on every call. */
 export function getFreePort(): Promise<number> {
-	return getPort({ port: portNumbers(blockStart, blockStart + BLOCK_SIZE - 1) });
+	// To check a port, get-port listens on it for a moment, also on those that it has returned before. A server
+	// that starts there at that time fails. So the calls take turns and do not look at a returned port again.
+	const port = last.then(takePort);
+	last = port.catch(() => {});
+	return port;
+}
+
+async function takePort(): Promise<number> {
+	const lastPort = blockStart + BLOCK_SIZE - 1;
+	if (nextPort > lastPort) nextPort = blockStart;
+	const port = await getPort({ port: portNumbers(nextPort, lastPort) });
+	nextPort = port + 1;
+	return port;
 }
