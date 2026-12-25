@@ -37,7 +37,9 @@ describe("assert() of every component", () => {
 			ALL.map(async (receiver) => {
 				const { result, errors } = await run(receiver, (hook) => hook.assert("n is right", () => returned));
 				expect(result.passed, receiver).toBe(false);
-				expect(errors[0], receiver).toMatchObject({ name: "AssertionFailedError", code: "ERR_ASSERTION" });
+				// The error of the test case tells more when a step of another component failed
+				const cause = `${receiver}: ${result.testCases[0].error}`;
+				expect(errors[0], cause).toMatchObject({ name: "AssertionFailedError", code: "ERR_ASSERTION" });
 				return String(errors[0].message).split("\n").slice(0, 2);
 			})
 		);
