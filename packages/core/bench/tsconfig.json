@@ -1,0 +1,19 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      "testurio/internal": ["../src/internal.ts"],
+      "testurio": ["../src"],
+      "@testurio/protocol-grpc": ["../../protocol-grpc/src"],
+      "@testurio/protocol-tcp": ["../../protocol-tcp/src"],
+      "@testurio/protocol-ws": ["../../protocol-ws/src"]
+    }
+  },
+  "include": ["*.ts", "checks", "lib"],
+  "exclude": ["node_modules", "results"]
+}
