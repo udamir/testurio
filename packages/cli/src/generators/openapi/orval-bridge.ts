@@ -146,7 +146,7 @@ export async function generateZodSchemas(
 		});
 		schemasContent = renamed.content;
 
-		// 4. Format with biome if available. Without this Orval leaves nested
+		// 4. Format with biome if the user's project has it. Without this Orval leaves nested
 		//    z.object children at the parent's indent column (syntactically valid
 		//    but visually broken). We run biome via stdin with cwd=tempDir so
 		//    biome's config discovery walks /tmp upward, finds no biome.json, and
@@ -160,7 +160,7 @@ export async function generateZodSchemas(
 				logger.debug(`Biome formatting failed; using unformatted output. ${errorText(err)}`);
 			}
 		} else {
-			logger.debug("Biome binary not found; Orval output will not be formatted.");
+			logger.debug("The project does not have @biomejs/biome, so the output of Orval is not formatted.");
 		}
 
 		return { schemasContent, exportedNames: renamed.exportedNames, schemaPrefixes: renamed.schemaPrefixes };
@@ -314,15 +314,6 @@ function toCliError(detail: string, source: OpenApiSource, cause?: unknown): Err
 let biomeBinaryCache: string | null | undefined;
 
 /**
- * Resolve the path to the `biome` binary from `@biomejs/biome`'s package layout
- * (`bin/biome`). Returns the absolute path if resolvable, or null if the package
- * is not installed. Cached after first call.
- *
- * Uses `process.cwd()` as the resolution base so the lookup works whether the
- * CLI runs from a tsup-built CJS bundle or ESM bundle without relying on
- * `import.meta`.
- */
-/**
  * Walk the `err.cause` chain and join each link's message with `caused by:`.
  * Orval often nests its real failure inside an outer error wrapper.
  */
@@ -373,6 +364,10 @@ function replaceCircular(): (key: string, value: unknown) => unknown {
 	};
 }
 
+/**
+ * The path of the `biome` binary of the user's project, or null if the project does not have
+ * `@biomejs/biome`. The CLI does not install Biome itself. Cached after the first call.
+ */
 function resolveBiomeBinary(): string | null {
 	if (biomeBinaryCache !== undefined) return biomeBinaryCache;
 	try {

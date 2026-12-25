@@ -5,7 +5,7 @@
  * Provides connection lifecycle management and native client access.
  */
 
-import type Redis from "ioredis";
+import type { Redis } from "ioredis";
 import type { DataSourceAdapter, DataSourceAdapterEvents, Unsubscribe } from "testurio";
 import { checkObject, checkOptions, createError } from "testurio/internal";
 import {

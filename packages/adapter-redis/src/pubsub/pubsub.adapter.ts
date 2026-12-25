@@ -4,7 +4,7 @@
  * Main adapter implementing IMQAdapter for Redis using ioredis.
  */
 
-import type Redis from "ioredis";
+import type { Redis } from "ioredis";
 import {
 	type Codec,
 	defaultJsonCodec,
