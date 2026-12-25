@@ -115,7 +115,7 @@ Matchers of `onConnection()` and `waitConnection()` get a `TcpConnectionContext`
 import type { TcpConnectionContext } from '@testurio/protocol-tcp';
 
 const byCertificate = testCase('billing connects', (test) => {
-  test.use(secureServer).waitConnection('billing', {
+  test.use(secureServer).onConnection('billing', {
     matcher: (context) => (context as TcpConnectionContext).certificate?.subject.CN === 'billing',
   });
 });

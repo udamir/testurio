@@ -158,9 +158,9 @@ testurio generate openapi.yaml
 ```
 
 ```typescript
-import { petStoreSchema } from './petstore.schema';
+import { operations } from './petstore.schema';
 
-const protocol = new HttpProtocol({ schema: petStoreSchema });
+const protocol = new HttpProtocol({ schema: operations });
 ```
 
 See the [CLI Guide](/guide/cli) for more details.

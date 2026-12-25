@@ -1,7 +1,5 @@
 # WebSocket Examples
 
-Practical examples for testing WebSocket services with Testurio.
-
 ## Setup
 
 ```typescript
@@ -11,13 +9,11 @@ import { WebSocketProtocol } from '@testurio/protocol-ws';
 interface ChatService {
   clientMessages: {
     join: { roomId: string; userId: string };
-    message: { userId: string; text: string; timestamp: number };
-    leave: { userId: string };
+    message: { userId: string; text: string };
   };
   serverMessages: {
-    joined: { roomId: string; userId: string; success: boolean };
-    message: { userId: string; text: string; timestamp: number };
-    userLeft: { userId: string };
+    joined: { roomId: string; userId: string };
+    message: { userId: string; text: string };
     error: { code: number; message: string };
   };
 }
@@ -33,169 +29,132 @@ const client = new AsyncClient('chat-client', {
 });
 
 const scenario = new TestScenario({
-  name: 'Chat WebSocket API',
+  name: 'Chat',
   components: [server, client],
 });
 ```
 
-## Type-Safe Service Definition
-
-The `ChatService` interface above splits messages into `clientMessages` (what the client sends) and `serverMessages` (what the server sends back). The compiler then enforces the direction of every step — you can't accidentally call `sendMessage('joined', ...)` from the client, and you can't `waitEvent('join')` on a client-only message.
-
-```typescript
-const ws   = test.use(client);
-const mock = test.use(server);
-
-// ✗ 'joined' is a server message — the client can't send it
-ws.sendMessage('joined', { roomId: 'general', userId: 'alice', success: true });
-
-// ✗ 'join' is a client message — the client doesn't receive it
-ws.waitEvent('join');
-
-// ✗ Missing required field
-ws.sendMessage('join', { roomId: 'general' });
-//                     ^^^^^^^^^^^^^^^^^^^^^ userId is required
-
-// ✓ All directions and shapes match the definition
-ws.sendMessage('join', { roomId: 'general', userId: 'alice' });
-ws.waitEvent('joined').assert((msg) => msg.success);
-```
-
-On the server side the same definition flips: `onMessage` covers `clientMessages`, `mockEvent` / `sendEvent` / `broadcast` cover `serverMessages`. The mock callback receives the typed client payload and must return a typed server payload:
-
-```typescript
-mock.onMessage('join').mockEvent('joined', (msg) => ({
-  roomId: msg.roomId,
-  //          ^^^^^^ inferred from clientMessages.join
-  userId: msg.userId,
-  success: true,
-  //  ^^^^^^^^^^^^^ required by serverMessages.joined
-}));
-```
-
-See the [Type Safety guide](/guide/type-safety) for matchers, factories, and schema-first inference.
+`clientMessages` are the messages that the client sends, `serverMessages` those that the server sends.
 
 ## Join a Room
 
 ```typescript
-const tc = testCase('Join chat room', (test) => {
+const join = testCase('join a room', (test) => {
   const ws = test.use(client);
   const mock = test.use(server);
 
-  // Server responds to join requests
-  mock.onMessage('join').mockEvent('joined', (payload) => ({
-    roomId: payload.roomId,
-    userId: payload.userId,
-    success: true,
-  }));
-
-  // Client sends join message
+  ws.connect();
   ws.sendMessage('join', { roomId: 'general', userId: 'alice' });
 
-  // Wait for confirmation
-  ws.waitEvent('joined').timeout(2000).assert((msg) => {
-    return msg.roomId === 'general' && msg.success === true;
-  });
+  mock.onMessage('join').mockEvent('joined', (message) => ({ roomId: message.roomId, userId: message.userId }));
+
+  ws.waitEvent('joined').timeout(2000).assert((event) => event.roomId === 'general');
 });
+
+const joined = await scenario.run(join);
 ```
 
-## Send and Receive Messages
+## Answer with an Error
 
 ```typescript
-const tc = testCase('Message exchange', (test) => {
+const unknownRoom = testCase('unknown room', (test) => {
   const ws = test.use(client);
   const mock = test.use(server);
 
-  // Server echoes messages
-  mock.onMessage('message').mockEvent('message', (payload) => ({
-    userId: payload.userId,
-    text: `Echo: ${payload.text}`,
-    timestamp: Date.now(),
-  }));
+  ws.connect();
+  ws.sendMessage('join', { roomId: 'nowhere', userId: 'bob' });
 
-  // Client sends message
-  ws.sendMessage('message', {
-    userId: 'alice',
-    text: 'Hello, world!',
-    timestamp: Date.now(),
-  });
+  mock.onMessage('join').mockEvent('error', () => ({ code: 404, message: 'Room not found' }));
 
-  // Verify echo
-  ws.waitEvent('message').timeout(2000).assert((msg) => {
-    return msg.text.includes('Echo:') && msg.text.includes('Hello');
-  });
+  ws.waitEvent('error').assert((event) => event.code === 404);
 });
+
+const refused = await scenario.run(unknownRoom);
 ```
 
-## Error Handling
+## The Server Sends First
+
+Give the connection a name, then send to it:
 
 ```typescript
-const tc = testCase('Handle server errors', (test) => {
+const news = testCase('server sends first', (test) => {
   const ws = test.use(client);
   const mock = test.use(server);
 
-  mock.onMessage('join').mockEvent('error', () => ({
-    code: 404,
-    message: 'Room not found',
-  }));
+  ws.connect();
+  mock.onConnection('alice');
+  mock.sendEvent('alice', 'message', { userId: 'system', text: 'Welcome' });
 
-  ws.sendMessage('join', { roomId: 'invalid-room', userId: 'bob' });
-
-  ws.waitEvent('error').timeout(2000).assert((msg) => msg.code === 404);
+  ws.waitEvent('message').assert((event) => event.text === 'Welcome');
 });
+
+const welcomed = await scenario.run(news);
 ```
 
-## Multiple Clients
+## Two Clients
+
+`mockEvent()` answers only the client that has sent the message. `broadcast()` sends to all:
 
 ```typescript
-const client1 = new AsyncClient('user-1', {
+const alice = new AsyncClient('alice', {
   protocol: new WebSocketProtocol<ChatService>(),
   targetAddress: { host: 'localhost', port: 8080 },
 });
 
-const client2 = new AsyncClient('user-2', {
+const bob = new AsyncClient('bob', {
   protocol: new WebSocketProtocol<ChatService>(),
   targetAddress: { host: 'localhost', port: 8080 },
 });
 
-const scenario = new TestScenario({
-  name: 'Multi-client Chat',
-  components: [server, client1, client2],
-});
+const chat = new TestScenario({ name: 'Two users', components: [server, alice, bob] });
 
-const tc = testCase('Two users exchange messages', (test) => {
-  const user1 = test.use(client1);
-  const user2 = test.use(client2);
+const talk = testCase('a message reaches both', (test) => {
   const mock = test.use(server);
 
-  mock.onMessage('message').mockEvent('message', (payload) => ({
-    userId: payload.userId,
-    text: payload.text,
-    timestamp: Date.now(),
-  }));
+  test.use(alice).connect();
+  test.use(bob).connect();
 
-  user1.sendMessage('message', {
-    userId: 'alice',
-    text: 'Hello Bob!',
-    timestamp: Date.now(),
-  });
+  test.use(alice).sendMessage('message', { userId: 'alice', text: 'Hello Bob!' });
+  mock.waitMessage('message').assert((message) => message.userId === 'alice');
+  mock.broadcast('message', { userId: 'alice', text: 'Hello Bob!' });
 
-  user2.waitEvent('message').timeout(2000).assert((msg) => {
-    return msg.userId === 'alice' && msg.text === 'Hello Bob!';
-  });
+  test.use(alice).waitEvent('message').assert((event) => event.text === 'Hello Bob!');
+  test.use(bob).waitEvent('message').assert((event) => event.text === 'Hello Bob!');
 });
+
+const talked = await chat.run(talk);
 ```
 
-## Custom Path
+## Path and Headers
 
 ```typescript
-const server = new AsyncServer('ws-backend', {
+import type { WsConnectionContext } from '@testurio/protocol-ws';
+
+const pathServer = new AsyncServer('path-server', {
   protocol: new WebSocketProtocol<ChatService>(),
-  listenAddress: { host: 'localhost', port: 8080, path: '/ws/chat' },
+  listenAddress: { host: 'localhost', port: 8081 },
 });
 
-const client = new AsyncClient('ws-client', {
+const pathClient = new AsyncClient('path-client', {
   protocol: new WebSocketProtocol<ChatService>(),
-  targetAddress: { host: 'localhost', port: 8080, path: '/ws/chat' },
+  targetAddress: { host: 'localhost', port: 8081, path: '/ws/chat' },
 });
+
+const withHeaders = testCase('path and headers', (test) => {
+  test.use(pathClient).connect({ headers: { Authorization: 'Bearer token' } });
+
+  test.use(pathServer).onConnection('user', {
+    matcher: (context) => {
+      const { path, headers } = context as WsConnectionContext;
+      return path === '/ws/chat' && headers.authorization === 'Bearer token';
+    },
+  });
+});
+
+const connected = await new TestScenario({
+  name: 'Path and headers',
+  components: [pathServer, pathClient],
+}).run(withHeaders);
 ```
+
+A server accepts connections on every path. The matcher checks it.

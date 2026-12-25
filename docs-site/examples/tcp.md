@@ -1,22 +1,20 @@
 # TCP Examples
 
-Practical examples for testing TCP-based protocols with Testurio.
-
 ## Setup
 
 ```typescript
 import { AsyncClient, AsyncServer, TestScenario, testCase } from 'testurio';
-import { TcpProtocol, type TcpServiceDefinition } from '@testurio/protocol-tcp';
+import { TcpProtocol } from '@testurio/protocol-tcp';
 
-interface CommandService extends TcpServiceDefinition {
+interface CommandService {
   clientMessages: {
-    Command: { command: string; payload: string };
-    Ping: { seq: number };
+    command: { name: string };
+    ping: { seq: number };
   };
   serverMessages: {
-    Response: { status: string; data: string };
-    Pong: { seq: number };
-    Error: { code: number; message: string };
+    result: { status: string; data: string };
+    pong: { seq: number };
+    error: { code: number; message: string };
   };
 }
 
@@ -31,99 +29,75 @@ const client = new AsyncClient('tcp-client', {
 });
 
 const scenario = new TestScenario({
-  name: 'TCP Command Protocol',
+  name: 'TCP Commands',
   components: [server, client],
 });
 ```
 
-## Command and Response
+Each message is one line of JSON unless you choose another [framing](/api/protocol-tcp) or [codec](/examples/custom-codecs).
+
+## Command and Result
 
 ```typescript
-const tc = testCase('Execute command', (test) => {
+const command = testCase('run a command', (test) => {
   const tcp = test.use(client);
   const mock = test.use(server);
 
-  mock.onMessage('Command').mockEvent('Response', (payload) => ({
-    status: 'ok',
-    data: `Executed: ${payload.command}`,
-  }));
+  tcp.connect();
+  tcp.sendMessage('command', { name: 'status' });
 
-  tcp.sendMessage('Command', { command: 'status', payload: 'all' });
+  mock.onMessage('command').mockEvent('result', (message) => ({ status: 'ok', data: `Ran ${message.name}` }));
 
-  tcp.waitEvent('Response').timeout(2000).assert((msg) => {
-    return msg.status === 'ok' && msg.data.includes('Executed');
-  });
+  tcp.waitEvent('result').timeout(2000).assert((event) => event.data === 'Ran status');
 });
+
+const ran = await scenario.run(command);
 ```
 
-## Ping-Pong
+## Answer with an Error
 
 ```typescript
-const tc = testCase('Ping-pong exchange', (test) => {
+const unknown = testCase('unknown command', (test) => {
   const tcp = test.use(client);
   const mock = test.use(server);
 
-  mock.onMessage('Ping').mockEvent('Pong', (payload) => ({
-    seq: payload.seq,
-  }));
+  tcp.connect();
+  tcp.sendMessage('command', { name: 'fly' });
 
-  tcp.sendMessage('Ping', { seq: 42 });
+  mock.onMessage('command').mockEvent('error', () => ({ code: 400, message: 'Unknown command' }));
 
-  tcp.waitEvent('Pong').timeout(2000).assert((msg) => msg.seq === 42);
+  tcp.waitEvent('error').assert((event) => event.code === 400);
 });
+
+const refused = await scenario.run(unknown);
 ```
 
-## Error Handling
+## Length Field
+
+For a service that writes the length of each message before it, set `lengthFieldLength` on both sides:
 
 ```typescript
-const tc = testCase('Handle error response', (test) => {
-  const tcp = test.use(client);
-  const mock = test.use(server);
+const framed = { lengthFieldLength: 4 } as const;
 
-  mock.onMessage('Command').mockEvent('Error', () => ({
-    code: 400,
-    message: 'Invalid command',
-  }));
-
-  tcp.sendMessage('Command', { command: 'invalid', payload: '' });
-
-  tcp.waitEvent('Error').timeout(2000).assert((msg) => msg.code === 400);
-});
-```
-
-## Custom Binary Codec
-
-TCP supports custom codecs for binary protocols:
-
-```typescript
-import type { Codec, Message, WireFormat } from 'testurio';
-
-const lengthPrefixedCodec: Codec<Buffer> = {
-  name: 'length-prefixed',
-  wireFormat: 'binary' as WireFormat,
-
-  encode(message: Message): Buffer {
-    const json = JSON.stringify(message);
-    const payload = Buffer.from(json);
-    const header = Buffer.alloc(4);
-    header.writeUInt32BE(payload.length);
-    return Buffer.concat([header, payload]);
-  },
-
-  decode(data: Buffer): Message {
-    const length = data.readUInt32BE(0);
-    const json = data.subarray(4, 4 + length).toString();
-    return JSON.parse(json);
-  },
-};
-
-const server = new AsyncServer('tcp-backend', {
-  protocol: new TcpProtocol<CommandService>({ codec: lengthPrefixedCodec }),
-  listenAddress: { host: 'localhost', port: 9000 },
+const framedServer = new AsyncServer('framed-backend', {
+  protocol: new TcpProtocol<CommandService>(framed),
+  listenAddress: { host: 'localhost', port: 9001 },
 });
 
-const client = new AsyncClient('tcp-client', {
-  protocol: new TcpProtocol<CommandService>({ codec: lengthPrefixedCodec }),
-  targetAddress: { host: 'localhost', port: 9000 },
+const framedClient = new AsyncClient('framed-client', {
+  protocol: new TcpProtocol<CommandService>(framed),
+  targetAddress: { host: 'localhost', port: 9001 },
 });
+
+const ping = testCase('ping with a length field', (test) => {
+  const tcp = test.use(framedClient);
+  const mock = test.use(framedServer);
+
+  tcp.connect();
+  tcp.sendMessage('ping', { seq: 42 });
+  mock.onMessage('ping').mockEvent('pong', (message) => ({ seq: message.seq }));
+  tcp.waitEvent('pong').assert((event) => event.seq === 42);
+});
+
+const pinged = await new TestScenario({ name: 'Length field', components: [framedServer, framedClient] }).run(ping);
 ```

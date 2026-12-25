@@ -1,41 +1,31 @@
 # @testurio/cli
 
-CLI for generating type-safe Zod schemas and service interfaces from OpenAPI specs and `.proto` files.
-
 ```bash
 npm install @testurio/cli --save-dev
 ```
 
+See the [CLI guide](/guide/cli) for examples.
+
 ## Commands
 
-### `testurio generate [inputs...] [options]`
+### `testurio generate [inputs...]`
 
-Generate TypeScript types and Zod schemas from API specifications.
+| Option | Description |
+|---|---|
+| `-c, --config <path>` | Config file |
+| `-o, --output <path>` | Output file for one input, folder for several. Default: `{input}.schema.ts` next to the input |
+| `--quiet` | Print errors only |
+| `--verbose` | Print more |
 
-| Argument / Option | Description |
-|-------------------|-------------|
-| `[inputs...]` | Input files or directories |
-| `-c, --config <path>` | Path to config file |
-| `-o, --output <path>` | Output file or directory |
-| `--quiet` | Suppress non-error output |
-| `--verbose` | Enable debug output |
-
-**Examples:**
-
-```bash
-testurio generate openapi.yaml
-testurio generate api.yaml user.proto chat.proto
-testurio generate ./specs/
-testurio generate api.yaml -o ./generated/api.schema.ts
-```
+With inputs no config file is read.
 
 ### `testurio init`
 
-Create a starter `testurio.config.ts`.
+Creates `testurio.config.ts`.
 
 ## Configuration
 
-### defineConfig
+The first of `testurio.config.ts`, `.js`, `.mjs`, `.cjs`, `.json`, `.yaml` and `.yml` in the current folder is used. Paths are relative to it.
 
 ```typescript
 import { defineConfig } from '@testurio/cli';
@@ -43,114 +33,67 @@ import { defineConfig } from '@testurio/cli';
 export default defineConfig({
   generate: {
     sources: [
-      {
-        input: './api/openapi.yaml',
-        output: './generated/api.schema.ts',
-      },
-      {
-        input: './proto/user.proto',
-        options: { services: ['UserService'] },
-      },
+      { input: './api/openapi.yaml', options: { zod: { strict: { response: true } } } },
+      { input: ['./proto/user.proto', './proto/order.proto'], options: { includeDirs: ['./proto/shared'] } },
     ],
   },
 });
 ```
 
-### OpenAPI Source Options
+| Field | Description |
+|---|---|
+| `input` | File or folder. For gRPC also a list of files |
+| `output` | File, or folder if `input` is one. Default: `{input}.schema.ts` |
+| `options` | See below |
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `input` | `string` | — | Path to OpenAPI spec |
-| `output` | `string` | `{input}.schema.ts` | Output file path |
-| `options.zod.strict.response` | `boolean` | — | Strict response schemas |
-| `options.zod.strict.body` | `boolean` | — | Strict body schemas |
-| `options.zod.coerce.query` | `boolean` | — | Coerce query parameters |
-| `options.zod.coerce.params` | `boolean` | — | Coerce path parameters |
-| `options.operationsMap` | `boolean` | `true` | Generate operations map |
+### OpenAPI Options
 
-### gRPC Source Options
+| Option | Default | Description |
+|---|---|---|
+| `zod.strict.response`, `zod.strict.body` | `false` | Refuse fields that the document does not name |
+| `zod.coerce.query`, `zod.coerce.params` | `false` | Convert texts to the types of the document |
+| `operationsMap` | `true` | `false` leaves out `operations` and the types, so that only the single schemas remain |
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `input` | `string \| string[]` | — | Path(s) to `.proto` file(s) |
-| `output` | `string` | `{input}.schema.ts` | Output file path |
-| `options.services` | `string[]` | all | Filter services |
-| `options.streaming` | `boolean` | `true` | Generate streaming types |
-| `options.includeDirs` | `string[]` | — | Proto include directories |
+### gRPC Options
 
-## Auto-Detection
+| Option | Default | Description |
+|---|---|---|
+| `services` | all | Names of the services |
+| `streaming` | `true` | `false` leaves out streaming methods |
+| `includeDirs` | — | Further folders for imports |
+| `metadata.optionName` | `"required_headers"` | Method option that lists the required metadata |
 
-| Extension | Source Type |
-|-----------|-------------|
-| `.yaml`, `.yml`, `.json` | OpenAPI |
-| `.proto` | gRPC |
+## Errors
 
-## Generated Output
-
-Each `.schema.ts` file includes:
-
-1. **Zod schemas** — Runtime validation schemas for each operation
-2. **Protocol schema bridge** — `{serviceName}Schema` object compatible with `SyncSchemaInput` / `AsyncSchemaInput`
-3. **TypeScript interfaces** — For explicit generic usage
-
-### Schema-First (Recommended)
-
-```typescript
-import { petStoreSchema } from './petstore.schema';
-const protocol = new HttpProtocol({ schema: petStoreSchema });
-```
-
-### Legacy (Explicit Generic)
-
-```typescript
-import type { PetStore } from './petstore.schema';
-const protocol = new HttpProtocol<PetStore>();
-```
-
-## Error Output
-
-`testurio generate` validates every OpenAPI spec with `@apidevtools/swagger-parser` before passing it to Orval. Invalid specs are reported with JSON-pointer paths to every offending node — all in one message, so you can fix every issue in a single pass.
-
-**Schema validation error:**
+An error is printed as `error [CODE]: text`, and the exit code is `1`:
 
 ```
-error: Invalid OpenAPI spec.
-  Input: ./api/openapi.yaml
+error [CLI_INVALID_SPEC]: Invalid OpenAPI spec.
+  Input: api.yaml
 
-  Found 3 error(s):
+  Found 2 error(s):
   1. /info: must have required property 'version'
   2. /paths/~1pets/get/responses/200: must have required property 'description'
-  3. /paths/~1pets/post/requestBody: must have required property 'content'
 
   Fix these and re-run.
 ```
 
-**YAML/JSON parse error:**
+| Code | Meaning |
+|---|---|
+| `CLI_CONFIG` | The config file is missing or wrong |
+| `CLI_INPUT` | An input does not exist or has another type |
+| `CLI_PARSE` | An input is no valid YAML, JSON or Protocol Buffers. The text has file, line and column |
+| `CLI_INVALID_SPEC` | An OpenAPI document has errors. All of them are listed |
+| `CLI_NAME_CONFLICT` | Two operations or types get the same name |
+| `CLI_OUTPUT` | The output cannot be written |
 
-```
-error: Failed to parse YAML at ./api/openapi.yaml:12:5
-  Implicit map keys need to be on a single line at line 12, column 5
-```
+## Use in Code
 
-**Orval failure (rare — for specs that validate but trip an Orval limitation):**
-
-```
-error: Orval failed to generate Zod schemas from OpenAPI spec.
-  Input: ./api/openapi.yaml
-  Cannot read properties of undefined (reading 'discriminator')
-
-  This usually indicates a schema shape Orval cannot handle. Run `testurio generate --verbose` for the full stack.
-```
-
-## Programmatic API
-
-```typescript
-import {
-  defineConfig,
-  resolveInputs,
-  loadConfig,
-  createCli,
-  buildSourcesFromInputs,
-  resolveOutputPath,
-} from '@testurio/cli';
-```
+| Export | Description |
+|---|---|
+| `defineConfig(config)` | Types for the config file |
+| `createCli()` | The command, a `Command` of `commander` |
+| `loadConfig(path?)` | Reads and checks a config file: `{ config, filepath }` |
+| `configSchema` | Zod schema of the config |
+| `resolveInputs(inputs)`, `expandDirectorySources(config, folder)` | Replace folders by their files |
+| `buildSourcesFromInputs(inputs, output?)`, `resolveOutputPath(input)` | Sources and output paths as the command makes them |

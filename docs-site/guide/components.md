@@ -232,7 +232,7 @@ const refused = testCase('wrong key', (test) => {
   const stream = test.use(streamClient);
 
   stream.connect({ metadata: { 'api-key': 'wrong' } });
-  stream.onDisconnect().assert('refused', (reason) => reason.code === status.UNAUTHENTICATED);
+  stream.waitDisconnect({ matcher: (reason) => reason.code === status.UNAUTHENTICATED });
 });
 ```
 
@@ -324,7 +324,7 @@ const wsMock = new AsyncServer('ws-server', {
 | Step | Description |
 |---|---|
 | `onConnection(linkId, { matcher? })` | Give a connection a name when it arrives |
-| `waitConnection(linkId, { matcher? })` | Wait for a connection |
+| `waitConnection(linkId, { matcher? })` | Wait for a connection of a client that connects by itself. After `connect()` of the same test use `onConnection()` |
 | `onMessage(type, { linkId?, matcher? })` | Handle every message of a client |
 | `waitMessage(type, { linkId?, matcher? })` | Wait for a message |
 | `sendEvent(linkId, type, data)` | Send an event to one connection |
@@ -343,7 +343,7 @@ const greet = testCase('answer and send', (test) => {
   const mock = test.use(wsMock);
 
   ws.connect();
-  mock.waitConnection('alice');
+  mock.onConnection('alice');
   mock.sendEvent('alice', 'notice', { text: 'Welcome' });
   ws.waitEvent('notice').assert((event) => event.text === 'Welcome');
 

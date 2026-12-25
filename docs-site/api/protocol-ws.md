@@ -9,7 +9,7 @@ npm install @testurio/protocol-ws --save-dev
 ## WebSocketProtocol
 
 ```typescript
-import { AsyncClient, AsyncServer, testCase } from 'testurio';
+import { AsyncClient, AsyncServer, TestScenario, testCase } from 'testurio';
 import { WebSocketProtocol } from '@testurio/protocol-ws';
 
 interface ChatService {
@@ -30,6 +30,8 @@ const server = new AsyncServer('ws-mock', {
   protocol: new WebSocketProtocol<ChatService>(),
   listenAddress: { host: 'localhost', port: 8080 },
 });
+
+const scenario = new TestScenario({ name: 'Chat', components: [server, client] });
 ```
 
 | Option | Default | Description |
@@ -83,7 +85,7 @@ import type { WsConnectionContext } from '@testurio/protocol-ws';
 
 const byPath = testCase('a chat connection', (test) => {
   test.use(client).connect();
-  test.use(server).waitConnection('chat', {
+  test.use(server).onConnection('chat', {
     matcher: (context) => (context as WsConnectionContext).path === '/chat',
   });
 });
@@ -99,9 +101,9 @@ const kicked = testCase('the server ends the connection', (test) => {
   const mock = test.use(server);
 
   ws.connect();
-  mock.waitConnection('user');
+  mock.onConnection('user');
   mock.disconnect('user', { code: 4001, message: 'kicked' });
-  ws.onDisconnect().assert('is kicked', (reason) => reason.code === 4001 && reason.message === 'kicked');
+  ws.waitDisconnect({ matcher: (reason) => reason.code === 4001 && reason.message === 'kicked' });
 });
 ```
 
