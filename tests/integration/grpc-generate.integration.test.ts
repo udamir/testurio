@@ -190,7 +190,7 @@ describe("gRPC Generator", () => {
 			// Check service interface
 			expect(content).toContain("export interface TestService");
 			expect(content).toContain("GetUser:");
-			expect(content).toContain("z.infer<typeof getUserRequestSchema>");
+			expect(content).toContain("request: { payload: z.infer<typeof getUserRequestSchema> };");
 
 			// Check metadata field in interface
 			expect(content).toContain("metadata: z.infer<typeof getSecretDataMetadataSchema>");
