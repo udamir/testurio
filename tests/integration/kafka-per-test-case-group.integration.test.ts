@@ -4,18 +4,17 @@
  *
  * Covers the headline default behavior: omit `defaultSubscribeParams.groupId`
  * and every test case gets a unique `testurio-${randomSuffix(8)}` consumer
- * group. Each TC's auto-generated group is tracked on the parent
- * `KafkaAdapter` and swept via one shared `admin().deleteGroups([...])` call
- * at `dispose()` time (NOT per-TC — eliminates the LeaveGroup race).
+ * group. The adapter
+ * deletes these groups in `dispose()`, not at the end of each test case.
  *
- * Skipped when Docker is unavailable. Port allocation: 18xxx range.
+ * Skipped when Docker is unavailable.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { KafkaAdapter } from "@testurio/adapter-kafka";
-import type { Step } from "testurio";
 import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getKafkaConfig, isKafkaAvailable } from "../containers";
+import { getKafkaConfig, groupsOfTopic, isKafkaAvailable } from "../containers";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
 const uniq = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -78,7 +77,7 @@ describe.skipIf(!isKafkaAvailable())("Kafka Per-TC Auto-Generated Consumer Group
 				pub.publish(topic, { stamp: "early" });
 				sub
 					.waitMessage(topic)
-					.assert((msg) => msg.payload?.stamp === "early")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "early" }))
 					.timeout(10_000);
 			});
 
@@ -89,44 +88,37 @@ describe.skipIf(!isKafkaAvailable())("Kafka Per-TC Auto-Generated Consumer Group
 		}
 	}, 30_000);
 
-	// 5.12 — auto-generated consumer groups removed by scenario teardown.
-	//
-	// **Skipped here**: directly probing the broker via `kafka.admin().listGroups()`
-	// requires a workspace-level `kafkajs` dependency that isn't hoisted to the
-	// test runner's resolution path. The KafkaAdapter sweep logic itself runs at
-	// `dispose()` (covered by Phase 4 task 4.12); end-to-end verification belongs
-	// in the broker-config docs path (task 6.8).
-	it.skip("5.12 auto-generated testurio-* groups are gone after KafkaAdapter.dispose()", async () => {
-		// See note above — manual broker probe required.
-	});
-
-	// 5.23 — deferred sweep timing: per-TC ends do NOT delete the group; only dispose() does.
-	//
-	// **Skipped here for the same reason as 5.12** — the design verifies the
-	// per-TC `admin.deleteGroups` REMOVAL via inspection of the
-	// `KafkaSubscriberAdapter.close` body and the deferred sweep via
-	// `KafkaAdapter.dispose`. End-to-end broker probe deferred to the
-	// docker-compose docs path (task 6.8).
-	it.skip("5.23 auto-gen groups remain after each TC ends; cleanup deferred to dispose()", async () => {
-		// See note above — manual broker probe required.
+	// 5.12, 5.23 — a generated group outlives its test case, and dispose() deletes it.
+	it("5.12, 5.23 generated groups remain after their test case and are deleted by dispose()", async () => {
+		const { brokers } = getKafkaConfig();
+		const adapter = new KafkaAdapter({ brokers, testMode: true });
+		const topic = uniq("t-5-12");
+		try {
+			for (let testCase = 0; testCase < 2; testCase++) {
+				const subscriber = await adapter.createSubscriber();
+				await subscriber.subscribe(topic);
+				const publisher = await adapter.createPublisher();
+				await new Promise<void>((resolve, reject) => {
+					subscriber.onMessage(async () => {
+						resolve();
+						return true;
+					});
+					publisher.publish(topic, {}).catch(reject);
+				});
+				await subscriber.close();
+			}
+			const groups = await groupsOfTopic(brokers, topic);
+			expect(groups).toEqual([expect.stringMatching(/^testurio-\w{8}$/), expect.stringMatching(/^testurio-\w{8}$/)]);
+		} finally {
+			await adapter.dispose();
+		}
+		expect(await groupsOfTopic(brokers, topic)).toEqual([]);
 	});
 });
 
 // =============================================================================
 // 5.21 b/c — init/stop persistent-hook throws (no Kafka required).
 // =============================================================================
-
-function buildScenarioLevelStep(type: "onMessage" | "waitMessage", topic: string, component: Subscriber): Step {
-	return {
-		id: `manual-${type}`,
-		type,
-		component,
-		params: { topic, topics: [topic] },
-		handlers: [],
-		mode: type === "waitMessage" ? "wait" : "hook",
-		testCaseId: undefined,
-	};
-}
 
 describe("Subscriber persistent-hook throw (init / stop handler paths)", () => {
 	let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
@@ -137,19 +129,19 @@ describe("Subscriber persistent-hook throw (init / stop handler paths)", () => {
 		consoleErrorSpy.mockRestore();
 	});
 
-	// 5.21b — `scenario.init` handler registering a Subscriber wait — throws.
-	it("5.21b Subscriber waitMessage registered inside scenario.init throws", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
-		const step = buildScenarioLevelStep("waitMessage", "init-t", subscriber);
-		await expect(subscriber.registerHook(step)).rejects.toThrow(/Scenario-level/);
+	// 5.21b — the call in `init()` throws.
+	it("5.21b Subscriber waitMessage registered inside scenario.init throws", () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
+		const steps = subscriber.createStepBuilder({ phase: "init", registerStep: () => {} });
+		expect(() => steps.waitMessage("init-t")).toThrow(
+			expect.objectContaining({ code: "ERR_HOOK_OUTSIDE_TEST_CASE", message: expect.stringContaining("init()") })
+		);
 	});
 
-	// 5.21c — `scenario.stop` handler registering a Subscriber onMessage — throws.
-	it("5.21c Subscriber onMessage registered inside scenario.stop throws", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
-		const step = buildScenarioLevelStep("onMessage", "stop-t", subscriber);
-		await expect(subscriber.registerHook(step)).rejects.toThrow(/inside testCase\(\) bodies/);
+	// 5.21c — the call in `stop()` throws.
+	it("5.21c Subscriber onMessage registered inside scenario.stop throws", () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
+		const steps = subscriber.createStepBuilder({ phase: "stop", registerStep: () => {} });
+		expect(() => steps.onMessage("stop-t")).toThrow(/inside testCase\(\) bodies/);
 	});
 });

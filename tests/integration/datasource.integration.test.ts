@@ -6,6 +6,7 @@
 
 import { Client, DataSource, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 import { createFakeAdapter, createInMemoryClient } from "../mocks/fakeDSAdapter";
 
 // Service definition for typed HTTP requests
@@ -21,11 +22,6 @@ interface TestServiceDef {
 }
 
 describe("DataSource Integration", () => {
-	// Port allocation: 14xxx range for DataSource integration tests
-	const PORT_BASE = 14000;
-	let portCounter = PORT_BASE;
-	const getPort = () => portCounter++;
-
 	describe("TestScenario lifecycle", () => {
 		it("should start and stop DataSource with TestScenario", async () => {
 			const client = createInMemoryClient();
@@ -54,7 +50,7 @@ describe("DataSource Integration", () => {
 		});
 
 		it("should start DataSource before network components", async () => {
-			const port = getPort();
+			const port = await getFreePort();
 			const startOrder: string[] = [];
 
 			const adapter = createFakeAdapter(createInMemoryClient(), {
@@ -95,7 +91,7 @@ describe("DataSource Integration", () => {
 
 	describe("Step execution with network components", () => {
 		it("should execute DataSource steps in order with HTTP requests", async () => {
-			const port = getPort();
+			const port = await getFreePort();
 			const executionOrder: string[] = [];
 
 			const client = createInMemoryClient();
@@ -153,7 +149,7 @@ describe("DataSource Integration", () => {
 		});
 
 		it("should interleave DataSource and HTTP operations", async () => {
-			const port = getPort();
+			const port = await getFreePort();
 			const operations: string[] = [];
 
 			const client = createInMemoryClient();
@@ -329,7 +325,7 @@ describe("DataSource Integration", () => {
 		});
 
 		it("should continue test scenario cleanup after error", async () => {
-			const port = getPort();
+			const port = await getFreePort();
 			let serverStopped = false;
 			let dbStopped = false;
 

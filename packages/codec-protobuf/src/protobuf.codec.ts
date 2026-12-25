@@ -15,6 +15,7 @@ import path from "node:path";
 import protobuf from "protobufjs";
 import type { Codec, WireFormat } from "testurio";
 import { CodecError } from "testurio";
+import { createError, describeValue, isObject } from "testurio/internal";
 
 /**
  * A matcher decides whether a given runtime key resolves to a binding entry.
@@ -117,7 +118,8 @@ export interface ProtobufCodecOptions {
 }
 
 interface ResolvedEntry {
-	readonly source: ProtobufBindingEntry;
+	/** Its own copy of a RegExp, because `test()` changes a global or sticky one */
+	readonly match: ProtobufBindingMatch;
 	readonly type: protobuf.Type;
 }
 
@@ -136,7 +138,9 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 	private readonly entries: ReadonlyArray<ResolvedEntry>;
 	private readonly decodeOptions: protobuf.IConversionOptions;
 
+	/** @throws CodecError ERR_CODEC_BINDING when the options, a binding or a `.proto` file is wrong */
 	constructor(options: ProtobufCodecOptions) {
+		checkOptions(options);
 		this.root = new protobuf.Root();
 		if (options.includePaths && options.includePaths.length > 0) {
 			const defaultResolve = this.root.resolvePath.bind(this.root);
@@ -153,12 +157,17 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 		// field names are converted to camelCase for both encode and decode. Set
 		// to true to preserve the original `.proto` field names (snake_case).
 		const keepCase = options.keepCase ?? false;
-		this.root.loadSync(options.proto, { keepCase });
+		try {
+			this.root.loadSync(options.proto, { keepCase });
+		} catch (cause) {
+			const text = cause instanceof Error ? cause.message : String(cause);
+			throw invalid(`cannot load the proto files: ${text}`, options.bindings, cause);
+		}
 
 		// Resolve every type up front — typos throw at construction, not runtime.
-		this.entries = options.bindings.map((entry) => ({
-			source: entry,
-			type: this.root.lookupType(entry.type),
+		this.entries = options.bindings.map(({ match, type }, index) => ({
+			match: match instanceof RegExp ? new RegExp(match) : match,
+			type: this.findType(type, index, options.bindings),
 		}));
 
 		// A9: `bytes` omitted so protobufjs's native `bytes → Uint8Array` kicks in.
@@ -204,6 +213,15 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 
 	// -- private helpers ----------------------------------------------------
 
+	private findType(name: string, index: number, bindings: ProtobufCodecOptions["bindings"]): protobuf.Type {
+		try {
+			return this.root.lookupType(name);
+		} catch (cause) {
+			const reason = `binding ${index}: the proto files have no message type ${describeValue(name)}`;
+			throw invalid(reason, bindings, cause);
+		}
+	}
+
 	/**
 	 * First-match-wins resolution over the entries array.
 	 *
@@ -217,11 +235,12 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 	} {
 		let predicateThrow: Error | undefined;
 		for (const entry of this.entries) {
-			const m = entry.source.match;
+			const m = entry.match;
 			try {
 				if (typeof m === "string") {
 					if (m === key) return { hit: entry };
 				} else if (m instanceof RegExp) {
+					m.lastIndex = 0;
 					if (m.test(key)) return { hit: entry };
 				} else {
 					if (m(key)) return { hit: entry };
@@ -249,7 +268,7 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 		key: string | undefined,
 		cause?: Error
 	): never {
-		const summary = this.entries.map((e) => `${describeMatch(e.source.match)} → ${e.type.fullName}`).join(", ");
+		const summary = this.entries.map((e) => `${describeMatch(e.match)} → ${e.type.fullName}`).join(", ");
 		const reason =
 			key === undefined
 				? `${direction} called without a dispatch key — ProtobufCodec requires a key matching one of: [${summary}]`
@@ -277,8 +296,40 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 	}
 }
 
-function describeMatch(m: ProtobufBindingMatch): string {
+function checkOptions(options: unknown): void {
+	if (!isObject(options)) {
+		throw invalid(`options must be an object with proto and bindings, received ${describeValue(options)}`);
+	}
+	const { proto, bindings } = options;
+	if (!Array.isArray(bindings) || bindings.length === 0) {
+		throw invalid(`bindings must be a list with at least one entry, received ${describeValue(bindings)}`);
+	}
+	const files: unknown[] = Array.isArray(proto) ? proto : [proto];
+	if (files.length === 0 || !files.every((file) => typeof file === "string" && file !== "")) {
+		throw invalid(`proto must be a path or a list of paths, received ${describeValue(proto)}`, bindings);
+	}
+	for (const [index, binding] of bindings.entries()) {
+		const wrong = (what: string, value: unknown) =>
+			invalid(`binding ${index}: ${what}, received ${describeValue(value)}`, bindings);
+		if (!isObject(binding)) throw wrong("must be an object with match and type", binding);
+		const { match, type } = binding;
+		if (typeof match !== "string" && typeof match !== "function" && !(match instanceof RegExp)) {
+			throw wrong("match must be a text, a RegExp or a function", match);
+		}
+		if (typeof type !== "string" || type === "") throw wrong("type must be the full name of a message", type);
+	}
+}
+
+function invalid(reason: string, bindings: readonly unknown[] = [], cause?: unknown): CodecError {
+	const described = bindings.map((binding) => {
+		const { match, type } = isObject(binding) ? binding : {};
+		return `${describeMatch(match)} → ${typeof type === "string" ? type : describeValue(type)}`;
+	});
+	return createError("ERR_CODEC_BINDING", { codec: "protobuf", reason, bindings: described }, { cause });
+}
+
+function describeMatch(m: unknown): string {
 	if (typeof m === "string") return JSON.stringify(m);
 	if (m instanceof RegExp) return m.toString();
-	return "<predicate>";
+	return typeof m === "function" ? "<predicate>" : describeValue(m);
 }

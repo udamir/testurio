@@ -29,7 +29,7 @@ describe("after() steps", () => {
 		);
 
 		expect(log).toEqual(["cleaned"]);
-		expect(result.testCases[0].error).toBe("the reason");
-		expect(result.testCases[0].steps.map((step) => step.passed)).toEqual([false, false, true]);
+		expect(result.testCases[0].error?.split("\n")[0]).toBe("the reason");
+		expect(result.testCases[0].steps.map(({ status }) => status)).toEqual(["broken", "skipped", "broken", "passed"]);
 	});
 });

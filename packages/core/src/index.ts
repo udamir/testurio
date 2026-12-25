@@ -2,7 +2,7 @@
  * Testurio Core
  *
  * A declarative test framework for testing distributed systems.
- * Core package includes HTTP protocol only (zero dependencies).
+ * The core package has the components, the runner, reporters and the HTTP protocol.
  *
  * For additional protocols, install:
  * - @testurio/protocol-grpc - gRPC unary and streaming
@@ -14,43 +14,226 @@
  *
  * @example
  * ```typescript
- * import { TestScenario, testCase, Server, Client, HttpProtocol } from 'testurio';
+ * import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
  *
- * const scenario = new TestScenario({
- *   name: 'API Test',
- *   components: [
- *     new Server('backend', {
- *       protocol: new HttpProtocol(),
- *       listenAddress: { host: 'localhost', port: 3000 },
- *     }),
- *     new Client('api', {
- *       protocol: new HttpProtocol(),
- *       targetAddress: { host: 'localhost', port: 3000 },
- *     }),
- *   ],
+ * interface UserApi {
+ *   getUser: {
+ *     request: { method: "GET"; path: "/users/{id}" };
+ *     response: { code: 200; body: { id: number; name: string } };
+ *   };
+ * }
+ *
+ * const backend = new Server("backend", {
+ *   protocol: new HttpProtocol<UserApi>(),
+ *   listenAddress: { host: "localhost", port: 3000 },
+ * });
+ * const api = new Client("api", {
+ *   protocol: new HttpProtocol<UserApi>(),
+ *   targetAddress: { host: "localhost", port: 3000 },
  * });
  *
- * const tc = testCase('Get user', (test) => {
- *   test.client('api').request('getUser', { method: 'GET', path: '/users/1' });
- *   test.server('backend').onRequest('GET /users/1').respond({ status: 200, body: { id: 1 } });
- *   test.client('api').onResponse('getUser').assert((res) => res.id === 1);
+ * const scenario = new TestScenario({ name: "API Test", components: [backend, api] });
+ *
+ * const tc = testCase("Get user", (test) => {
+ *   test
+ *     .use(backend)
+ *     .onRequest("getUser", { method: "GET", path: "/users/{id}" })
+ *     .mockResponse(() => ({ code: 200, body: { id: 1, name: "John" } }));
+ *
+ *   const client = test.use(api);
+ *   client.request("getUser", { method: "GET", path: "/users/1" });
+ *   client.onResponse("getUser").assert("has the id", (response) => response.body.id === 1);
  * });
  *
- * await scenario.run(tc);
+ * const result = await scenario.run(tc);
+ * console.log(result.passed);
  * ```
  */
 
-export * from "./codecs";
-// Components (Client, Server, AsyncClient, AsyncServer)
-export * from "./components";
-// Execution (TestStep, TestCaseResult, TestScenario, testCase, etc.)
-export * from "./execution";
-// Base protocol (Message, Address, ProtocolCharacteristics, etc.)
-export * from "./protocols/base";
+// Everything here is covered by semantic versioning. What the packages of testurio share besides it
+// is in `testurio/internal`. The list of names is checked by tests/types/public-exports.json.
+
+// Codecs
+export type { Codec, WireFormat } from "./codecs/codec.types";
+export { defaultJsonCodec, JsonCodec, type JsonCodecOptions } from "./codecs/json.codec";
+
+// Components, with the builders that their steps return
+export { AsyncClient, type AsyncClientOptions } from "./components/async-client/async-client.component";
+export type { AsyncClientHookBuilder } from "./components/async-client/async-client.hook-builder";
+export type { AsyncClientStepBuilder } from "./components/async-client/async-client.step-builder";
+export {
+	AsyncServer,
+	type AsyncServerOptions,
+	type ProxyRoute,
+	type ProxyTarget,
+} from "./components/async-server/async-server.component";
+export type { AsyncServerHookBuilder } from "./components/async-server/async-server.hook-builder";
+export type { AsyncServerStepBuilder } from "./components/async-server/async-server.step-builder";
+export type { ComponentState } from "./components/base/base.types";
+export {
+	type ArrayExpectation,
+	type Expectation,
+	expect,
+	type NegatedExpectation,
+	type NumericExpectation,
+	type ObjectExpectation,
+	type StringExpectation,
+} from "./components/base/expect/expect";
+export type { AssertPredicate } from "./components/base/hook-builder";
+export type { RetryOptions, RetryPredicate } from "./components/base/retry.types";
+export type { ValueOrFactory } from "./components/base/step.types";
+export { DataSource } from "./components/datasource/datasource.component";
+export type { DataSourceHookBuilder } from "./components/datasource/datasource.hook-builder";
+export type { DataSourceStepBuilder } from "./components/datasource/datasource.step-builder";
+export type {
+	DataSourceAdapter,
+	DataSourceAdapterEvents,
+	DataSourceOptions,
+	ExecContext,
+	Unsubscribe,
+} from "./components/datasource/datasource.types";
+export type {
+	IMQAdapter,
+	IMQPublisherAdapter,
+	IMQSubscriberAdapter,
+	PublishResult,
+} from "./components/mq.base/mq.adapter.types";
+export type {
+	DefaultTopics,
+	MessageOf,
+	Payload,
+	PublishOptions,
+	QueueMessage,
+	Topic,
+	TopicSchemas,
+	Topics,
+} from "./components/mq.base/mq.types";
+export { Publisher, type PublisherOptions } from "./components/publisher/publisher.component";
+export type { PublisherStepBuilder } from "./components/publisher/publisher.step-builder";
+export type { SubscriberSubscribeStepBuilder } from "./components/subscriber/subscriber.action-step-builder";
+export { Subscriber, type SubscriberOptions } from "./components/subscriber/subscriber.component";
+export type { SubscriberHookBuilder } from "./components/subscriber/subscriber.hook-builder";
+export type { SubscriberStepBuilder } from "./components/subscriber/subscriber.step-builder";
+export { Client, type ClientOptions } from "./components/sync-client/sync-client.component";
+export type { SyncClientHookBuilder } from "./components/sync-client/sync-client.hook-builder";
+export type {
+	SyncClientRequestBuilder,
+	SyncClientStepBuilder,
+} from "./components/sync-client/sync-client.step-builder";
+export { Server, type ServerOptions } from "./components/sync-server/sync-server.component";
+export type { SyncServerHookBuilder } from "./components/sync-server/sync-server.hook-builder";
+export type { SyncServerStepBuilder } from "./components/sync-server/sync-server.step-builder";
+
+// Errors
+export type { ErrorCode, WarningCode } from "./errors/catalogue";
+export type { TestWarning } from "./errors/create-error";
+export {
+	AssertionFailedError,
+	type AssertionFailedOptions,
+	CodecError,
+	type CodecOperation,
+	ExpectAssertionError,
+	type ExpectAssertionErrorParams,
+	RetryTimeoutError,
+	TesturioError,
+	type TesturioErrorOptions,
+	TimeoutError,
+	TransportError,
+	UsageError,
+	ValidationError,
+} from "./errors/testurio-error";
+
+// Test cases, scenarios and their results
+export type {
+	AssertionResult,
+	Severity,
+	TestCaseMetadata,
+	TestCaseResult,
+	TestFailure,
+	TestResult,
+	TestStepResult,
+	TestStepStart,
+	TestStepStatus,
+	TestSummary,
+} from "./execution/execution.types";
+export { TestCase, testCase } from "./execution/test-case";
+export type { TestCaseBuilder } from "./execution/test-case-builder";
+export { scenario, TestScenario, type TestScenarioConfig } from "./execution/test-scenario";
+
+// Contract of the protocols
+export { BaseAsyncProtocol, BaseProtocol, BaseSyncProtocol } from "./protocols/base/base.protocol";
+export {
+	type Address,
+	type AsyncMessages,
+	type AsyncValidationOptions,
+	type ClientProtocolConfig,
+	type ConnectionOptions,
+	type DisconnectReason,
+	type FailedAnswer,
+	type IAsyncClientAdapter,
+	type IAsyncProtocol,
+	type IAsyncServerAdapter,
+	type IBaseProtocol,
+	type InvalidPart,
+	type ISyncClientAdapter,
+	type ISyncProtocol,
+	type ISyncServerAdapter,
+	type Message,
+	type MessageDirection,
+	type MessageMatcher,
+	type MQValidationOptions,
+	type Operations,
+	type RequestContext,
+	type RequestOptions,
+	type RequestOutcome,
+	type RequestResult,
+	type SchemaDefinition,
+	type ServerProtocolConfig,
+	type StatusFields,
+	type SyncOperation,
+	type SyncOperations,
+	type SyncRequestOptions,
+	type SyncValidationOptions,
+	type TargetAddress,
+	type TimeoutConfig,
+	type TlsConfig,
+	toRequestResult,
+	type UnknownFields,
+	type WithStatus,
+} from "./protocols/base/base.types";
+
 // HTTP protocol
-export * from "./protocols/http";
-// Recording (Interaction, InteractionRecorder, etc.)
-export * from "./recording";
-export * from "./utils";
-// Validation (SchemaLike, ValidationError, type inference utilities)
-export * from "./validation";
+export { HttpProtocol, type HttpProtocolOptions } from "./protocols/http/http.protocol";
+export type {
+	DefaultHttpOperations,
+	HttpHeaders,
+	HttpOperations,
+	HttpQuery,
+	HttpRequest,
+	HttpRequestOptions,
+	HttpResponse,
+} from "./protocols/http/http.types";
+
+// Reporters
+export {
+	CompositeReporter,
+	ConsoleReporter,
+	type EventRef,
+	JsonReporter,
+	type ScenarioRef,
+	SilentReporter,
+	type TestCaseEventRef,
+	type TestCaseRef,
+	type TestReporter,
+} from "./recording/reporter";
+
+// Schemas and the types that they give
+export type {
+	AsyncSchemaInput,
+	InferAsyncMessages,
+	InferMQTopics,
+	InferSyncService,
+	MQSchemaInput,
+	SchemaLike,
+	SyncSchemaInput,
+} from "./validation/validation.types";

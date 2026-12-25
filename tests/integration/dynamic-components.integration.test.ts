@@ -7,6 +7,7 @@
 
 import { Client, HttpProtocol, type HttpResponse, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // Type-safe HTTP service definition
 interface HttpServiceDef {
@@ -43,13 +44,14 @@ interface HttpServiceDef {
 describe("Dynamic Component Creation Integration", () => {
 	describe("addComponent in init()", () => {
 		it("should create HTTP mock and client in init and use them in test", async () => {
+			const port = await getFreePort();
 			const backendServer = new Server("backend", {
 				protocol: new HttpProtocol<HttpServiceDef>(),
-				listenAddress: { host: "127.0.0.1", port: 7001 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 			const apiClient = new Client("api", {
 				protocol: new HttpProtocol<HttpServiceDef>(),
-				targetAddress: { host: "127.0.0.1", port: 7001 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -86,13 +88,14 @@ describe("Dynamic Component Creation Integration", () => {
 		});
 
 		it("should allow init components to be used across multiple test cases", async () => {
+			const port = await getFreePort();
 			const backendServer = new Server("shared-backend", {
 				protocol: new HttpProtocol<HttpServiceDef>(),
-				listenAddress: { host: "127.0.0.1", port: 7002 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 			const apiClient = new Client("shared-api", {
 				protocol: new HttpProtocol<HttpServiceDef>(),
-				targetAddress: { host: "127.0.0.1", port: 7002 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -143,6 +146,7 @@ describe("Dynamic Component Creation Integration", () => {
 
 	describe("addComponent in testCase()", () => {
 		it("should create and use components within a single test case", async () => {
+			const port = await getFreePort();
 			const scenario = new TestScenario({
 				name: "TestCase Dynamic Components Test",
 				components: [],
@@ -153,11 +157,11 @@ describe("Dynamic Component Creation Integration", () => {
 			const tc = testCase("Create and use components in test", (test) => {
 				const backendServer = new Server("test-backend", {
 					protocol: new HttpProtocol<HttpServiceDef>(),
-					listenAddress: { host: "127.0.0.1", port: 7003 },
+					listenAddress: { host: "127.0.0.1", port },
 				});
 				const apiClient = new Client("test-api", {
 					protocol: new HttpProtocol<HttpServiceDef>(),
-					targetAddress: { host: "127.0.0.1", port: 7003 },
+					targetAddress: { host: "127.0.0.1", port },
 				});
 
 				test.use(backendServer);
@@ -184,6 +188,8 @@ describe("Dynamic Component Creation Integration", () => {
 		});
 
 		it("should cleanup testCase-scoped components and allow reuse of names", async () => {
+			const firstPort = await getFreePort();
+			const secondPort = await getFreePort();
 			const scenario = new TestScenario({
 				name: "TestCase Scope Cleanup Test",
 				components: [],
@@ -194,11 +200,11 @@ describe("Dynamic Component Creation Integration", () => {
 			const tc1 = testCase("First test with scoped component", (test) => {
 				const backendServer = new Server("temp-backend", {
 					protocol: new HttpProtocol<HttpServiceDef>(),
-					listenAddress: { host: "127.0.0.1", port: 7004 },
+					listenAddress: { host: "127.0.0.1", port: firstPort },
 				});
 				const apiClient = new Client("temp-api", {
 					protocol: new HttpProtocol<HttpServiceDef>(),
-					targetAddress: { host: "127.0.0.1", port: 7004 },
+					targetAddress: { host: "127.0.0.1", port: firstPort },
 				});
 
 				test.use(backendServer);
@@ -221,11 +227,11 @@ describe("Dynamic Component Creation Integration", () => {
 			const tc2 = testCase("Second test reusing component names", (test) => {
 				const backendServer = new Server("temp-backend", {
 					protocol: new HttpProtocol<HttpServiceDef>(),
-					listenAddress: { host: "127.0.0.1", port: 7005 },
+					listenAddress: { host: "127.0.0.1", port: secondPort },
 				});
 				const apiClient = new Client("temp-api", {
 					protocol: new HttpProtocol<HttpServiceDef>(),
-					targetAddress: { host: "127.0.0.1", port: 7005 },
+					targetAddress: { host: "127.0.0.1", port: secondPort },
 				});
 
 				test.use(backendServer);
@@ -256,13 +262,14 @@ describe("Dynamic Component Creation Integration", () => {
 
 	describe("mixed static and dynamic components", () => {
 		it("should work with both static and dynamic components", async () => {
+			const port = await getFreePort();
 			const backendServer = new Server("static-backend", {
 				protocol: new HttpProtocol<HttpServiceDef>(),
-				listenAddress: { host: "127.0.0.1", port: 7006 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 			const apiClient = new Client("dynamic-api", {
 				protocol: new HttpProtocol<HttpServiceDef>(),
-				targetAddress: { host: "127.0.0.1", port: 7006 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({

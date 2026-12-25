@@ -7,6 +7,8 @@
 
 import type { Redis } from "ioredis";
 import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
+import { createError } from "testurio/internal";
+import { closeClient, commandFailure, isClosing, withoutSecrets } from "../connection";
 import type { RedisPubSubMessageMetadata } from "./pubsub.types";
 
 /**
@@ -27,12 +29,11 @@ interface MessageEnvelope {
  */
 export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage> {
 	readonly id: string;
-	private _isConnected = false;
+	private isClosed = false;
 	private messageHandler?: (topic: string, message: QueueMessage) => void;
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
 	private subscribedTopics: Set<string> = new Set();
-	private handlersSet = false;
 
 	constructor(
 		private readonly redis: Redis,
@@ -43,33 +44,13 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 	}
 
 	get isConnected(): boolean {
-		return this._isConnected;
+		return !this.isClosed && this.redis.status === "ready";
 	}
 
 	/**
-	 * Connect to Redis and set up message handlers.
+	 * Set up message and error handlers. The connection is ready already.
 	 */
 	async connect(): Promise<void> {
-		// Wait for Redis connection to be ready
-		if (this.redis.status !== "ready") {
-			await new Promise<void>((resolve, reject) => {
-				this.redis.once("ready", resolve);
-				this.redis.once("error", reject);
-			});
-		}
-
-		this.setupHandlers();
-		this._isConnected = true;
-	}
-
-	/**
-	 * Set up message and error handlers (only once).
-	 */
-	private setupHandlers(): void {
-		if (this.handlersSet) {
-			return;
-		}
-
 		// Set up message handler — use the `*Buffer` event variants so the codec
 		// receives raw payload bytes. Wire-format normalization (text vs binary)
 		// is the codec's responsibility, not the adapter's.
@@ -83,18 +64,24 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 			});
 		}
 
-		// Set up error handler
-		this.redis.on("error", (err: Error) => {
-			this.errorHandler?.(err);
+		// ioredis connects again and restores the subscriptions, but messages in between are lost. One report
+		// for each loss, not one for every attempt.
+		let isLost = false;
+		let isReported = false;
+		this.redis.on("ready", () => {
+			isLost = false;
+			isReported = false;
 		});
-
-		// Set up disconnect handler
+		this.redis.on("error", (error: Error) => {
+			if (this.isClosed || isClosing(this.redis) || isReported) return;
+			isReported = true;
+			this.errorHandler?.(withoutSecrets(this.redis, error));
+		});
 		this.redis.on("close", () => {
-			this._isConnected = false;
+			if (this.isClosed || isClosing(this.redis) || isLost) return;
+			isLost = true;
 			this.disconnectHandler?.();
 		});
-
-		this.handlersSet = true;
 	}
 
 	/**
@@ -106,10 +93,10 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		const inputTopics = Array.isArray(topic) ? topic : [topic];
 		for (const t of inputTopics) {
 			if (this.subscribedTopics.has(t)) continue;
-			if (this.usePatterns) {
-				await this.redis.psubscribe(t);
-			} else {
-				await this.redis.subscribe(t);
+			try {
+				await (this.usePatterns ? this.redis.psubscribe(t) : this.redis.subscribe(t));
+			} catch (cause) {
+				throw createError("ERR_SUBSCRIBE", { topics: [t], reason: commandFailure(this.redis, cause) }, { cause });
 			}
 			this.subscribedTopics.add(t);
 		}
@@ -156,7 +143,7 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 	}
 
 	private async handleMessage(channel: string, rawMessage: Buffer, pattern?: string): Promise<void> {
-		if (!this.messageHandler) {
+		if (!this.messageHandler || this.isClosed) {
 			return;
 		}
 
@@ -202,28 +189,10 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		this.disconnectHandler = handler;
 	}
 
+	/** Ends the connection as well, because it belongs to this subscriber only */
 	async close(): Promise<void> {
-		if (this._isConnected && this.subscribedTopics.size > 0) {
-			// Unsubscribe from all topics
-			const topics = Array.from(this.subscribedTopics);
-			if (this.usePatterns) {
-				await this.redis.punsubscribe(...topics);
-			} else {
-				await this.redis.unsubscribe(...topics);
-			}
-		}
-		this._isConnected = false;
+		this.isClosed = true;
 		this.subscribedTopics.clear();
-		// v5.5 — release the dedicated Redis connection this adapter owns.
-		// Under per-TC materialization the subscriber adapter is constructed
-		// per test case and owns its connection end-to-end; leaving it open
-		// would leak one Redis client per TC. The parent `RedisPubsubAdapter`
-		// still walks its `subscriberRedisInstances` registry on `dispose()`
-		// as a safety net for adapters that never reach `close()`.
-		try {
-			await this.redis.quit();
-		} catch {
-			// Connection already torn down — ignore.
-		}
+		await closeClient(this.redis);
 	}
 }

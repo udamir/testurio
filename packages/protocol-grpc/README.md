@@ -16,13 +16,20 @@ npm install @testurio/protocol-grpc
 import { TestScenario, testCase, Server, Client } from 'testurio';
 import { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
 
+interface UserService {
+  GetUser: {
+    request: { payload: { user_id: number } };
+    response: { payload: { user_id: number; name: string } };
+  };
+}
+
 const grpcClient = new Client('api', {
-  protocol: new GrpcUnaryProtocol({ schema: 'user.proto', serviceName: 'UserService' }),
+  protocol: new GrpcUnaryProtocol<UserService>({ protoPath: 'user.proto', serviceName: 'UserService' }),
   targetAddress: { host: 'localhost', port: 5000 },
 });
 
 const grpcServer = new Server('backend', {
-  protocol: new GrpcUnaryProtocol({ schema: 'user.proto' }),
+  protocol: new GrpcUnaryProtocol<UserService>({ protoPath: 'user.proto' }),
   listenAddress: { host: 'localhost', port: 5000 },
 });
 
@@ -35,14 +42,13 @@ const tc = testCase('GetUser RPC', (test) => {
   const api = test.use(grpcClient);
   const backend = test.use(grpcServer);
 
-  api.request('GetUser', { user_id: 42 });
+  api.request('GetUser', { payload: { user_id: 42 } });
 
-  backend.onRequest('GetUser').mockResponse((req) => ({
-    code: 200,
-    body: { user_id: req.user_id, name: 'John Doe' },
+  backend.onRequest('GetUser').mockResponse(({ payload }) => ({
+    payload: { ...payload, name: 'John Doe' },
   }));
 
-  api.onResponse('GetUser').assert((res) => res.body.name === 'John Doe');
+  api.onResponse('GetUser').assert((res) => res.payload.name === 'John Doe');
 });
 ```
 
@@ -53,12 +59,12 @@ import { AsyncClient, AsyncServer } from 'testurio';
 import { GrpcStreamProtocol } from '@testurio/protocol-grpc';
 
 const streamClient = new AsyncClient('stream', {
-  protocol: new GrpcStreamProtocol({ schema: 'chat.proto', serviceName: 'ChatService' }),
+  protocol: new GrpcStreamProtocol({ protoPath: 'chat.proto', serviceName: 'ChatService', methodName: 'Chat' }),
   targetAddress: { host: 'localhost', port: 5001 },
 });
 
 const streamServer = new AsyncServer('backend', {
-  protocol: new GrpcStreamProtocol({ schema: 'chat.proto' }),
+  protocol: new GrpcStreamProtocol({ protoPath: 'chat.proto' }),
   listenAddress: { host: 'localhost', port: 5001 },
 });
 ```
@@ -68,7 +74,7 @@ const streamServer = new AsyncServer('backend', {
 | Protocol             | Type  | Use Case                     |
 | -------------------- | ----- | ---------------------------- |
 | `GrpcUnaryProtocol`  | Sync  | gRPC unary calls             |
-| `GrpcStreamProtocol` | Async | gRPC bidirectional streaming |
+| `GrpcStreamProtocol` | Async | gRPC streams of all shapes   |
 
 ## License
 

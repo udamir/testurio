@@ -9,8 +9,18 @@
  * - All logic is in the Component
  */
 
+import type { UsageError } from "../../errors/testurio-error";
 import type { SchemaLike } from "../../validation";
-import { BaseHookBuilder } from "../base/hook-builder";
+import { type ArgumentCheck, argumentsOf } from "../base/arguments";
+import { type DescribedArguments, PayloadHookBuilder, type ProxyArguments } from "../base/hook-builder";
+
+/** The method only makes sense for a proxy */
+export function needsTarget(check: ArgumentCheck): UsageError {
+	return check.invalid("targetAddress", "set in the options of the server", undefined, NEEDS_TARGET);
+}
+
+const NEEDS_TARGET = "it needs targetAddress, the address of the backend to which the proxy sends requests.";
+
 /**
  * Sync Server Hook Builder
  *
@@ -20,75 +30,30 @@ import { BaseHookBuilder } from "../base/hook-builder";
  * @template TPayload - Request payload type (what comes in)
  * @template TResponse - Response type (what mockResponse should return)
  */
-export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> extends BaseHookBuilder {
-	/**
-	 * Add assertion handler to validate the request.
-	 *
-	 * @param descriptionOrPredicate - Description string or predicate function
-	 * @param predicate - Predicate function (if first param is description)
-	 * @returns this for chaining
-	 */
-	assert(
-		descriptionOrPredicate: string | ((payload: TPayload) => boolean | undefined | Promise<boolean | undefined>),
-		predicate?: (payload: TPayload) => boolean | undefined | Promise<boolean | undefined>
-	): this {
-		const [description, fn] =
-			typeof descriptionOrPredicate === "string"
-				? [descriptionOrPredicate, predicate]
-				: [undefined, descriptionOrPredicate];
-
-		return this.addHandler({
-			type: "assert",
-			description,
-			params: { predicate: fn },
-		});
-	}
-
+export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> extends PayloadHookBuilder<TPayload> {
 	/**
 	 * Add transform handler to modify the request before processing.
 	 *
-	 * @param descriptionOrHandler - Description string or transform function
-	 * @param handler - Transform function (if first param is description)
+	 * @param args - The function, or a description and the function
 	 * @returns this for chaining
 	 */
 	transform<TResult = TPayload>(
-		descriptionOrHandler: string | ((payload: TPayload) => TResult | Promise<TResult>),
-		handler?: (payload: TPayload) => TResult | Promise<TResult>
+		...args: DescribedArguments<(payload: TPayload) => TResult | Promise<TResult>>
 	): SyncServerHookBuilder<TResult, TResponse> {
-		const [description, fn] =
-			typeof descriptionOrHandler === "string" ? [descriptionOrHandler, handler] : [undefined, descriptionOrHandler];
-
-		return this.addHandler<SyncServerHookBuilder<TResult, TResponse>>({
-			type: "transform",
-			description,
-			params: { handler: fn },
-		});
+		return this.addFunction("transform", args);
 	}
 
 	/**
 	 * Add proxy handler (forward message, optionally transform).
 	 * In proxy mode, the transformed payload is sent to the target server.
 	 *
-	 * @param descriptionOrHandler - Description string or transform function
-	 * @param handler - Transform function (if first param is description)
+	 * @param args - The function, or a description and the function
 	 * @returns this for chaining
 	 */
-	proxy(
-		descriptionOrHandler?: string | ((payload: TPayload) => TPayload | Promise<TPayload>),
-		handler?: (payload: TPayload) => TPayload | Promise<TPayload>
-	): this {
-		const [description, fn] =
-			typeof descriptionOrHandler === "string"
-				? [descriptionOrHandler, handler]
-				: typeof descriptionOrHandler === "function"
-					? [undefined, descriptionOrHandler]
-					: [undefined, undefined];
-
-		return this.addHandler({
-			type: "proxy",
-			description,
-			params: { handler: fn },
-		});
+	proxy(...args: ProxyArguments<(payload: TPayload) => TPayload | Promise<TPayload>>): this {
+		const { component } = this.step;
+		if ("isProxy" in component && !component.isProxy) throw needsTarget(argumentsOf(this.step, "proxy"));
+		return this.addProxy(args);
 	}
 
 	/**
@@ -96,22 +61,11 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	 * Use this to mock a backend response for sync protocols (HTTP, gRPC Unary).
 	 * The response type is inferred from the service definition.
 	 *
-	 * @param descriptionOrHandler - Description string or handler function
-	 * @param handler - Handler function (if first param is description)
+	 * @param args - The function, or a description and the function
 	 * @returns this for chaining
 	 */
-	mockResponse(
-		descriptionOrHandler: string | ((payload: TPayload) => TResponse | Promise<TResponse>),
-		handler?: (payload: TPayload) => TResponse | Promise<TResponse>
-	): this {
-		const [description, fn] =
-			typeof descriptionOrHandler === "string" ? [descriptionOrHandler, handler] : [undefined, descriptionOrHandler];
-
-		return this.addHandler({
-			type: "mockResponse",
-			description,
-			params: { handler: fn },
-		});
+	mockResponse(...args: DescribedArguments<(payload: TPayload) => TResponse | Promise<TResponse>>): this {
+		return this.addFunction("mockResponse", args);
 	}
 
 	/**
@@ -127,55 +81,27 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	validate<TOutput>(schema: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse>;
 	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse> {
 		const stepParams = this.step.params as Record<string, unknown>;
-		return this.addHandler<SyncServerHookBuilder<TOutput, TResponse>>({
-			type: "validate",
-			params: {
-				schema: schema ?? undefined,
-				lookupKey: stepParams.messageType,
-				lookupDirection: "request",
-			},
-		});
+		return this.addValidation(schema, stepParams.messageType, this.step.type === "onResponse" ? "response" : "request");
 	}
 
 	/**
 	 * Add delay handler.
 	 *
-	 * @param descriptionOrMs - Description string or delay in ms
-	 * @param ms - Delay in ms or function returning ms (if first param is description)
+	 * @param args - Delay in ms or a function that returns it, or a description and the delay
 	 * @returns this for chaining
 	 */
-	delay(descriptionOrMs: string | number | (() => number), ms?: number | (() => number)): this {
-		const [description, delayValue] =
-			typeof descriptionOrMs === "string" ? [descriptionOrMs, ms] : [undefined, descriptionOrMs];
-
-		return this.addHandler({
-			type: "delay",
-			description,
-			params: { ms: delayValue },
-		});
+	delay(...args: DescribedArguments<number | (() => number)>): this {
+		return this.addDelay(args);
 	}
 
 	/**
 	 * Drop the message (stop propagation).
-	 * In mock mode: returns null to protocol (404/no response)
-	 * In proxy mode: doesn't forward to target
+	 * The client gets no answer: HTTP closes its connection. A proxy sends nothing to the target.
 	 */
 	drop(): this {
 		return this.addHandler({
 			type: "drop",
 			params: {},
 		});
-	}
-
-	/**
-	 * Set timeout for this hook.
-	 * If the request is not received within the timeout, the step fails.
-	 * Updates step.params.timeout (not a handler).
-	 *
-	 * @param ms - Timeout in milliseconds
-	 * @returns this for chaining
-	 */
-	timeout(ms: number): this {
-		return this.setParam("timeout", ms);
 	}
 }

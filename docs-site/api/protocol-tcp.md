@@ -1,89 +1,126 @@
 # @testurio/protocol-tcp
 
-Raw TCP socket protocol support for Testurio. Suitable for custom binary or text protocols over TCP.
+TCP for `AsyncClient` and `AsyncServer`, with text or binary messages.
 
 ```bash
 npm install @testurio/protocol-tcp --save-dev
 ```
 
-**No external dependencies** — uses Node.js built-in `net` module.
-
 ## TcpProtocol
 
-Used with `AsyncClient` and `AsyncServer` components.
-
 ```typescript
+import { AsyncClient, AsyncServer, testCase } from 'testurio';
 import { TcpProtocol } from '@testurio/protocol-tcp';
 
-const protocol = new TcpProtocol<MyTcpService>();
-```
+interface OrderService {
+  clientMessages: {
+    newOrder: { price: number };
+  };
+  serverMessages: {
+    confirmed: { orderId: string };
+  };
+}
 
-### Constructor Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `codec` | `Codec` | `JsonCodec` | Message serialization codec |
-| `lengthFieldLength` | `number` | — | Length field size in bytes for binary framing |
-| `schema` | `AsyncSchemaInput` | — | Zod schemas for runtime validation |
-
-### Usage
-
-```typescript
 const client = new AsyncClient('tcp', {
-  protocol: new TcpProtocol<MyService>(),
+  protocol: new TcpProtocol<OrderService>(),
   targetAddress: { host: 'localhost', port: 9000 },
 });
 
 const server = new AsyncServer('tcp-mock', {
-  protocol: new TcpProtocol<MyService>(),
+  protocol: new TcpProtocol<OrderService>(),
   listenAddress: { host: 'localhost', port: 9000 },
 });
 ```
 
-### Type Definition
+By default a message is one line of JSON: `{ "type": "newOrder", "payload": { "price": 1.5 } }`.
 
-```typescript
-import type { TcpServiceDefinition } from '@testurio/protocol-tcp';
+### Options
 
-interface MyService extends TcpServiceDefinition {
-  clientMessages: {
-    Request: { id: string; action: string; data: string };
-  };
-  serverMessages: {
-    Response: { id: string; result: string; timestamp: number };
-  };
-}
-```
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `schema` | `AsyncSchemaInput` | — | Zod schemas for runtime validation |
+| `codec` | `Codec` | `JsonCodec` | Message serialization codec |
+| `delimiter` | `string` | `"\n"` | End of a message. Not together with `lengthFieldLength` |
+| `lengthFieldLength` | `0 \| 1 \| 2 \| 4 \| 8` | `0` | Size in bytes of a length field before each message. A binary codec needs one |
+| `maxLength` | `number` | `0` | Longest message in bytes, `0` for no limit |
+| `timeout` | `number` | `5000` | Limit in ms for opening a connection with its TLS handshake, `0` for none |
+| `tls` | `boolean` | `false` | TLS for clients without a `tls` option of their own |
+| `serverName` | `string` | — | Name for which the certificate of the server must be valid, instead of the host |
+| `insecureSkipVerify` | `boolean` | `false` | Accept every certificate of a server (testing only) |
+
+An option that is unknown, wrong or contradicts another one throws `ERR_INVALID_OPTION` in the constructor.
 
 ### Binary Codecs
 
 For binary protocols, set `lengthFieldLength` to enable length-prefixed framing:
 
 ```typescript
-const protocol = new TcpProtocol({
-  codec: myBinaryCodec,
-  lengthFieldLength: 4,  // 4-byte length prefix
+import type { Codec } from 'testurio';
+import { decode, encode } from 'msgpackr';
+
+const msgpackCodec: Codec<Uint8Array> = {
+  name: 'msgpack',
+  wireFormat: 'binary',
+  encode: (data) => encode(data),
+  decode: (wire) => decode(typeof wire === 'string' ? Buffer.from(wire) : wire),
+};
+
+const binary = new TcpProtocol<OrderService>({
+  codec: msgpackCodec,
+  lengthFieldLength: 4,  // 4-byte length prefix, on both sides
 });
 ```
 
-### Features
+Without a length field a delimiter could be part of the bytes, so a binary codec without `lengthFieldLength` is refused. The codec must not write a length of its own.
 
-- Persistent TCP connections
-- JSON-based messaging by default (newline-delimited)
-- Custom codec support for binary protocols
-- Length-prefixed framing for binary codecs
-- Connection lifecycle events
-- Proxy mode support
+### Message Size
 
-### Typing Modes
+A message longer than `maxLength`, or longer than the length field can express, fails with `ERR_FRAME_TOO_LARGE`. When it is sent, the connection stays open. When it is received, the connection ends.
+
+A connection that ends in the middle of a message fails with `ERR_FRAME_INCOMPLETE`. Empty lines between messages are ignored.
+
+### TLS
 
 ```typescript
-// Loose mode
-new TcpProtocol()
+import { readFileSync } from 'node:fs';
 
-// Explicit generic
-new TcpProtocol<MyService>()
+const secureServer = new AsyncServer('secure-mock', {
+  protocol: new TcpProtocol<OrderService>(),
+  listenAddress: { host: 'localhost', port: 9000 },
+  tls: { cert: readFileSync('server.crt', 'utf8'), key: readFileSync('server.key', 'utf8') },
+});
 
-// Schema-first
-new TcpProtocol({ schema: mySchema })
+const secureClient = new AsyncClient('secure', {
+  protocol: new TcpProtocol<OrderService>(),
+  targetAddress: { host: 'localhost', port: 9000 },
+  tls: { ca: readFileSync('ca.crt', 'utf8') },
+});
 ```
+
+The certificate of the server is always verified. For a certificate that nobody has signed, pass it as `tls.ca`, or set `tls.insecureSkipVerify: true`. `connect()` succeeds after the TLS handshake.
+
+A server with `tls.ca` asks its clients for a certificate, but also accepts those without one. The context of the connection tells which one a client has.
+
+### Connection Context
+
+Matchers of `onConnection()` and `waitConnection()` get a `TcpConnectionContext`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `remoteAddress` | `string` | IP address of the client |
+| `remotePort` | `number` | Port of the client |
+| `certificate` | `PeerCertificate` | Certificate of the client, when `tls.ca` of the server trusts it |
+
+```typescript
+import type { TcpConnectionContext } from '@testurio/protocol-tcp';
+
+const byCertificate = testCase('billing connects', (test) => {
+  test.use(secureServer).onConnection('billing', {
+    matcher: (context) => (context as TcpConnectionContext).certificate?.subject.CN === 'billing',
+  });
+});
+```
+
+### End of a Connection
+
+TCP tells no reason: `code` and `message` of a disconnect hook are not set. A connection that breaks fails the test case, unless a disconnect hook expects it.

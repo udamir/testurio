@@ -10,9 +10,15 @@ export default defineConfig({
     testTimeout: 30000,
     hookTimeout: 60000,
     globalSetup: ['./tests/global-setup.ts'],
+    coverage: {
+      include: ['packages/*/src/**/*.ts'],
+      reporter: ['text', 'html', 'json-summary'],
+      reportOnFailure: true,
+    },
   },
   resolve: {
     alias: {
+      'testurio/internal': resolve(__dirname, './packages/core/src/internal.ts'),
       'testurio': resolve(__dirname, './packages/core/src'),
       '@testurio/protocol-grpc': resolve(__dirname, './packages/protocol-grpc/src'),
       '@testurio/protocol-ws': resolve(__dirname, './packages/protocol-ws/src'),

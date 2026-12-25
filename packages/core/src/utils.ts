@@ -30,3 +30,8 @@ export function createDeferred<T>(): Deferred<T> {
 	});
 	return { promise, resolve, reject };
 }
+
+/** What was thrown as an Error; everything that is none becomes its text */
+export function toError(reason: unknown): Error {
+	return reason instanceof Error ? reason : new Error(String(reason));
+}

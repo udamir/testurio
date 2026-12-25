@@ -1,226 +1,327 @@
 # Custom Protocol
 
-How to create a custom protocol for Testurio. Protocols are stateless adapter factories — they create server and client adapters but hold no state themselves.
+A protocol creates server and client adapters. It keeps no state: the components own the adapters and close them.
 
-## Choose Your Protocol Type
+| Base class | Components | Examples |
+|---|---|---|
+| `BaseSyncProtocol` | `Client`, `Server` | HTTP, gRPC unary: one response for each request |
+| `BaseAsyncProtocol` | `AsyncClient`, `AsyncServer` | WebSocket, TCP: messages in both directions |
 
-| Type | Interface | Use Case |
-|------|-----------|----------|
-| Sync | `ISyncProtocol` | Request/response (HTTP, gRPC Unary) |
-| Async | `IAsyncProtocol` | Bidirectional/streaming (WebSocket, TCP) |
+The examples of this page use the memory of the process in place of a network. Your own code opens a socket where they use the `Map`.
 
-## Sync Protocol
-
-### Interface
+## Request and Response
 
 ```typescript
-interface ISyncProtocol<M extends SyncOperations> {
-  readonly type: string;
-  readonly $types: M;
-  createServer(config: ServerProtocolConfig): Promise<ISyncServerAdapter>;
-  createClient(config: ClientProtocolConfig): Promise<ISyncClientAdapter>;
-  createMessageTypeMatcher?(messageType: string, payload: unknown): MessageMatcher | string;
-}
-```
-
-### Step-by-Step Implementation
-
-```typescript
-import type {
-  ISyncProtocol,
-  ISyncServerAdapter,
-  ISyncClientAdapter,
-  ServerProtocolConfig,
-  ClientProtocolConfig,
-  SyncOperations,
+import {
+  type Address,
+  BaseSyncProtocol,
+  type ClientProtocolConfig,
+  type ISyncClientAdapter,
+  type ISyncProtocol,
+  type ISyncServerAdapter,
+  type RequestContext,
+  type RequestOptions,
+  type RequestOutcome,
+  type ServerProtocolConfig,
+  type SyncOperations,
 } from 'testurio';
 
-class MyProtocol<M extends SyncOperations = SyncOperations>
-  implements ISyncProtocol<M>
+type Handler<TReq = unknown, TRes = unknown> = (
+  operation: string,
+  request: TReq,
+  context?: RequestContext
+) => Promise<RequestOutcome<TRes>>;
+
+/** The "network": servers by their port */
+const servers = new Map<number, MemoryServer>();
+
+class MemoryServer implements ISyncServerAdapter {
+  handler?: Handler;
+
+  constructor(readonly address: Address) {
+    if (servers.has(address.port)) throw new Error(`port ${address.port} is in use`);
+    servers.set(address.port, this);
+  }
+
+  onRequest<TReq, TRes>(handler: Handler<TReq, TRes>) {
+    this.handler = handler as Handler;
+  }
+
+  async stop() {
+    servers.delete(this.address.port);
+  }
+}
+
+class MemoryClient implements ISyncClientAdapter {
+  constructor(private readonly target: Address) {}
+
+  async request<TReq, TRes>(operation: string, data: TReq, options?: RequestOptions): Promise<TRes> {
+    const handler = servers.get(this.target.port)?.handler;
+    if (!handler) throw new Error('connection refused');
+
+    const outcome = await handler(operation, data, { signal: options?.signal, unhandled: 'an error' });
+    if (outcome.kind === 'answer') return outcome.response as TRes;
+    if (outcome.kind === 'unhandled') throw new Error(`the server does not know "${operation}"`);
+    // Dropped on purpose: no answer until the limit of the client
+    return new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+    });
+  }
+
+  async close() {}
+}
+
+export class MemoryProtocol<S extends SyncOperations = SyncOperations>
+  extends BaseSyncProtocol<S>
+  implements ISyncProtocol<S>
 {
-  readonly type = 'my-protocol';
-  readonly $types!: M; // phantom type — never assigned at runtime
+  readonly type = 'memory';
 
-  async createServer(config: ServerProtocolConfig): Promise<ISyncServerAdapter> {
-    // Create and return your server adapter
-    return new MyServerAdapter(config);
+  async createServer({ listenAddress }: ServerProtocolConfig) {
+    return new MemoryServer(listenAddress);
   }
 
-  async createClient(config: ClientProtocolConfig): Promise<ISyncClientAdapter> {
-    // Create and return your client adapter
-    return new MyClientAdapter(config);
+  async createClient({ targetAddress }: ClientProtocolConfig) {
+    return new MemoryClient(targetAddress);
   }
 }
 ```
 
-### Server Adapter
+Use it like the protocols of Testurio:
 
 ```typescript
-interface ISyncServerAdapter {
-  onRequest<TReq, TRes>(
-    handler: (messageType: string, request: TReq) => Promise<TRes | null>,
-  ): void;
-  stop(): Promise<void>;
+import { Client, Server, TestScenario, testCase } from 'testurio';
+
+interface Calculator {
+  add: { request: { a: number; b: number }; response: { sum: number } };
 }
+
+const server = new Server('calculator', {
+  protocol: new MemoryProtocol<Calculator>(),
+  listenAddress: { host: 'localhost', port: 1 },
+});
+
+const client = new Client('api', {
+  protocol: new MemoryProtocol<Calculator>(),
+  targetAddress: { host: 'localhost', port: 1 },
+});
+
+const scenario = new TestScenario({ name: 'Calculator', components: [server, client] });
+
+const add = testCase('adds two numbers', (test) => {
+  const api = test.use(client);
+
+  api.request('add', { a: 1, b: 2 });
+  test.use(server).onRequest('add').mockResponse(({ a, b }) => ({ sum: a + b }));
+  api.onResponse('add').assert((res) => res.sum === 3);
+});
 ```
 
+### Rules
+
+- `createServer()` resolves when the server listens. `address` is the real address, also when port `0` was asked for.
+- The handler of `onRequest()` returns what becomes of the request:
+
+| `kind` | Meaning |
+|---|---|
+| `answer` | Send `response` |
+| `drop` | Send nothing, on purpose |
+| `unhandled` | No hook wanted the request. Send the answer that your protocol has for this, as HTTP does with `404` |
+
+- `request()` rejects when there is no response. If your protocol regards some answers as failures, as gRPC does with every status except `OK`, resolve with `{ ok: false, response, reason, code? }`.
+- `request()` ends when `options.signal` is aborted, and after `options.timeout` ms if it is set. `timeout` in the data of a request is the limit that the user set for it.
+- `close()` and `stop()` resolve when nothing is open any more.
+
+### Optional Methods
+
+| Member | Purpose |
+|---|---|
+| `schema` | Schemas for the [validation](/guide/schema-validation) |
+| `createMessageTypeMatcher(operation, options)` | Make a matcher from the second argument of `onRequest()`, as HTTP does with the method and the path |
+| `needsRoute` | `true` when a server does not learn the names of the operations, so that a hook needs these options |
+| `checkRequest(request)`, `checkAnswer(answer)` | Find what is wrong with a request or an answer before it is sent |
+| `checkMessage(operation, direction, message)` | Throw for a message that cannot be sent, and return the fields that would be lost |
+| `noPathHint` | Set it when your protocol has no use for `path` of an address. Such a path is then refused, with this text as the hint |
+| `requestForSchema(operation, request)`, `requestFromSchema(operation, result, request)` | The form in which a schema describes a request, and the way back after `.validate()` |
+| `describeFailure(response)` | Text of an answer that is a failure and that no schema describes |
+
+## Connections
+
+A connection has an adapter on both sides, `IAsyncClientAdapter`:
+
 ```typescript
-class MyServerAdapter implements ISyncServerAdapter {
-  private handler?: (messageType: string, request: unknown) => Promise<unknown>;
+import { randomUUID } from 'node:crypto';
+import {
+  type AsyncMessages,
+  BaseAsyncProtocol,
+  type DisconnectReason,
+  type IAsyncClientAdapter,
+  type IAsyncProtocol,
+  type IAsyncServerAdapter,
+  type Message,
+} from 'testurio';
 
-  constructor(private config: ServerProtocolConfig) {
-    // Start listening on config.listenAddress
+const listeners = new Map<number, MemoryListener>();
+
+class MemoryConnection implements IAsyncClientAdapter {
+  readonly id = randomUUID();
+  isConnected = true;
+  peer?: MemoryConnection;
+  private received: Message[] = [];
+  private ending?: { reason?: DisconnectReason };
+  private messageHandler?: (message: Message) => void;
+  private closeHandler?: (reason?: DisconnectReason) => void;
+
+  async send(message: Message) {
+    if (!this.isConnected) throw new Error('the connection is closed');
+    this.peer?.receive(structuredClone(message));
   }
 
-  onRequest<TReq, TRes>(
-    handler: (messageType: string, request: TReq) => Promise<TRes | null>,
-  ): void {
-    this.handler = handler as (messageType: string, request: unknown) => Promise<unknown>;
+  async close(reason?: DisconnectReason) {
+    this.peer?.end(reason);
+    this.end(reason);
   }
 
-  async stop(): Promise<void> {
-    // Clean up server resources
+  // What came before a handler was set waits for it
+  onMessage(handler: (message: Message) => void) {
+    this.messageHandler = handler;
+    for (const message of this.received.splice(0)) handler(message);
+  }
+
+  onClose(handler: (reason?: DisconnectReason) => void) {
+    this.closeHandler = handler;
+    if (this.ending) handler(this.ending.reason);
+  }
+
+  // Nothing can go wrong while the connection stays open
+  onError() {}
+
+  private receive(message: Message) {
+    if (this.messageHandler) this.messageHandler(message);
+    else this.received.push(message);
+  }
+
+  private end(reason?: DisconnectReason) {
+    if (this.ending) return;
+    this.isConnected = false;
+    this.ending = { reason };
+    this.closeHandler?.(reason);
   }
 }
-```
 
-### Client Adapter
+class MemoryListener implements IAsyncServerAdapter {
+  private handler?: (connection: IAsyncClientAdapter) => void;
+  private readonly connections = new Set<MemoryConnection>();
 
-```typescript
-interface ISyncClientAdapter {
-  request<TReq, TRes>(messageType: string, data: TReq, timeout?: number): Promise<TRes>;
-  close(): Promise<void>;
-}
-```
-
-```typescript
-class MyClientAdapter implements ISyncClientAdapter {
-  constructor(private config: ClientProtocolConfig) {
-    // Connect to config.targetAddress
+  constructor(readonly address: Address) {
+    listeners.set(address.port, this);
   }
 
-  async request<TReq, TRes>(
-    messageType: string,
-    data: TReq,
-    timeout?: number,
-  ): Promise<TRes> {
-    // Send request and return response
+  onConnection(handler: (connection: IAsyncClientAdapter) => void) {
+    this.handler = handler;
   }
 
-  async close(): Promise<void> {
-    // Clean up client resources
+  accept(client: MemoryConnection) {
+    const own = new MemoryConnection();
+    own.peer = client;
+    client.peer = own;
+    this.connections.add(own);
+    this.handler?.(own);
+  }
+
+  async stop() {
+    listeners.delete(this.address.port);
+    for (const connection of this.connections) await connection.close();
   }
 }
-```
 
-## Async Protocol
-
-### Interface
-
-```typescript
-interface IAsyncProtocol<M extends AsyncMessages> {
-  readonly type: string;
-  readonly $types: M;
-  createServer(config: ServerProtocolConfig): Promise<IAsyncServerAdapter>;
-  createClient(config: ClientProtocolConfig): Promise<IAsyncClientAdapter>;
-}
-```
-
-### Implementation
-
-```typescript
-class MyAsyncProtocol<M extends AsyncMessages = AsyncMessages>
+export class MemoryStreamProtocol<M extends AsyncMessages = AsyncMessages>
+  extends BaseAsyncProtocol<M>
   implements IAsyncProtocol<M>
 {
-  readonly type = 'my-async-protocol';
-  readonly $types!: M;
+  readonly type = 'memory-stream';
 
-  async createServer(config: ServerProtocolConfig): Promise<IAsyncServerAdapter> {
-    return new MyAsyncServerAdapter(config);
+  async createServer({ listenAddress }: ServerProtocolConfig) {
+    return new MemoryListener(listenAddress);
   }
 
-  async createClient(config: ClientProtocolConfig): Promise<IAsyncClientAdapter> {
-    return new MyAsyncClientAdapter(config);
+  async createClient({ targetAddress }: ClientProtocolConfig) {
+    const listener = listeners.get(targetAddress.port);
+    if (!listener) throw new Error('connection refused');
+    const connection = new MemoryConnection();
+    listener.accept(connection);
+    return connection;
   }
 }
 ```
 
-### Async Server Adapter
+A `Message` is `{ type, payload, traceId? }`.
 
 ```typescript
-interface IAsyncServerAdapter {
-  onConnection(handler: (connection: IAsyncClientAdapter) => void): void;
-  stop(): Promise<void>;
-}
-```
+import { AsyncClient, AsyncServer } from 'testurio';
 
-### Async Client Adapter
-
-```typescript
-interface IAsyncClientAdapter<TContext = unknown> {
-  readonly id: string;
-  readonly context?: TContext;
-  readonly isConnected: boolean;
-  send(message: Message): Promise<void>;
-  close(): Promise<void>;
-  onMessage(handler: (message: Message) => void): void;
-  onClose(handler: (reason?: DisconnectReason) => void): void;
-  onError(handler: (error: Error) => void): void;
-}
-```
-
-Pass a `DisconnectReason` (`{ code?, message?, error? }`) to the close handler when your protocol knows why the connection ended. Set `error` when the ending is a failure: it fails the test case unless a disconnect hook expects it. Report such an ending only to the close handler, not to the error handler as well.
-
-## Configuration Types
-
-```typescript
-interface ServerProtocolConfig {
-  listenAddress: Address;
-  targetAddress?: Address; // present when in proxy mode
+interface Echo {
+  clientMessages: { ping: { seq: number } };
+  serverMessages: { pong: { seq: number } };
 }
 
-interface ClientProtocolConfig {
-  targetAddress: Address;
-}
+const echoServer = new AsyncServer('echo', {
+  protocol: new MemoryStreamProtocol<Echo>(),
+  listenAddress: { host: 'localhost', port: 2 },
+});
 
-interface Address {
-  host: string;
-  port: number;
-  path?: string;
-}
+const echoClient = new AsyncClient('client', {
+  protocol: new MemoryStreamProtocol<Echo>(),
+  targetAddress: { host: 'localhost', port: 2 },
+});
+
+const echoScenario = new TestScenario({ name: 'Echo', components: [echoServer, echoClient] });
+
+const echo = testCase('answers a ping', (test) => {
+  const stream = test.use(echoClient);
+
+  stream.connect();
+  stream.sendMessage('ping', { seq: 1 });
+  test.use(echoServer).onMessage('ping').mockEvent('pong', ({ seq }) => ({ seq }));
+  stream.waitEvent('pong', { matcher: (event) => event.seq === 1 });
+});
 ```
 
-## Packaging
+The event of this protocol arrives at once, before `waitEvent()` starts. With a matcher the step accepts it.
 
-Package your protocol as `@testurio/protocol-*` or `testurio-protocol-*`:
+### Rules
 
-```
-my-protocol/
-├── src/
-│   ├── protocol.ts      # ISyncProtocol/IAsyncProtocol
-│   ├── server-adapter.ts
-│   ├── client-adapter.ts
-│   └── index.ts
-├── package.json          # peerDependency on "testurio"
-└── tsconfig.json
-```
+- `createClient()` resolves when the connection is open. Its handlers are set after that, so keep everything that arrives earlier.
+- `onConnection()` is called once for each connection. Its handlers are set during this call.
+- `isConnected` is `false` as soon as nothing can be sent.
+- The handler of `onClose()` is called exactly once, also after your own `close()`. Its reason is `{ code?, message?, error? }`. Set `error` when the end is a failure: it fails the test case unless a disconnect hook expects it.
+- The handler of `onError()` is for errors that leave the connection open. An error that ends it goes to `onClose()` only.
+- `context` is what a matcher of `onConnection()` gets.
+- `forwardParams` are the parameters with which a proxy connects to its backend.
+- `close(reason)` tells the other side the reason, if your protocol can send one. `checkDisconnect(reason)` of the protocol refuses reasons that cannot be sent.
+
+The type of the parameters of `connect()` is the second type argument of `BaseAsyncProtocol`. The values come in `connectParams` of `createClient()`.
+
+## Configuration
+
+| Field | Description |
+|---|---|
+| `listenAddress` | Address of a server |
+| `targetAddress` | Address for a client, also for the one that a proxy uses for its backend |
+| `tls` | [TLS options](/api/core#tls) |
+| `timeouts` | Limits for connecting and for requests |
+| `connectParams` | Parameters of `connect()` |
+
+A proxy needs nothing in the protocol: Testurio connects a server and clients of the protocol.
+
+## Package
+
+Name it `testurio-protocol-*` and let the user install `testurio`:
 
 ```json
 {
   "peerDependencies": {
-    "testurio": "^0.x"
+    "testurio": "^0.9.0"
   }
 }
-```
-
-## Usage
-
-```typescript
-import { Client, Server, TestScenario } from 'testurio';
-import { MyProtocol } from 'my-protocol';
-
-const server = new Server('my-server', {
-  protocol: new MyProtocol<MyServiceDef>(),
-  listenAddress: { host: 'localhost', port: 5000 },
-});
 ```

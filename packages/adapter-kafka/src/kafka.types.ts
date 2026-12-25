@@ -1,39 +1,143 @@
 /**
  * Kafka Adapter Types
  *
- * Configuration and type definitions for the Kafka MQ adapter.
+ * Configuration and type definitions for the Kafka MQ adapter. The types of the Kafka client library
+ * are not part of them.
  */
 
-import type { ConsumerConfig, KafkaConfig, logLevel, ProducerConfig } from "kafkajs";
+import type { Socket } from "node:net";
+import type { ConnectionOptions } from "node:tls";
+
+/** How often and how long a request is repeated */
+export interface KafkaRetryOptions {
+	/** Longest pause between two attempts in ms */
+	maxRetryTime?: number;
+	/** First pause in ms */
+	initialRetryTime?: number;
+	/** Randomness of the pause, from 0 to 1 */
+	factor?: number;
+	/** What the pause is multiplied with after each attempt */
+	multiplier?: number;
+	/** Attempts after the first one */
+	retries?: number;
+}
+
+export interface KafkaConsumerRetryOptions extends KafkaRetryOptions {
+	/** Whether a consumer starts again after an error that it could not recover from */
+	restartOnFailure?: (error: Error) => Promise<boolean>;
+}
+
+/** 0: nothing, 1: errors, 2: warnings, 4: info, 5: debug */
+export type KafkaLogLevel = 0 | 1 | 2 | 4 | 5;
+
+export interface KafkaLogEntry {
+	namespace: string;
+	level: number;
+	label: string;
+	log: { readonly timestamp: string; readonly message: string; [key: string]: unknown };
+}
+
+/** A SASL mechanism of your own */
+export interface KafkaSaslMechanism {
+	mechanism: string;
+	authenticationProvider: (args: {
+		host: string;
+		port: number;
+		saslAuthenticate: <T>(args: {
+			request: { encode: () => Buffer | Promise<Buffer> };
+			response?: { decode: (response: Buffer) => Buffer | Promise<Buffer>; parse: (data: Buffer) => T };
+		}) => Promise<unknown>;
+	}) => { authenticate: () => Promise<void> };
+}
+
+export type KafkaSaslOptions =
+	| { mechanism: "plain"; username: string; password: string }
+	| { mechanism: "scram-sha-256"; username: string; password: string }
+	| { mechanism: "scram-sha-512"; username: string; password: string }
+	| {
+			mechanism: "aws";
+			authorizationIdentity: string;
+			accessKeyId: string;
+			secretAccessKey: string;
+			sessionToken?: string;
+	  }
+	| { mechanism: "oauthbearer"; oauthBearerProvider: () => Promise<{ value: string }> }
+	| KafkaSaslMechanism;
+
+/** Further options of the connection. They win over the other options of the adapter. */
+export interface KafkaClientOptions {
+	connectionTimeout?: number;
+	authenticationTimeout?: number;
+	reauthenticationThreshold?: number;
+	requestTimeout?: number;
+	enforceRequestTimeout?: boolean;
+	retry?: KafkaRetryOptions;
+	socketFactory?: (args: { host: string; port: number; ssl: ConnectionOptions; onConnect: () => void }) => Socket;
+	logCreator?: (level: number) => (entry: KafkaLogEntry) => void;
+}
+
+export interface KafkaPartitionerArgs {
+	topic: string;
+	partitionMetadata: Array<{ partitionId: number; leader: number; replicas: number[]; isr: number[] }>;
+	message: {
+		key?: Buffer | string | null;
+		value: Buffer | string | null;
+		partition?: number;
+		headers?: Record<string, Buffer | string | Array<Buffer | string> | undefined>;
+		timestamp?: string;
+	};
+}
+
+export interface KafkaProducerOptions {
+	/** Chooses the partition of a message. By default it depends on the key. */
+	createPartitioner?: () => (args: KafkaPartitionerArgs) => number;
+	retry?: KafkaRetryOptions;
+	metadataMaxAge?: number;
+	allowAutoTopicCreation?: boolean;
+	idempotent?: boolean;
+	transactionalId?: string;
+	transactionTimeout?: number;
+	maxInFlightRequests?: number;
+}
+
+export interface KafkaConsumerOptions {
+	metadataMaxAge?: number;
+	sessionTimeout?: number;
+	rebalanceTimeout?: number;
+	heartbeatInterval?: number;
+	maxBytesPerPartition?: number;
+	minBytes?: number;
+	maxBytes?: number;
+	/**
+	 * How long the broker holds a request for messages when there are none. Closing a subscriber can
+	 * take as long.
+	 * @default 100
+	 */
+	maxWaitTimeInMs?: number;
+	retry?: KafkaConsumerRetryOptions;
+	allowAutoTopicCreation?: boolean;
+	maxInFlightRequests?: number;
+	readUncommitted?: boolean;
+	rackId?: string;
+}
 
 /**
- * Per-subscribe params for Kafka (passed through `Subscriber.subscribe(topic, params)`
- * AND used as adapter-wide defaults via `KafkaAdapterConfig.defaultSubscribeParams`).
- *
- * Both fields are optional. The semantics around `groupId` are intentionally
- * tuned for per-test-case isolation:
- *
- * - Provided explicitly on `defaultSubscribeParams.groupId`: every test case's
- *   per-TC subscriber adapter is constructed with that fixed groupId — all
- *   test cases share one Kafka consumer group and compete for partitions on
- *   shared topics (Kafka semantics).
- * - Omitted: the framework auto-generates `testurio-${randomSuffix(8)}` per
- *   `createSubscriber()` call so every test case gets a unique consumer
- *   group. **This is the recommended default.**
- *
- * `fromBeginning` is honored at `consumer.subscribe({ topic, fromBeginning })`
- * time. Per-call override via `ev.subscribe('topic', { fromBeginning: true })`
- * is supported; the first explicit value per topic wins under Kafka semantics
- * (`fromBeginning` only affects the initial subscribe of a topic per consumer).
+ * Parameters of a subscription, for one call of `subscribe(topic, params)` or for all of them in
+ * `KafkaAdapterConfig.defaultSubscribeParams`.
  */
 export interface KafkaSubscribeParams {
 	/**
-	 * Consumer group ID. Optional — omit to get auto-generated per-TC groupId.
+	 * Consumer group of all test cases. Only `defaultSubscribeParams` can set it.
+	 *
+	 * Leave it out: every test case then gets a group of its own and sees all messages. With a
+	 * `groupId` Kafka gives each message to only one of the test cases that run at the same time, and
+	 * these have to subscribe to the same topics.
 	 */
 	groupId?: string;
 	/**
-	 * Whether new topic subscriptions read from the beginning of the topic.
-	 * Defaults to `false` when omitted.
+	 * Whether a new topic is read from its beginning, unless the group has read it before. The first
+	 * value for a topic counts.
+	 * @default false
 	 */
 	fromBeginning?: boolean;
 }
@@ -54,25 +158,12 @@ export interface KafkaAdapterConfig {
 	 */
 	clientId?: string;
 
-	/**
-	 * Adapter-wide defaults for `KafkaSubscriberAdapter` instances spawned by
-	 * this adapter. Used by every `createSubscriber()` call (i.e. every test
-	 * case in the default per-TC isolation mode).
-	 *
-	 * Per-call subscribe-level overrides flow through
-	 * `ev.subscribe('topic', { fromBeginning: true })` and override the
-	 * per-topic field at subscribe time.
-	 *
-	 * **v5.8 BREAKING vs master**: the top-level `groupId` and `fromBeginning`
-	 * fields are removed. Migration:
-	 * `new KafkaAdapter({ brokers, groupId, fromBeginning })`
-	 * → `new KafkaAdapter({ brokers, defaultSubscribeParams: { groupId, fromBeginning } })`.
-	 */
+	/** Defaults for every subscription of this adapter */
 	defaultSubscribeParams?: KafkaSubscribeParams;
 
 	/**
-	 * Connection timeout in milliseconds
-	 * @default 30000
+	 * Limit for connecting to a broker in milliseconds
+	 * @default 10000 (3000 when `testMode` is enabled)
 	 */
 	connectionTimeout?: number;
 
@@ -85,33 +176,33 @@ export interface KafkaAdapterConfig {
 	/**
 	 * SSL/TLS configuration
 	 */
-	ssl?: boolean | KafkaConfig["ssl"];
+	ssl?: boolean | ConnectionOptions;
 
 	/**
 	 * SASL authentication configuration
 	 */
-	sasl?: KafkaConfig["sasl"];
+	sasl?: KafkaSaslOptions;
 
 	/**
-	 * Log level for KafkaJS
-	 * @default logLevel.WARN
+	 * Log level of the Kafka client: 0 nothing, 1 errors, 2 warnings, 4 info, 5 debug
+	 * @default 2
 	 */
-	logLevel?: logLevel;
+	logLevel?: KafkaLogLevel;
 
 	/**
-	 * Additional KafkaJS configuration options
+	 * Further options of the connection
 	 */
-	kafkaOptions?: Partial<KafkaConfig>;
+	kafkaOptions?: KafkaClientOptions;
 
 	/**
 	 * Producer-specific configuration
 	 */
-	producerOptions?: ProducerConfig;
+	producerOptions?: KafkaProducerOptions;
 
 	/**
 	 * Consumer-specific configuration
 	 */
-	consumerOptions?: Omit<ConsumerConfig, "groupId">;
+	consumerOptions?: KafkaConsumerOptions;
 
 	/**
 	 * Enable test mode with optimized timeouts for faster consumer coordination.
@@ -124,54 +215,12 @@ export interface KafkaAdapterConfig {
 	testMode?: boolean;
 
 	/**
-	 * Maximum time (in milliseconds) that the Kafka subscriber adapter will
-	 * wait for the `consumer.events.GROUP_JOIN` event before rejecting with
-	 * `ConsumerJoinTimeoutError`. Applies to both the initial subscribe-time
-	 * activation and to the disconnect-reconnect restart path used when new
-	 * topics are added after the consumer is already running.
+	 * Longest time in milliseconds that a subscription waits for its consumer group. After it the
+	 * subscription fails with `ConsumerJoinTimeoutError`.
 	 *
 	 * @default 30000 (5000 when `testMode` is enabled)
 	 */
 	groupJoinTimeoutMs?: number;
-}
-
-/**
- * Constructor options for `KafkaSubscriberAdapter`. Replaces the v5.6 anonymous
- * object literal in `KafkaAdapter.createSubscriber` — keeps the field set
- * documented and discoverable from a single named type.
- */
-export interface KafkaSubscriberAdapterOptions {
-	/**
-	 * Kafka client. Held by the subscriber adapter so it can mint a fresh
-	 * `Consumer` during the disconnect-reconnect restart path triggered by
-	 * adding a new topic to an already-running consumer.
-	 */
-	kafka: import("kafkajs").Kafka;
-	/** Resolved consumer group id (auto-generated or user-provided). */
-	groupId: string;
-	/**
-	 * Whether `groupId` was auto-generated by the framework. The parent
-	 * `KafkaAdapter` tracks auto-generated ids in `_autoGeneratedGroupIds`
-	 * and sweeps them via one shared admin client at `dispose()` time.
-	 */
-	autoGeneratedGroupId: boolean;
-	/**
-	 * Default `fromBeginning` value used when a topic is subscribed without
-	 * an explicit per-call override (Phase 1.5 auto-subscribe path).
-	 */
-	defaultFromBeginning?: boolean;
-	/**
-	 * Consumer config carried over from the parent `KafkaAdapter` (used when
-	 * rebuilding the consumer during the restart path).
-	 */
-	consumerOptions?: Omit<ConsumerConfig, "groupId">;
-	/** Optional GROUP_JOIN timeout override (default 30 s). */
-	joinTimeoutMs?: number;
-	/**
-	 * Called from `close()` after `consumer.disconnect()` so the parent
-	 * adapter can deregister this subscriber from its registry.
-	 */
-	onClose?: (adapter: import("./kafka.subscriber.adapter").KafkaSubscriberAdapter) => void;
 }
 
 /**

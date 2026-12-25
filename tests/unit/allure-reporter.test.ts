@@ -21,7 +21,7 @@ import {
 	Status,
 } from "@testurio/reporter-allure";
 import type { TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 describe("AllureReporter", () => {
 	let tempDir: string;
@@ -41,6 +41,7 @@ describe("AllureReporter", () => {
 		type: "request",
 		description: "Send request",
 		componentName: "api",
+		status: "passed",
 		passed: true,
 		duration: 50,
 		startTime: 1_700_000_000_000,
@@ -49,7 +50,9 @@ describe("AllureReporter", () => {
 	});
 
 	const createTestCaseResult = (overrides: Partial<TestCaseResult> = {}): TestCaseResult => ({
+		testCaseId: "tc_1",
 		name: "Test case",
+		status: "passed",
 		passed: true,
 		duration: 100,
 		startTime: Date.now(),
@@ -57,7 +60,9 @@ describe("AllureReporter", () => {
 		steps: [createStepResult()],
 		passedSteps: 1,
 		failedSteps: 0,
+		skippedSteps: 0,
 		totalSteps: 1,
+		warnings: [],
 		...overrides,
 	});
 
@@ -71,6 +76,7 @@ describe("AllureReporter", () => {
 		passedTests: 1,
 		failedTests: 0,
 		totalTests: 1,
+		warnings: [],
 		...overrides,
 	});
 
@@ -81,9 +87,6 @@ describe("AllureReporter", () => {
 	): Record<string, unknown> => {
 		reporter.onStart({ name: "Test", startTime: Date.now() });
 		reporter.onTestCaseStart({ name: testCaseResult.name });
-		for (const step of testCaseResult.steps) {
-			reporter.onStepComplete(step);
-		}
 		reporter.onTestCaseComplete(testCaseResult);
 		reporter.onComplete(createTestResult({ testCases: [testCaseResult] }));
 
@@ -115,7 +118,6 @@ describe("AllureReporter", () => {
 
 			reporter.onStart({ name: "Test", startTime: Date.now() });
 			reporter.onTestCaseStart({ name: "Test case" });
-			reporter.onStepComplete(createStepResult());
 			reporter.onTestCaseComplete(createTestCaseResult());
 
 			const files = fs.readdirSync(tempDir);
@@ -128,7 +130,6 @@ describe("AllureReporter", () => {
 
 			reporter.onStart({ name: "Test", startTime: Date.now() });
 			reporter.onTestCaseStart({ name: "Test case" });
-			reporter.onStepComplete(createStepResult());
 			reporter.onTestCaseComplete(createTestCaseResult());
 			reporter.onComplete(createTestResult());
 
@@ -165,18 +166,17 @@ describe("AllureReporter", () => {
 
 			// First test case
 			reporter.onTestCaseStart({ name: "Test case 1" });
-			reporter.onStepComplete(createStepResult());
 			reporter.onTestCaseComplete(createTestCaseResult({ name: "Test case 1" }));
 
 			// Second test case
 			reporter.onTestCaseStart({ name: "Test case 2" });
-			reporter.onStepComplete(createStepResult());
 			reporter.onTestCaseComplete(createTestCaseResult({ name: "Test case 2" }));
 
 			reporter.onComplete(
 				createTestResult({
 					testCases: [createTestCaseResult({ name: "Test case 1" }), createTestCaseResult({ name: "Test case 2" })],
 					totalTests: 2,
+					warnings: [],
 					passedTests: 2,
 				})
 			);
@@ -266,6 +266,7 @@ describe("AllureReporter", () => {
 				reporter,
 				createTestCaseResult({
 					passed: false,
+					status: "failed",
 					error: "AssertionError: expected 200 to equal 404",
 					stackTrace: "at test.ts:10:5",
 				})
@@ -282,6 +283,7 @@ describe("AllureReporter", () => {
 				reporter,
 				createTestCaseResult({
 					passed: false,
+					status: "failed",
 					error: "expect(received).toBe(expected)",
 				})
 			);
@@ -295,6 +297,7 @@ describe("AllureReporter", () => {
 				reporter,
 				createTestCaseResult({
 					passed: false,
+					status: "broken",
 					error: "TypeError: Cannot read property 'foo' of undefined",
 				})
 			);
@@ -308,6 +311,7 @@ describe("AllureReporter", () => {
 				reporter,
 				createTestCaseResult({
 					passed: false,
+					status: "broken",
 					error: undefined,
 				})
 			);
@@ -505,55 +509,6 @@ describe("AllureReporter", () => {
 			const steps = result.steps as Array<{ parameters: Array<{ name: string }> }>;
 			const requestParams = steps[0].parameters.filter((p) => p.name === "request");
 			expect(requestParams).toHaveLength(0);
-		});
-
-		it("aliases 'parameters' to 'attachments' (deprecated) and writes a JSON attachment", () => {
-			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-			try {
-				const reporter = new AllureReporter({ resultsDir: tempDir, includePayloads: "parameters" });
-				const result = runAndGetResult(
-					reporter,
-					createTestCaseResult({
-						steps: [createStepResult({ metadata: { request: { body: "test data" } } })],
-					})
-				);
-
-				const steps = result.steps as Array<{
-					parameters: Array<{ name: string }>;
-					attachments: Array<{ name: string; type: string }>;
-				}>;
-				expect(steps[0].parameters.some((p) => p.name === "request")).toBe(false);
-				expect(steps[0].attachments.some((a) => a.name === "request")).toBe(true);
-				expect(warnSpy.mock.calls.some(([msg]) => String(msg).includes('"parameters" is deprecated'))).toBe(true);
-			} finally {
-				warnSpy.mockRestore();
-			}
-		});
-
-		it("warns that maxPayloadSize is deprecated and is not applied to payloads", () => {
-			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-			try {
-				const longData = "x".repeat(2000);
-				const reporter = new AllureReporter({
-					resultsDir: tempDir,
-					includePayloads: "attachments",
-					maxPayloadSize: 100,
-				});
-				runAndGetResult(
-					reporter,
-					createTestCaseResult({
-						steps: [createStepResult({ metadata: { request: longData } })],
-					})
-				);
-
-				const attachmentFiles = fs.readdirSync(tempDir).filter((f) => f.includes("-attachment."));
-				expect(attachmentFiles.length).toBeGreaterThan(0);
-				const written = fs.readFileSync(path.join(tempDir, attachmentFiles[0]), "utf-8");
-				expect(written.length).toBeGreaterThan(1000);
-				expect(warnSpy.mock.calls.some(([msg]) => String(msg).includes("maxPayloadSize is deprecated"))).toBe(true);
-			} finally {
-				warnSpy.mockRestore();
-			}
 		});
 
 		it("should create attachment file when mode is 'attachments'", () => {
@@ -823,7 +778,9 @@ describe("ResultConverter - Edge Cases", () => {
 		// Tests that same test name produces same historyId/testCaseId
 
 		const createTestCase = (name: string): TestCaseResult => ({
+			testCaseId: "tc_1",
 			name,
+			status: "passed",
 			passed: true,
 			duration: 100,
 			startTime: Date.now(),
@@ -831,7 +788,9 @@ describe("ResultConverter - Edge Cases", () => {
 			steps: [],
 			passedSteps: 0,
 			failedSteps: 0,
+			skippedSteps: 0,
 			totalSteps: 0,
+			warnings: [],
 		});
 
 		it("should generate same historyId for same test name", () => {
@@ -874,6 +833,7 @@ describe("ResultConverter - Edge Cases", () => {
 			passedTests: 0,
 			failedTests: 0,
 			totalTests: 0,
+			warnings: [],
 		});
 
 		it("should generate unique UUID on each call", () => {

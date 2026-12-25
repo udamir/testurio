@@ -405,8 +405,8 @@ describe.skipIf(!isClickHouseAvailable())("Retry — DataSource (ClickHouse)", (
 			const errMsg = result.testCases[0].steps.find((s) => !s.passed)?.error;
 			expect(errMsg).toContain("timeout after 1500ms");
 			expect(errMsg).not.toContain("Retry exhausted");
-			// The loop was running before the deadline killed it.
-			expect(execCalls).toBeGreaterThanOrEqual(5);
+			// The loop was running before the deadline killed it. How often depends on the query time.
+			expect(execCalls).toBeGreaterThanOrEqual(2);
 			// Timeout fires close to 1500ms, not at the retry-default 5000ms.
 			expect(elapsed).toBeLessThan(3000);
 		}, 10_000);

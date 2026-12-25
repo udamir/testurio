@@ -1,0 +1,27 @@
+openapi: 3.0.3
+info: { title: Slashes, version: "1" }
+paths:
+  /files/{id}:
+    get:
+      operationId: getFile
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: folder, in: query, schema: { type: string, pattern: "^/api/" } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: string, pattern: "/end$" } } } }
+        default: { description: any, content: { application/json: { schema: { $ref: "#/components/schemas/Texts" } } } }
+components:
+  schemas:
+    Texts:
+      type: object
+      properties:
+        only: { type: string, pattern: "/" }
+        escaped: { type: string, pattern: "^a\\/" }
+        class: { type: string, pattern: "/[^/]+/" }
+        backslash: { type: string, pattern: "^a\\\\/" }
+        unicode: { type: string, pattern: "/\\p{L}/" }
+        delimited: { type: string, pattern: "/^abc$/" }
+        hostile: { type: string, pattern: "/'\\); globalThis.injected = 'pattern'; \\('/" }
+        pattern: { type: string, enum: ["/a/", "b"] }
+        default: { type: string, pattern: "^x/", default: "x/" }
+        data: { type: object, properties: { pattern: { type: string } }, default: { pattern: "/data/" } }

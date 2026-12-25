@@ -5,8 +5,9 @@
  * Pure data builder - contains NO execution logic.
  */
 
+import { createError } from "../../errors/create-error";
 import { BaseStepBuilder } from "../base/step-builder";
-import type { DefaultTopics, Topic, Topics } from "../mq.base";
+import type { DefaultTopics, MessageOf, Payload, QueueMessage, Topic, Topics } from "../mq.base";
 import { SubscriberSubscribeStepBuilder } from "./subscriber.action-step-builder";
 import { SubscriberHookBuilder } from "./subscriber.hook-builder";
 
@@ -26,11 +27,11 @@ import { SubscriberHookBuilder } from "./subscriber.hook-builder";
  */
 export class SubscriberStepBuilder<
 	T extends Topics<T> = DefaultTopics,
-	TMessage = unknown,
+	TMessage = QueueMessage,
 	P = unknown,
 > extends BaseStepBuilder {
 	/**
-	 * Handle incoming message (non-strict hook).
+	 * Handle incoming message. Every hook that matches gets it, and a wait step as well.
 	 *
 	 * Works regardless of timing - message can arrive before or after step starts.
 	 *
@@ -39,8 +40,12 @@ export class SubscriberStepBuilder<
 	 */
 	onMessage<K extends Topic<T>>(
 		topic: K,
-		options?: { matcher?: (message: TMessage) => boolean }
-	): SubscriberHookBuilder<TMessage> {
+		options?: { matcher?: (message: MessageOf<TMessage, Payload<T, K>>) => boolean }
+	): SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>> {
+		const check = this.argumentsOf("onMessage");
+		check.name("topic", topic);
+		this.requireTestCase("onMessage", [topic]);
+		check.hookOptions(options);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -54,14 +59,15 @@ export class SubscriberStepBuilder<
 				handlers: [],
 				mode: "hook",
 			},
-			SubscriberHookBuilder<TMessage>
+			SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>>
 		);
 	}
 
 	/**
-	 * Wait for incoming message (strict wait).
+	 * Wait for incoming message.
 	 *
-	 * Error if message arrives before this step starts executing.
+	 * A message that arrived since the start of the test case counts as well, so the step can follow
+	 * the one that causes the message. Every wait step needs its own message.
 	 *
 	 * @param topic - Topic name to match
 	 * @param options - Optional matcher function
@@ -69,9 +75,13 @@ export class SubscriberStepBuilder<
 	waitMessage<K extends Topic<T>>(
 		topic: K,
 		options?: {
-			matcher?: (message: TMessage) => boolean;
+			matcher?: (message: MessageOf<TMessage, Payload<T, K>>) => boolean;
 		}
-	): SubscriberHookBuilder<TMessage> {
+	): SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>> {
+		const check = this.argumentsOf("waitMessage");
+		check.name("topic", topic);
+		this.requireTestCase("waitMessage", [topic]);
+		check.hookOptions(options);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -85,12 +95,12 @@ export class SubscriberStepBuilder<
 				handlers: [],
 				mode: "wait",
 			},
-			SubscriberHookBuilder<TMessage>
+			SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>>
 		);
 	}
 
 	/**
-	 * Wait for message from multiple topics (strict wait).
+	 * Wait for a message from one of several topics.
 	 *
 	 * @param topics - Array of topic names
 	 * @param options - Optional matcher function
@@ -98,22 +108,28 @@ export class SubscriberStepBuilder<
 	waitMessageFrom<K extends Topic<T>>(
 		topics: K[],
 		options?: {
-			matcher?: (message: TMessage) => boolean;
+			matcher?: (message: MessageOf<TMessage, Payload<T, K>>) => boolean;
 		}
-	): SubscriberHookBuilder<TMessage> {
+	): SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>> {
+		const check = this.argumentsOf("waitMessageFrom");
+		check.names("topics", topics);
+		this.requireTestCase("waitMessageFrom", topics);
+		check.hookOptions(options);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
 				type: "waitMessage",
 				description: `Wait for message from [${topics.join(", ")}]`,
 				params: {
+					// For messages that name the step
+					topic: topics.join(", "),
 					topics,
 					matcher: options?.matcher,
 				},
 				handlers: [],
 				mode: "wait",
 			},
-			SubscriberHookBuilder<TMessage>
+			SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>>
 		);
 	}
 
@@ -122,21 +138,14 @@ export class SubscriberStepBuilder<
 	 *
 	 * - `subscribe('topic')` — single topic.
 	 * - `subscribe(['a', 'b'])` — batched: one broker call (Kafka batches into a single subscribe + run cycle).
-	 * - `subscribe()` / `subscribe([])` — empty-array shortcut: subscribes to every topic this test case has
-	 *   referenced via `onMessage` / `waitMessage` / `waitMessageFrom`. Useful in `autoSubscribe: false` mode
-	 *   as a "bulk-activate now" trigger.
+	 * - `subscribe()` — subscribes to every topic this test case has referenced via
+	 *   `onMessage` / `waitMessage` / `waitMessageFrom`. Useful in `autoSubscribe: false` mode.
 	 *
-	 * **Footgun**: when callers spread a computed array that may be empty
-	 * (`ev.subscribe(computedTopics)` where `computedTopics: string[]`), the
-	 * empty case silently triggers the "subscribe-all" shortcut instead of
-	 * "subscribe-nothing". Callers with potentially-empty dynamic arrays
-	 * should guard at the call site: `if (computedTopics.length > 0) ev.subscribe(computedTopics);`.
-	 *
-	 * @param topic - Single topic, array of topics, or undefined (shortcut)
+	 * @param topic - Single topic, array of topics, or none for all
 	 * @param params - Optional per-call subscribe-level overrides (adapter-specific)
 	 */
 	subscribe<K extends Topic<T>>(topic?: K | K[], params?: Partial<P>): SubscriberSubscribeStepBuilder {
-		const topics = topic === undefined ? [] : Array.isArray(topic) ? topic : [topic];
+		const topics = this.topicsOf("subscribe", topic);
 		return this.registerStep(
 			{
 				type: "subscribe",
@@ -157,15 +166,13 @@ export class SubscriberStepBuilder<
 	 *
 	 * - `unsubscribe('topic')` — single topic.
 	 * - `unsubscribe(['a', 'b'])` — batched.
-	 * - `unsubscribe()` / `unsubscribe([])` — empty-array shortcut: unsubscribes from every topic
+	 * - `unsubscribe()` — unsubscribes from every topic
 	 *   this test case currently holds.
 	 *
-	 * **Footgun**: see `subscribe` — the same empty-array shortcut applies here.
-	 *
-	 * @param topic - Single topic, array of topics, or undefined (shortcut)
+	 * @param topic - Single topic, array of topics, or none for all
 	 */
 	unsubscribe<K extends Topic<T>>(topic?: K | K[]): SubscriberSubscribeStepBuilder {
-		const topics = topic === undefined ? [] : Array.isArray(topic) ? topic : [topic];
+		const topics = this.topicsOf("unsubscribe", topic);
 		return this.registerStep(
 			{
 				type: "unsubscribe",
@@ -179,5 +186,27 @@ export class SubscriberStepBuilder<
 			},
 			SubscriberSubscribeStepBuilder
 		);
+	}
+
+	/** None for the call without an argument */
+	private topicsOf(method: string, topic: string | string[] | undefined): string[] {
+		const check = this.argumentsOf(method);
+		if (Array.isArray(topic)) check.names("topic", topic);
+		else if (topic !== undefined) check.name("topic", topic);
+		const topics = topic === undefined ? [] : [topic].flat();
+		this.requireTestCase(method, topics);
+		return topics;
+	}
+
+	/** A subscription belongs to one test case and ends with it */
+	private requireTestCase(method: string, topics: readonly string[]): void {
+		const { phase, name: component } = this;
+		if (phase !== "init" && phase !== "stop") return;
+		throw createError("ERR_HOOK_OUTSIDE_TEST_CASE", {
+			component,
+			method,
+			phase,
+			topic: topics.length > 0 ? topics.join(", ") : undefined,
+		});
 	}
 }

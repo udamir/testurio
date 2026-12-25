@@ -1,0 +1,31 @@
+# Known Limits
+
+## All Protocols
+
+- The start of a component has no limit of its own. The connection timeout of its protocol or adapter applies, for example `connectionTimeoutMillis` of PostgreSQL. A step or a stop that hangs is ended by `timeout` and `stopTimeout` of the [scenario](/guide/test-lifecycle#time-limits).
+- A proxy with a function as `targetAddress` that leads back to itself is not found before the start. Such a ring ends with the timeout of the test case.
+- A topic of a message queue is a string of your topic type. Patterns are resolved by the broker, see [RabbitMQ](/api/adapter-rabbitmq) and [Redis](/api/adapter-redis).
+
+## HTTP
+
+- HTTP/1.1 only.
+- Redirects are returned, not followed.
+- Compressed bodies are not decoded. Without your own `Accept-Encoding` header servers normally send none.
+- An address has no base path. Write the whole path in the requests and routes.
+- A path template is recognised in a schema object with one literal, `z.object({ path: z.literal('/users/{id}') })`, but not inside a `z.union()`.
+- A request schema that refuses unknown fields, such as `z.strictObject()`, also refuses the `timeout` of a request. Add `timeout: z.number().optional()` to it. This also applies to gRPC.
+
+## gRPC
+
+- A stream proxy does not pass on the initial metadata of the backend, nor the trailers of a stream that ends with `OK`.
+- A unary proxy forwards the methods of one service: `serviceName`, or the first one of the `.proto` files.
+- The key `false` of a `map<bool, ...>` is sent as `true`. This comes from protobufjs and also applies to `@testurio/codec-protobuf`.
+- Text metadata that is sent twice under one name arrives as one text, joined with a comma. Values of names that end with `-bin` stay separate.
+
+## Generated Schemas
+
+- `z.number()` refuses `NaN` and `Infinity`. A `double` or `float` of a `.proto` file with such a value fails the validation. Switch it off for the component with `validation`, or change the generated schema.
+
+## Kafka
+
+- With a shared `groupId` each message reaches only one of the subscribers, and which one is not defined. Leave `groupId` out unless the test is about consumer groups.

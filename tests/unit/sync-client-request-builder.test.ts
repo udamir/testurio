@@ -5,8 +5,8 @@
  *   api.request(...).onResponse().assert(...)
  */
 
-import type { Step } from "testurio";
-import { Client, HttpProtocol, SyncClientRequestBuilder, TestCaseBuilder } from "testurio";
+import { Client, HttpProtocol } from "testurio";
+import { type Step, SyncClientRequestBuilder, TestCaseBuilder } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 
 interface TestServiceOperations {

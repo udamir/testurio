@@ -3,11 +3,10 @@
  *
  * Covers:
  * - 4.4: Unhandled error tracking
- * - 5.3: Hook execution order (deterministic - first match)
+ * - 5.3: Hook execution order (deterministic, all matching hooks)
  */
 
-import type { Handler, ITestCaseContext, Step } from "testurio";
-import { BaseComponent } from "testurio";
+import { BaseComponent, type Handler, type ITestCaseContext, type Step } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 
 /**
@@ -61,12 +60,16 @@ class TestComponent extends BaseComponent {
 
 	// Expose protected method for testing
 	public testFindMatchingHook<T>(message: T) {
-		return this.findMatchingHook(message);
+		return this.dispatch(message).hooks[0] ?? null;
+	}
+
+	public async testReceive<T>(message: T) {
+		return this.runHooks(this.dispatch(message), message);
 	}
 
 	// Execute handlers for a hook's step
 	public async testExecuteHookHandlers<T>(message: T) {
-		const hook = this.findMatchingHook(message);
+		const hook = this.dispatch(message).hooks[0];
 		if (!hook?.step) {
 			return message;
 		}
@@ -94,14 +97,14 @@ function createStep(component: TestComponent, overrides: Partial<Step> = {}): St
 }
 
 describe("Component Fixes", () => {
-	describe("5.3 First Match Hook Execution", () => {
+	describe("5.3 Hook Execution Order", () => {
 		let component: TestComponent;
 
 		beforeEach(() => {
 			component = new TestComponent("test");
 		});
 
-		it("should execute only the first matching hook", async () => {
+		it("should execute all matching hooks in order", async () => {
 			const step1 = createStep(component, {
 				params: { messageType: "TestMessage" },
 				handlers: [{ type: "track", params: { name: "first" } }],
@@ -115,10 +118,9 @@ describe("Component Fixes", () => {
 			component.registerHook(step2);
 
 			const message = { type: "TestMessage", payload: {} };
-			await component.testExecuteHookHandlers(message);
+			await component.testReceive(message);
 
-			// Only first matching hook should execute
-			expect(component.executionOrder).toEqual(["first"]);
+			expect(component.executionOrder).toEqual(["first", "second"]);
 		});
 
 		it("should skip non-matching hooks and execute first match", async () => {
@@ -163,7 +165,7 @@ describe("Component Fixes", () => {
 			expect(component.getUnhandledErrors()[0].message).toBe("Hook execution failed");
 		});
 
-		it("should return null when hook drops message", async () => {
+		it("should tell when a hook drops the message", async () => {
 			const component = new TestComponent("test-drop");
 
 			const step = createStep(component, {
@@ -175,9 +177,8 @@ describe("Component Fixes", () => {
 
 			const message = { type: "TestMessage", payload: {} };
 
-			// Drop should return null
 			const result = await component.testExecuteHookHandlers(message);
-			expect(result).toBeNull();
+			expect(result).toEqual({ decision: "drop" });
 		});
 	});
 });

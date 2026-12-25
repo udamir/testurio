@@ -1,287 +1,258 @@
 /**
- * HTTP Protocol Adapters (v3 Design)
+ * HTTP Protocol Adapters
  *
- * Server and client adapters for HTTP protocol.
+ * Server and client adapters for HTTP protocol. They translate between the messages of hooks and those
+ * on the connection.
  */
 
-import * as http from "node:http";
-import { generateId } from "../../utils";
-import type { ISyncClientAdapter, ISyncServerAdapter } from "../base";
+import { checkTls } from "../../errors/checks";
+import { createError } from "../../errors/create-error";
+import { TesturioError } from "../../errors/testurio-error";
+import { toError } from "../../utils";
+import type {
+	Address,
+	ClientProtocolConfig,
+	ISyncClientAdapter,
+	ISyncServerAdapter,
+	RequestContext,
+	RequestOptions,
+	RequestOutcome,
+	ServerProtocolConfig,
+} from "../base";
+import { addressText } from "./address";
+import { readBody, uncompress } from "./body";
+import { getHeader, withoutHeaders } from "./headers";
 import type { HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
+import { encodeResponse } from "./message-checks";
+import { createNodeClient } from "./node-client";
+import { startNodeServer } from "./node-server";
+import {
+	encodeContent,
+	parseResponse,
+	receiveRequest,
+	receiveResponse,
+	requestToForward,
+	responseToReturn,
+	targetOf,
+} from "./proxy";
+import { requestError } from "./request-error";
+import { normalPath, requestType } from "./routes";
+import type { FullRequest, FullResponse, WireClient, WireRequest, WireResponse, WireServer } from "./wire.types";
 
-interface RoutePattern {
-	method: string;
-	regex: RegExp;
-	paramNames: string[];
+type RequestHandler = (
+	messageType: string,
+	request: HttpRequest,
+	context?: RequestContext
+) => Promise<RequestOutcome<HttpResponse>>;
+
+/** Status and method decide whether a body, and which of its headers, may be sent */
+function completeResponse(response: FullResponse, method: string): WireResponse {
+	const { status, headers, body } = response;
+	if (status === 204 || status < 200) {
+		return { ...response, headers: withoutHeaders(headers, ["content-length", "transfer-encoding"]), body: undefined };
+	}
+	// It has no content, but says so with a length
+	if (status === 205) {
+		const kept = withoutHeaders(headers, ["content-length", "content-type"]);
+		return { ...response, headers: [...kept, ["Content-Length", "0"]], body: undefined };
+	}
+	if (status === 304) return { ...response, body: undefined };
+	const isHead = method === "HEAD";
+	const hasLength = getHeader(headers, "content-length") !== undefined || (isHead && !body);
+	return {
+		...response,
+		headers: hasLength ? headers : [...headers, ["Content-Length", String(body?.length ?? 0)]],
+		body: isHead ? undefined : body,
+	};
 }
-
-type Route = { method: string; path: string };
 
 /**
  * HTTP Server Adapter
- * Wraps http.Server instance, owned by component
+ * Owns a running server, itself owned by the component
  */
 export class HttpServerAdapter implements ISyncServerAdapter {
-	private server: http.Server;
-	private pendingRequests = new Map<string, http.ServerResponse>();
-	private requestHandler?: (messageType: string, request: HttpRequest) => Promise<HttpResponse | null>;
-	private compiledRoutes: RoutePattern[];
+	private server!: WireServer;
+	/** Requests that arrive before it is set have no hook */
+	private requestHandler: RequestHandler = async () => ({ kind: "unhandled" });
 
-	constructor(server: http.Server, routes: Route[]) {
-		this.server = server;
-		// Compile routes once at construction (routes are complete at design-time)
-		this.compiledRoutes = routes.map((r) => {
-			const { regex, paramNames } = HttpServerAdapter.compilePath(r.path);
-			return { method: r.method.toUpperCase(), regex, paramNames };
-		});
-	}
+	private constructor() {}
 
 	/**
 	 * Create and start HTTP server adapter
 	 */
-	static async create(host: string, port: number, routes: Route[]): Promise<HttpServerAdapter> {
-		return new Promise((resolve, reject) => {
-			const server = http.createServer();
-			const adapter = new HttpServerAdapter(server, routes);
-
-			server.on("error", (err) => {
-				reject(new Error(err.message));
-			});
-
-			server.on("request", async (req, res) => {
-				await adapter.handleRequest(req, res);
-			});
-
-			server.listen(port, host, () => {
-				resolve(adapter);
-			});
-		});
-	}
-
-	/**
-	 * Compile path pattern to regex with capture groups
-	 */
-	private static compilePath(path: string): { regex: RegExp; paramNames: string[] } {
-		const paramNames: string[] = [];
-		const regexStr = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\{([^}]+)\\}/g, (_, name: string) => {
-			paramNames.push(name);
-			return "([^/]+)";
-		});
-		return { regex: new RegExp(`^${regexStr}$`), paramNames };
-	}
-
-	/**
-	 * Extract path params from request using registered routes
-	 */
-	private extractParams(method: string, path: string): Record<string, string> | undefined {
-		for (const route of this.compiledRoutes) {
-			if (route.method !== method.toUpperCase()) continue;
-			const match = route.regex.exec(path);
-			if (match && route.paramNames.length > 0) {
-				const params: Record<string, string> = {};
-				route.paramNames.forEach((name, i) => {
-					params[name] = match[i + 1];
-				});
-				return params;
-			}
-		}
-		return undefined;
-	}
-
-	private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-		const [path = "", query = ""] = req.url?.split("?") || [];
-		const method = req.method || "GET";
-		const body = await this.readRequestBody(req);
-		const messageType = `${method} ${path}`;
-		const traceId = generateId(messageType);
-		this.pendingRequests.set(traceId, res);
-
-		// Extract params at parsing time
-		const params = this.extractParams(method, path);
-
-		// Convert Node.js IncomingHttpHeaders to flat string values
-		// (HTTP headers can have multiple values as arrays, we take the first)
-		// TODO: support array headers?
-		const headers: Record<string, string | undefined> = {};
-		for (const [key, value] of Object.entries(req.headers)) {
-			headers[key] = Array.isArray(value) ? value[0] : value;
-		}
-
-		const payload: HttpRequest = {
-			method,
-			path,
-			query,
-			headers,
-			body,
-			params,
-		};
-
+	static async create({ listenAddress, tls }: ServerProtocolConfig): Promise<HttpServerAdapter> {
+		const adapter = new HttpServerAdapter();
+		const { host, port } = listenAddress;
+		const options = { host, port, tls: checkTls(tls, { server: true }) };
 		try {
-			const response = await this.requestHandler?.(messageType, payload);
-			if (response) {
-				this.respond(traceId, response);
-				return;
-			}
-
-			// No handler processed the request - send 404
-			this.respond(traceId, {
-				code: 404,
-				headers: {},
-				body: { error: "Not Found" },
-			});
-		} catch (error) {
-			// Handler threw an error (e.g., assertion failed) - return 500 response
-			// The error is already tracked by the component
-			this.respond(traceId, {
-				code: 500,
-				headers: {},
-				body: { error: error instanceof Error ? error.message : "Internal Server Error" },
-			});
+			adapter.server = await startNodeServer(options, (request, signal) => adapter.answer(request, signal));
+		} catch (cause) {
+			const address = addressText(listenAddress);
+			const isInUse = cause instanceof Error && "code" in cause && cause.code === "EADDRINUSE";
+			const hint = isInUse ? "stop the program that uses the port, or listen on port 0 to get a free one." : undefined;
+			throw createError("ERR_COMPONENT_START", { address, reason: toError(cause).message, hint }, { cause });
 		}
+		return adapter;
 	}
 
-	private readRequestBody(req: http.IncomingMessage): Promise<unknown> {
-		return new Promise((resolve) => {
-			const chunks: Buffer[] = [];
-
-			req.on("data", (chunk: Buffer) => {
-				chunks.push(chunk);
-			});
-
-			req.on("end", () => {
-				if (chunks.length === 0) {
-					resolve(undefined);
-				} else {
-					const bodyStr = Buffer.concat(chunks).toString("utf-8");
-					try {
-						resolve(JSON.parse(bodyStr));
-					} catch {
-						resolve(bodyStr);
-					}
-				}
-			});
-
-			req.on("error", () => {
-				resolve(undefined);
-			});
-		});
-	}
-
-	private respond(traceId: string, params: HttpResponse): void {
-		const res = this.pendingRequests.get(traceId);
-		if (!res) {
-			return;
-		}
-		res.writeHead(params.code || 200, {
-			"content-type": "application/json",
-			...params.headers,
-		});
-		res.end(JSON.stringify(params.body ?? {}));
-		this.pendingRequests.delete(traceId);
+	get address(): Address {
+		return { host: this.server.host, port: this.server.port };
 	}
 
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (messageType: string, request: TReq) => Promise<TRes | null>
+		handler: (messageType: string, request: TReq, context?: RequestContext) => Promise<RequestOutcome<TRes>>
 	): void {
-		this.requestHandler = handler as (messageType: string, request: HttpRequest) => Promise<HttpResponse | null>;
+		this.requestHandler = handler as RequestHandler;
+	}
+
+	private async answer(incoming: WireRequest, signal: AbortSignal): Promise<WireResponse | null> {
+		const wire: FullRequest = { ...incoming, body: await readBody(incoming.body) };
+		const plain = wire.body && (await uncompress(wire.body, getHeader(wire.headers, "content-encoding")));
+		const request = receiveRequest({ wire, plain });
+		const response = await this.respond(request, signal);
+		return response && completeResponse(response, wire.method);
+	}
+
+	private async respond(request: HttpRequest, signal: AbortSignal): Promise<FullResponse | null> {
+		const isReadable = normalPath(request.path) !== undefined;
+		const context = { signal, unhandled: isReadable ? "404" : "400" };
+		try {
+			const outcome = await this.requestHandler(requestType(request), request, context);
+			if (outcome.kind === "drop") return null;
+			if (outcome.kind === "answer") {
+				const { response, received = response } = outcome;
+				return responseToReturn(received, response) ?? encodeResponse(response);
+			}
+			if (isReadable) return encodeResponse({ code: 404, body: { error: "Not Found" } });
+			return encodeResponse({ code: 400, body: { error: "Bad Request: the path has a broken encoding" } });
+		} catch (error) {
+			// The component has recorded the error for its test case
+			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
+			const code = isUpstream ? error.details.status : 500;
+			return typeof code === "number" ? encodeResponse({ code, body: { error: toError(error).message } }) : null;
+		}
 	}
 
 	async stop(): Promise<void> {
-		await new Promise<void>((resolve, reject) => {
-			this.server.close((err) => {
-				if (err) {
-					reject(err);
-				} else {
-					resolve();
-				}
-			});
-		});
-
-		// Delay to allow OS to release the port
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await this.server.close();
 	}
 }
 
+const STOPPED = new Error("client stopped");
+const TIMED_OUT = new Error("the time limit has passed");
+
 /**
  * HTTP Client Adapter
- * Wraps fetch-based HTTP client, owned by component
+ * Owns a pool of connections, itself owned by the component
  */
 export class HttpClientAdapter implements ISyncClientAdapter {
-	private baseUrl: string;
+	/** Requests in flight and what ends them */
+	private readonly running = new Map<AbortController, Promise<unknown>>();
+	private isClosed = false;
 
-	constructor(baseUrl: string) {
-		this.baseUrl = baseUrl;
-	}
+	private constructor(
+		private readonly client: WireClient,
+		private readonly address: string,
+		private readonly timeout: number
+	) {}
 
 	/**
 	 * Create HTTP client adapter
 	 */
-	static async create(host: string, port: number, tls?: boolean): Promise<HttpClientAdapter> {
-		const protocol = tls ? "https" : "http";
-		const baseUrl = `${protocol}://${host}:${port}`;
-		return new HttpClientAdapter(baseUrl);
+	static async create(
+		config: ClientProtocolConfig,
+		options: { timeout: number; maxConnections: number }
+	): Promise<HttpClientAdapter> {
+		const { host, port } = config.targetAddress;
+		const tls = checkTls(config.tls);
+		const client = createNodeClient({
+			host,
+			port,
+			maxConnections: options.maxConnections,
+			tls: tls && {
+				ca: tls.ca,
+				cert: tls.cert,
+				key: tls.key,
+				servername: tls.serverName,
+				rejectUnauthorized: !tls.insecureSkipVerify,
+			},
+		});
+		const timeout = config.timeouts?.requestTimeout ?? options.timeout;
+		return new HttpClientAdapter(client, addressText({ host, port }), timeout);
 	}
 
-	async request<TReq = unknown, TRes = unknown>(_messageType: string, data: TReq, timeout?: number): Promise<TRes> {
-		const options = data as HttpRequestOptions;
+	async request<TReq = unknown, TRes = unknown>(
+		messageType: string,
+		data: TReq,
+		{ timeout, signal, received }: RequestOptions = {}
+	): Promise<TRes> {
+		const request = data as HttpRequestOptions;
+		const forwarded = received === undefined ? undefined : requestToForward(received as HttpRequest, request);
+		const wire = forwarded ?? this.encode(messageType, request);
+		const limit = request.timeout ?? timeout ?? this.timeout;
 
-		if (!options?.method || !options?.path) {
-			throw new Error("HTTP request requires method and path in options");
-		}
-
-		const fetchOptions: RequestInit = {
-			method: options.method,
-			headers: {
-				"Content-Type": "application/json",
-				...options.headers,
-			},
-		};
-
-		if (options.body) {
-			fetchOptions.body = JSON.stringify(options.body);
-		}
-
-		// Apply request timeout if specified
-		const requestTimeout = options.timeout ?? timeout;
-		if (requestTimeout && requestTimeout > 0) {
-			fetchOptions.signal = AbortSignal.timeout(requestTimeout);
-		}
-
+		const controller = new AbortController();
+		const response = this.exchange(messageType, wire, { controller, signal, limit, isUpstream: !!forwarded });
+		this.running.set(controller, response);
 		try {
-			const response = await fetch(`${this.baseUrl}${options.path}`, fetchOptions);
+			return (await response) as TRes;
+		} finally {
+			this.running.delete(controller);
+		}
+	}
 
-			let body: unknown;
-			const contentType = response.headers.get("content-type");
-			if (contentType?.includes("application/json")) {
-				body = await response.json();
-			} else {
-				body = await response.text();
-			}
+	private encode(operation: string, request: HttpRequestOptions): FullRequest {
+		try {
+			if (!request?.method || !request.path) throw new Error("method and path are needed");
+			const { method, headers, body } = request;
+			// Characters that a request line cannot hold are encoded, everything else stays as it is
+			const target = targetOf(request).replace(/[^!-~]+/g, encodeURI);
+			return { method: method.toUpperCase(), target, ...encodeContent({ headers, body }) };
+		} catch (cause) {
+			if (cause instanceof TesturioError) throw cause;
+			throw requestError({ operation, address: this.address, cause, hasHeaders: false, isUpstream: false });
+		}
+	}
 
-			// Convert response headers to Record<string, string>
-			const headers: Record<string, string> = {};
-			response.headers.forEach((value, key) => {
-				headers[key] = value;
-			});
-
-			return {
-				code: response.status,
-				headers,
-				body,
-			} as TRes;
+	private async exchange(
+		operation: string,
+		request: FullRequest,
+		options: { controller: AbortController; signal?: AbortSignal; limit: number; isUpstream: boolean }
+	): Promise<HttpResponse> {
+		const { controller, signal, limit, isUpstream } = options;
+		const abort = () => controller.abort(signal?.reason);
+		signal?.addEventListener("abort", abort);
+		if (signal?.aborted) abort();
+		if (this.isClosed) controller.abort(STOPPED);
+		const timer = limit > 0 ? setTimeout(() => controller.abort(TIMED_OUT), limit) : undefined;
+		let hasHeaders = false;
+		try {
+			const response = await this.client.send(request, controller.signal);
+			hasHeaders = true;
+			return await receive({ ...response, body: await readBody(response.body) }, isUpstream);
 		} catch (error) {
-			if (error instanceof Error) {
-				// Check for abort/timeout errors
-				if (error.name === "TimeoutError" || error.name === "AbortError") {
-					throw new Error(`Request timeout after ${requestTimeout}ms`);
-				}
-				throw new Error(error.message);
-			}
-			throw new Error("Request failed");
+			const { aborted, reason } = controller.signal;
+			const cause = aborted ? reason : error;
+			const timeout = cause === TIMED_OUT ? limit : undefined;
+			throw requestError({ operation, address: this.address, cause, timeout, hasHeaders, isUpstream });
+		} finally {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", abort);
 		}
 	}
 
 	async close(): Promise<void> {
-		// HTTP client is stateless, nothing to close
+		this.isClosed = true;
+		const running = [...this.running];
+		for (const [controller] of running) controller.abort(STOPPED);
+		await Promise.allSettled(running.map(([, response]) => response));
+		this.client.close();
 	}
+}
+
+/** Only a proxy looks into compressed bodies, because its hooks read what is only passing through */
+async function receive(wire: FullResponse, isUpstream: boolean): Promise<HttpResponse> {
+	if (!isUpstream) return parseResponse({ wire });
+	const plain = wire.body && (await uncompress(wire.body, getHeader(wire.headers, "content-encoding")));
+	return receiveResponse({ wire, plain });
 }

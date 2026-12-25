@@ -5,6 +5,10 @@
  * TestScenario and TestCaseBuilder to work with any component type.
  */
 
+import type { TestWarning } from "../../errors/create-error";
+import type { ErrorDetails } from "../../errors/render";
+import type { Address } from "../../protocols/base/base.types";
+import type { StepContext } from "./dispatch.types";
 import type { Hook } from "./hook.types";
 import type { Step } from "./step.types";
 
@@ -18,6 +22,15 @@ export interface UnhandledError {
 	testCaseId?: string;
 	/** Set by a proxy that passed a failed ending on to its client: `endingKey()` */
 	ending?: string;
+}
+
+/** Part of a component in the test, for the order in which components start and stop */
+export type ComponentRole = "resource" | "server" | "proxy" | "client";
+
+/** Addresses of a component. Those with a port of 0 or a function are known after its start. */
+export interface ComponentAddresses {
+	listen?: Address;
+	target?: Address;
 }
 
 // =============================================================================
@@ -38,6 +51,11 @@ export interface UnhandledError {
 export interface Component<TStepBuilder = unknown> {
 	/** Component name (must be unique within scenario) */
 	readonly name: string;
+
+	/** Name of its class, for messages */
+	readonly kind?: string;
+
+	readonly role?: ComponentRole;
 
 	/** Get current component state */
 	getState(): string;
@@ -103,7 +121,7 @@ export interface Component<TStepBuilder = unknown> {
 	 *   - "hook": No-op (hook already registered in Phase 1)
 	 *   - "wait": Wait for hook to be triggered
 	 */
-	executeStep(step: Step): Promise<void>;
+	executeStep(step: Step, context?: StepContext): Promise<void>;
 
 	/**
 	 * Phase 3: Clear hooks.
@@ -151,6 +169,33 @@ export interface Component<TStepBuilder = unknown> {
 	 * errors are retained. Omit to clear all.
 	 */
 	clearUnhandledErrors(testCaseId?: string): void;
+
+	// =========================================================================
+	// Information for the scenario
+	// =========================================================================
+
+	/** Objects that two running scenarios may not share, for example an adapter */
+	getResources?(): readonly object[];
+
+	getAddresses?(): ComponentAddresses;
+
+	/** Handlers of a test case that have not ended yet */
+	runningHandlers?(testCaseId: string): ReadonlyArray<Promise<unknown>>;
+
+	/**
+	 * What a hook or wait step is waiting for and what arrived instead: `awaited`, `arrived`, `nearest`
+	 * @internal
+	 */
+	describeWait?(step: Step, steps: readonly Step[]): ErrorDetails | undefined;
+
+	/**
+	 * Requests that are still in work, for the message of a timeout: `3 requests in work`
+	 * @internal
+	 */
+	describeLoad?(): string | undefined;
+
+	/** Findings about a test case that do not fail it */
+	getWarnings?(testCaseId: string): readonly TestWarning[];
 }
 
 // =============================================================================
@@ -169,6 +214,9 @@ export interface ITestCaseContext {
 
 	/** Test case ID for hook isolation (optional) */
 	testCaseId?: string;
+
+	/** Test case name for messages (optional) */
+	testCaseName?: string;
 
 	/**
 	 * Register a step in the test case.

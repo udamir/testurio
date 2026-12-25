@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-25
+
+- **Breaking:** Node.js 24 is required, wrong options throw, and some hooks and messages behave differently; see the [migration page](https://udamir.github.io/testurio/migration/0.9.html).
+- **Error codes:** every error has a stable `code`, its place in the test and a hint how to fix it.
+- **Warnings:** unused hooks and unexpected messages are listed in the result; `failOnWarnings` makes them failures.
+- **TLS:** clients, servers and proxies of all protocols take `tls` with their own certificates.
+- **Reporters:** the start of each step and payloads, with passwords and tokens hidden.
+- **Fixes:** parallel test cases no longer get each other's messages, and errors in mocks always fail the test.
+
 ## [0.8.1] - 2026-12-24
 
 ### Added

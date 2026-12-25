@@ -7,6 +7,7 @@
  */
 
 import { generateId } from "../../utils";
+import { ArgumentCheck } from "./arguments";
 import type { Component, ITestCaseContext } from "./base.types";
 import type { BaseHookBuilder } from "./hook-builder";
 import type { Step } from "./step.types";
@@ -52,6 +53,8 @@ export abstract class BaseStepBuilder {
 	/** Test case ID for hook isolation */
 	protected readonly testCaseId?: string;
 
+	private readonly testCaseName?: string;
+
 	/** Component that owns this builder */
 	protected readonly component: Component;
 
@@ -61,6 +64,7 @@ export abstract class BaseStepBuilder {
 	constructor(context: ITestCaseContext, component: Component) {
 		this.phase = context.phase;
 		this.testCaseId = context.testCaseId;
+		this.testCaseName = context.testCaseName;
 		this.component = component;
 		this._registerStep = context.registerStep.bind(context);
 	}
@@ -70,6 +74,11 @@ export abstract class BaseStepBuilder {
 	 */
 	get name(): string {
 		return this.component.name;
+	}
+
+	/** Checks for the arguments of a step method */
+	protected argumentsOf(method: string): ArgumentCheck {
+		return new ArgumentCheck(this.component, method);
 	}
 
 	/**
@@ -103,6 +112,7 @@ export abstract class BaseStepBuilder {
 		const step: Step = {
 			id: generateId("step_"),
 			testCaseId: this.testCaseId,
+			...(this.testCaseName !== undefined && { testCaseName: this.testCaseName }),
 			component: this.component,
 			...stepData,
 		};

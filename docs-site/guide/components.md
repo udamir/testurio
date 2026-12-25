@@ -2,12 +2,50 @@
 
 Components are the primary building blocks of Testurio tests. Each component represents a participant in a distributed system — a client sending requests, a server handling them, a message broker, or a database.
 
+<!-- snippet
+import { AsyncClient, AsyncServer, Client, DataSource, HttpProtocol, Publisher, Server, Subscriber, TestScenario, expect, testCase } from 'testurio';
+import type { AsyncClientStepBuilder, AsyncServerStepBuilder, SubscriberStepBuilder } from 'testurio';
+import { GrpcStreamProtocol } from '@testurio/protocol-grpc';
+import { WebSocketProtocol } from '@testurio/protocol-ws';
+
+interface UserApi {
+  getUser: {
+    request: { method: 'GET'; path: '/users/{id}' };
+    response: { code: 200; body: { id: number; name: string } };
+  };
+  login: {
+    request: { method: 'POST'; path: '/login'; body: { user: string } };
+    response: { code: 200; body: { token: string } };
+  };
+  getProfile: {
+    request: { method: 'GET'; path: '/profile'; headers: { Authorization: string } };
+    response: { code: 200; body: { name: string } };
+  };
+}
+interface ChatService {
+  clientMessages: {
+    ping: { seq: number };
+    subscribe: { channel: string };
+    join: { room: string; sessionId: string };
+    new_order: { price: number; amount: number };
+  };
+  serverMessages: {
+    pong: { seq: number; timestamp: number };
+    notice: { text: string };
+    order_confirm: { price: number; order_id: string };
+  };
+}
+interface OrderTopics { 'order-created': { orderId: string; total: number } }
+declare const authToken: string;
+declare const backend: AsyncServerStepBuilder<WebSocketProtocol<ChatService>>;
+-->
+
 ## The Three Roles
 
 The `Server` and `AsyncServer` components serve **two distinct roles** depending on their configuration:
 
 - **Mock** — Only `listenAddress` is set. The server handles requests directly using hooks (`.mockResponse()`, `.mockEvent()`). No real backend is involved.
-- **Proxy** — Both `listenAddress` and `targetAddress` are set. The server forwards traffic to the backend while allowing hooks to inspect (`.assert()`), transform (`.transform()`, `.proxy()`), mock selectively (`.mockResponse()`), or drop (`.drop()`) messages in flight.
+- **Proxy** — Both `listenAddress` and `targetAddress` are set. The server forwards traffic to the backend while allowing hooks to inspect (`.assert()`), change (`.transform()`, `.proxy()`), mock selectively (`.mockResponse()`), or drop (`.drop()`) messages in flight.
 
 Combined with `Client` / `AsyncClient` (which always sends requests to a target), these form the three roles at the heart of every Testurio test:
 
@@ -33,31 +71,31 @@ This model works identically across all protocols — HTTP, gRPC, WebSocket, and
 
 ## Client
 
-Sends synchronous requests to a target server. Used with HTTP and gRPC Unary protocols.
+Sends requests to a target server and checks the responses. Used with HTTP and gRPC unary calls.
 
 ```typescript
-import { Client, HttpProtocol } from 'testurio';
-
 const client = new Client('api', {
   protocol: new HttpProtocol<UserApi>(),
   targetAddress: { host: 'localhost', port: 3000 },
 });
 ```
 
-**Options:**
-- `protocol` — A sync protocol instance (`HttpProtocol`, `GrpcUnaryProtocol`)
-- `targetAddress` — Server address to send requests to (`{ host, port }`)
+| Option | Description |
+|---|---|
+| `protocol` | `HttpProtocol` or `GrpcUnaryProtocol` |
+| `targetAddress` | `{ host, port }`, or a function that returns it when the component starts. Paths belong in the requests |
+| `tls` | [TLS options](/api/core#tls) |
+| `validation` | `{ validateRequests, validateResponses }`, see [Schema Validation](/guide/schema-validation) |
 
-**Step builder methods:**
-
-| Method                       | Mode   | Description                              |
-| ---------------------------- | ------ | ---------------------------------------- |
-| `request(operationId, data)` | action | Send a request                           |
-| `onResponse(operationId)`    | hook   | Register a non-blocking response handler |
-| `waitResponse(operationId)`  | wait   | Block until the response arrives         |
+| Step | Description |
+|---|---|
+| `request(operation, data, traceId?)` | Send a request. `data` may be a function |
+| `request(...).retry(predicate, options?)` | Send it again while the predicate returns `true`, see [Polling & Retry](/guide/polling-and-retry) |
+| `onResponse(operation, traceId?)` | Handle the response. The step waits for it |
+| `waitResponse(operation, traceId?)` | The same, but the response must not come before the step begins |
 
 ```typescript
-const tc = testCase('example', (test) => {
+const getUser = testCase('get a user', (test) => {
   const api = test.use(client);
 
   api.request('getUser', { method: 'GET', path: '/users/1' });
@@ -67,13 +105,11 @@ const tc = testCase('example', (test) => {
 
 ## Server
 
-Acts as a mock server or proxy. When only `listenAddress` is provided, it's a mock. When both `listenAddress` and `targetAddress` are provided, it acts as a proxy.
+A mock with `listenAddress` only, a proxy with `listenAddress` and `targetAddress`.
 
 ```typescript
-import { Server, HttpProtocol } from 'testurio';
-
 // Mock server
-const mock = new Server('backend', {
+const server = new Server('backend', {
   protocol: new HttpProtocol<UserApi>(),
   listenAddress: { host: 'localhost', port: 3000 },
 });
@@ -86,327 +122,301 @@ const proxy = new Server('gateway', {
 });
 ```
 
-**Options:**
-- `protocol` — A sync protocol instance
-- `listenAddress` — Address to listen on
-- `targetAddress` — _(optional)_ Backend address for proxy mode
+| Option | Description |
+|---|---|
+| `protocol` | `HttpProtocol` or `GrpcUnaryProtocol` |
+| `listenAddress` | Address to listen on. Port `0` takes a free port, which is in `server.address` after the start |
+| `targetAddress` | Backend of a proxy |
+| `tls`, `targetTls` | [TLS options](/api/core#tls) for the clients, and for the backend of a proxy (default: `tls`) |
+| `validation` | `{ validateRequests, validateResponses }` |
 
-**Step builder methods:**
+| Step | Description |
+|---|---|
+| `onRequest(operation, route)` | Handle every matching request |
+| `waitRequest(operation, route)` | Wait for a request |
+| `onResponse(operation, route)` | Handle the response of the backend, proxy only |
 
-| Method                               | Mode | Description                 |
-| ------------------------------------ | ---- | --------------------------- |
-| `onRequest(operationId, matcher?)`   | hook | Handle incoming request     |
-| `waitRequest(operationId, matcher?)` | wait | Block until request arrives |
+For HTTP the route is `{ method, path, matcher? }`. A gRPC server needs none.
 
 ```typescript
-const tc = testCase('example', (test) => {
-  const mock = test.use(server);
+const mockUser = testCase('mock a user', (test) => {
+  test.use(client).request('getUser', { method: 'GET', path: '/users/1' });
 
-  mock.onRequest('getUser', { method: 'GET', path: '/users/1' })
-    .mockResponse(() => ({
-      code: 200,
-      body: { id: 1, name: 'Alice' },
-    }));
+  test
+    .use(server)
+    .onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+    .mockResponse((req) => ({ code: 200, body: { id: Number(req.params.id), name: 'Alice' } }));
+
+  test.use(client).onResponse('getUser').assert((res) => res.body.name === 'Alice');
 });
 ```
 
 ## AsyncClient
 
-Sends messages over persistent connections. Used with WebSocket, TCP, and gRPC streaming protocols.
-
-By default, `autoConnect` is `false` — you must call `connect()` explicitly before sending messages. Set `autoConnect: true` for automatic connection on start, or pass an object with protocol-typed connect params to auto-connect with parameters.
+Sends and receives messages over a connection. Used with WebSocket, TCP and gRPC streams.
 
 ```typescript
-import { AsyncClient } from 'testurio';
-import { WebSocketProtocol } from '@testurio/protocol-ws';
-
-const ws = new AsyncClient('ws-client', {
+const wsClient = new AsyncClient('ws-client', {
   protocol: new WebSocketProtocol<ChatService>(),
   targetAddress: { host: 'localhost', port: 8080 },
-  // autoConnect: false (default) — must call connect() explicitly
 });
 ```
 
-**Options:**
-- `protocol` — An async protocol instance (`WebSocketProtocol`, `TcpProtocol`, `GrpcStreamProtocol`)
-- `targetAddress` — Server address to connect to
-- `autoConnect` — _(optional)_ Connection control. `false` (default): requires explicit `connect()`. `true`: auto-connect without params. Object: auto-connect with protocol-typed params (e.g., `{ headers: { ... } }` for WS)
+| Option | Description |
+|---|---|
+| `protocol` | `WebSocketProtocol`, `TcpProtocol` or `GrpcStreamProtocol` |
+| `targetAddress` | Address of the server, or a function that returns it |
+| `autoConnect` | `false` (default): the test calls `connect()`. `true`: connect at the start. An object: connect with these parameters |
+| `tls` | [TLS options](/api/core#tls) |
+| `validation` | `{ validateMessages, validateEvents }` |
 
-**Step builder methods:**
-
-| Method                             | Mode   | Description                                                     |
-| ---------------------------------- | ------ | --------------------------------------------------------------- |
-| `connect(params?)`                 | action | Establish connection (accepts protocol-typed params or factory) |
-| `sendMessage(messageType, data)`   | action | Send a message (accepts static data or factory)                 |
-| `disconnect()`                     | action | Close the connection                                            |
-| `onEvent(messageType)`             | hook   | Register a non-blocking event handler                           |
-| `waitEvent(messageType, options?)` | wait   | Block until event arrives                                       |
-| `onDisconnect()`                   | hook   | Handle the end of the connection, before or after this step     |
-| `waitDisconnect({ matcher? })`     | wait   | Block until connection closes; with a matcher in any order      |
+| Step | Description |
+|---|---|
+| `connect(params?)` | Open the connection. `params` may be a function |
+| `sendMessage(type, data)` | Send a message. `data` may be a function |
+| `disconnect()` | Close the connection |
+| `onEvent(type, { matcher? })` | Handle every event of this type |
+| `waitEvent(type, { matcher? })` | Wait for an event |
+| `onDisconnect()` | Handle the end of the connection, before or after this step |
+| `waitDisconnect({ matcher? })` | Wait for the end of the connection |
 
 ```typescript
-const tc = testCase('ping pong', (test) => {
+const pingPong = testCase('ping pong', (test) => {
   const ws = test.use(wsClient);
 
-  ws.connect(); // Required when autoConnect: false (default)
+  ws.connect();
   ws.sendMessage('ping', { seq: 1 });
-  ws.waitEvent('pong').timeout(2000).assert((msg) => msg.seq === 1);
+  ws.waitEvent('pong').timeout(2000).assert((event) => event.seq === 1);
 });
 ```
 
-### Auto-Connect with Parameters
+### Connection Parameters
 
-When connection parameters are known at construction time, pass them directly to `autoConnect`:
+Pass them to `connect()`, as a function when they are known only while the test runs:
 
 ```typescript
-// WebSocket with auth headers — no connect() step needed
-const ws = new AsyncClient('ws-client', {
+const withToken = testCase('connect with a token', (test) => {
+  test.use(wsClient).connect(() => ({
+    headers: { Authorization: `Bearer ${authToken}` },
+    query: { version: '2' },
+  }));
+});
+```
+
+Or let the component connect at its start:
+
+```typescript
+// WebSocket with headers
+const wsAuto = new AsyncClient('ws-auto', {
   protocol: new WebSocketProtocol<ChatService>(),
   targetAddress: { host: 'localhost', port: 8080 },
   autoConnect: { headers: { Authorization: 'Bearer token' } },
 });
 
 // gRPC stream with metadata
-const grpc = new AsyncClient('grpc-client', {
-  protocol: new GrpcStreamProtocol<StreamService>({ ... }),
+const streamClient = new AsyncClient('grpc-client', {
+  protocol: new GrpcStreamProtocol({ protoPath: 'chat.proto', serviceName: 'ChatService', methodName: 'Chat' }),
   targetAddress: { host: 'localhost', port: 50051 },
   autoConnect: { metadata: { authorization: 'Bearer token' } },
 });
 ```
 
-### Dynamic Connection Parameters
-
-Use a factory function to pass parameters determined at execution time:
-
-```typescript
-ws.connect(() => ({
-  headers: { Authorization: `Bearer ${authToken}` },
-  query: { version: '2' },
-}));
-```
-
 ### Expected Disconnects
 
-`waitDisconnect()` and `onDisconnect()` receive the reason, so a test can check why the server ended the connection:
+A connection that ends without a disconnect hook fails the test case, unless it ended without an error. `waitDisconnect()` and `onDisconnect()` get the reason:
 
 ```typescript
 import { status } from '@grpc/grpc-js';
 
-stream.connect({ metadata: { 'api-key': 'wrong' } });
-stream.onDisconnect().assert('refused', (reason) => reason.code === status.UNAUTHENTICATED);
+const refused = testCase('wrong key', (test) => {
+  const stream = test.use(streamClient);
+
+  stream.connect({ metadata: { 'api-key': 'wrong' } });
+  stream.waitDisconnect({ matcher: (reason) => reason.code === status.UNAUTHENTICATED });
+});
 ```
 
-- `waitDisconnect()` requires the ending while the step waits.
-- `waitDisconnect({ matcher })` requires an ending that the matcher accepts, before or after the step started.
-- `onDisconnect()` works before or after the ending, but does not fail when the connection stays open. If the connection ends after the step, a failing assertion reports only its name.
-- Without either, a gRPC stream that ends with a status other than `OK` fails the test case.
+- `waitDisconnect()` needs an end while the step waits.
+- `waitDisconnect({ matcher })` needs an end that the matcher accepts, before or after the step began.
+- `onDisconnect()` accepts an end before or after the step, but does not fail when the connection stays open.
 
-An ending rejects the `waitEvent()` that runs at that moment, and one that starts before the next `connect()`. The waits of later steps go on with the next connection, so "refused, connect again, `waitEvent()`" works in one test case. The first ending resolves all `waitDisconnect()` steps without a matcher: give each step a matcher for its own ending, or use one test case per connection.
+An end also fails the `waitEvent()` that is waiting at that moment. Steps after the next `connect()` go on with the new connection. The first end completes all `waitDisconnect()` steps without a matcher: give each step a matcher for its own end, or use one test case for each connection.
 
-### Reconnection
-
-Call `connect()` after `disconnect()` to create a fresh connection:
+### Connect Again
 
 ```typescript
-ws.connect();
-ws.sendMessage('subscribe', { channel: 'updates' });
-ws.disconnect();
-ws.connect(); // Fresh connection
-ws.sendMessage('subscribe', { channel: 'updates' });
+const reconnect = testCase('connect again', (test) => {
+  const ws = test.use(wsClient);
+
+  ws.connect();
+  ws.sendMessage('subscribe', { channel: 'updates' });
+  ws.disconnect();
+  ws.connect(); // a new connection
+  ws.sendMessage('subscribe', { channel: 'updates' });
+});
 ```
 
-## Factory Parameters
+## Data from Earlier Steps
 
-Action step methods (`request`, `sendMessage`, `sendEvent`, `broadcast`, `publish`, `publishBatch`) accept either a static value or a factory function `() => T`. Factory functions are resolved at execution time, allowing data from earlier steps to flow into later steps.
+`request()`, `sendMessage()`, `sendEvent()`, `broadcast()`, `publish()`, `publishBatch()` and `connect()` take a value or a function. The function runs when its step runs, so it can use what an earlier step has received:
 
 ```typescript
 let token: string;
 
-const tc = testCase('multi-step flow', (test) => {
+const loginFirst = testCase('login, then profile', (test) => {
   const api = test.use(client);
-  const mock = test.use(server);
 
-  // Step 1: Login with static params
   api.request('login', { method: 'POST', path: '/login', body: { user: 'admin' } });
-  mock.onRequest('login', { method: 'POST', path: '/login' })
-    .mockResponse(() => ({ code: 200, body: { token: 'tok-secret' } }));
-
-  // Extract token at execution time
-  api.onResponse('login').transform((res) => {
+  api.onResponse('login').assert('has a token', (res) => {
     token = res.body.token;
-    return res;
+    return token !== '';
   });
 
-  // Step 2: Use token via factory — resolved at execution time
   api.request('getProfile', () => ({
     method: 'GET' as const,
-    path: '/profile',
+    path: '/profile' as const,
     headers: { Authorization: `Bearer ${token}` },
   }));
+  api.onResponse('getProfile').assert((res) => res.code === 200);
 });
 ```
 
-This works the same way for WebSocket and other async protocols:
+### Many Messages of One Type
+
+Matchers tell answers of the same type apart, in any order of arrival:
 
 ```typescript
-let sessionId: string;
+const batch = testCase('batch orders', (test) => {
+  const ws = test.use(wsClient);
 
-ws.sendMessage('join', () => ({
-  room: 'general',
-  sessionId, // Read at execution time from earlier step
-}));
-```
+  ws.connect();
+  ws.sendMessage('new_order', { price: 1.9, amount: 4000 });
+  ws.sendMessage('new_order', { price: 0.99, amount: 7000 });
 
-### Parallel Send + Filtered Wait
-
-When multiple requests of the same type are in-flight, use matchers to correlate responses by payload content instead of relying on arrival order:
-
-```typescript
-const tc = testCase('batch orders', (test) => {
-  const api = test.use(wsClient);
-
-  // Batch sends — all executed before any waits
-  api.sendMessage('new_order', { price: 1.9, amount: 4000 });
-  api.sendMessage('new_order', { price: 0.99, amount: 7000 });
-  api.sendMessage('new_order', { price: 0.85, amount: 8000 });
-
-  // Filtered waits — each matcher routes to the correct response
-  api.waitEvent('order_confirm', { matcher: (r) => r.price === 1.9 })
-    .assert((r) => expect(r.order_id).toBeDefined());
-  api.waitEvent('order_confirm', { matcher: (r) => r.price === 0.99 })
-    .assert((r) => expect(r.order_id).toBeDefined());
-  api.waitEvent('order_confirm', { matcher: (r) => r.price === 0.85 })
-    .assert((r) => expect(r.order_id).toBeDefined());
+  ws.waitEvent('order_confirm', { matcher: (event) => event.price === 1.9 })
+    .assert((event) => expect(event.order_id).toBeDefined());
+  ws.waitEvent('order_confirm', { matcher: (event) => event.price === 0.99 })
+    .assert((event) => expect(event.order_id).toBeDefined());
 });
 ```
 
-Without matchers, multiple `waitEvent` of the same type consume events in FIFO order (first registered hook gets first event). With matchers, events are routed based on payload content regardless of arrival order.
-
-::: tip
-The `matcher` option works on both `waitEvent()` (AsyncClient) and `waitMessage()` (AsyncServer). When a matcher is provided, the strict ordering check is relaxed — pre-resolved hooks are allowed because events may arrive before the wait step executes in the batch pattern.
-:::
+See [Matching and Waiting](/guide/matching-and-waiting) for the rules.
 
 ## AsyncServer
 
-Acts as a mock async server or proxy for persistent connections.
+A mock or a proxy for connections.
 
 ```typescript
-import { AsyncServer } from 'testurio';
-import { WebSocketProtocol } from '@testurio/protocol-ws';
-
 const wsMock = new AsyncServer('ws-server', {
   protocol: new WebSocketProtocol<ChatService>(),
   listenAddress: { host: 'localhost', port: 8080 },
 });
 ```
 
-**Options:**
-- `protocol` — An async protocol instance
-- `listenAddress` — Address to listen on
-- `targetAddress` — _(optional)_ Backend for proxy mode
+| Option | Description |
+|---|---|
+| `protocol` | `WebSocketProtocol`, `TcpProtocol` or `GrpcStreamProtocol` |
+| `listenAddress` | Address to listen on. Port `0` takes a free port, see `server.address` |
+| `targetAddress` | Backend of a proxy, or a function that [chooses it for each connection](/guide/proxy-mode) |
+| `tls`, `targetTls` | [TLS options](/api/core#tls) for the clients, and for the backend of a proxy (default: `tls`) |
+| `validation` | `{ validateMessages, validateEvents }` |
 
-**Step builder methods:**
+| Step | Description |
+|---|---|
+| `onConnection(linkId, { matcher? })` | Give a connection a name when it arrives |
+| `waitConnection(linkId, { matcher? })` | Wait for a connection of a client that connects by itself. After `connect()` of the same test use `onConnection()` |
+| `onMessage(type, { linkId?, matcher? })` | Handle every message of a client |
+| `waitMessage(type, { linkId?, matcher? })` | Wait for a message |
+| `sendEvent(linkId, type, data)` | Send an event to one connection |
+| `broadcast(type, data)` | Send an event to all connections |
+| `disconnect(linkId, reason?)` | End a connection, with `{ code, message }` where the protocol sends a reason |
+| `onDisconnect(linkId, handler)` | Handle the end of a connection |
+| `waitDisconnect(linkId)` | Wait for the end of a connection |
+| `onEvent(type)`, `waitEvent(type)` | Events of the backend, proxy only |
+| `onBackendDisconnect({ matcher? })` | The backend may end connections with an error, proxy only |
 
-| Method                                  | Mode   | Description                                    |
-| --------------------------------------- | ------ | ---------------------------------------------- |
-| `onConnection(linkId, options?)`        | hook   | Link connection when it arrives                |
-| `waitConnection(linkId, options?)`      | wait   | Block until client connects                    |
-| `onMessage(messageType, options?)`      | hook   | Handle incoming message                        |
-| `waitMessage(messageType, options?)`    | wait   | Block until message arrives                    |
-| `onEvent(eventType)`                    | hook   | Handle backend event (proxy mode)              |
-| `waitEvent(eventType, options?)`        | wait   | Block until backend event arrives (proxy mode) |
-| `sendEvent(linkId, eventType, payload)` | action | Send event to linked connection                |
-| `broadcast(eventType, payload)`         | action | Send event to all connections                  |
-| `disconnect(linkId, reason?)`           | action | Disconnect a linked connection, with a reason (`code`, `message`) where the protocol sends one |
-| `onBackendDisconnect({ matcher? })`     | hook   | Expect that the backend ends connections with an error (proxy mode) |
-| `onDisconnect(linkId, handler)`         | hook   | Handle linked connection disconnect            |
-| `waitDisconnect(linkId)`                | wait   | Block until client disconnects                 |
+A mock answers with `mockEvent()`. To send something without a message before it, give the connection a name:
 
 ```typescript
-const tc = testCase('echo', (test) => {
-  const server = test.use(wsMock);
+const greet = testCase('answer and send', (test) => {
+  const ws = test.use(wsClient);
+  const mock = test.use(wsMock);
 
-  server.onMessage('ping').mockEvent('pong', (msg) => ({
-    seq: msg.seq,
-    timestamp: Date.now(),
-  }));
+  ws.connect();
+  mock.onConnection('alice');
+  mock.sendEvent('alice', 'notice', { text: 'Welcome' });
+  ws.waitEvent('notice').assert((event) => event.text === 'Welcome');
+
+  ws.sendMessage('ping', { seq: 1 });
+  mock.onMessage('ping').mockEvent('pong', (message) => ({ seq: message.seq, timestamp: Date.now() }));
+  ws.waitEvent('pong').assert((event) => event.seq === 1);
 });
 ```
 
 ## Publisher
 
-Fire-and-forget message publishing to message queues (Kafka, RabbitMQ, Redis Pub/Sub).
+Publishes messages to Kafka, RabbitMQ or Redis Pub/Sub.
 
 ```typescript
-import { Publisher } from 'testurio';
 import { KafkaAdapter } from '@testurio/adapter-kafka';
 
-const pub = new Publisher<OrderTopics>('order-pub', {
-  adapter: new KafkaAdapter({ brokers: ['localhost:9092'] }),
-});
+const kafka = new KafkaAdapter({ brokers: ['localhost:9092'] });
+
+const publisher = new Publisher<OrderTopics>('order-pub', { adapter: kafka });
 ```
 
-**Options:**
-- `adapter` — MQ adapter instance
-- `schema` — _(optional)_ Topic-based Zod schemas for validation
+| Option | Description |
+|---|---|
+| `adapter` | Adapter of the message queue |
+| `schema` | [Schemas](/guide/schema-validation#message-queues) of the topics |
+| `codec` | Codec for the payloads, default JSON |
+| `validation` | `{ validateMessages }` |
 
-**Step builder methods:**
+| Step | Description |
+|---|---|
+| `publish(topic, data, options?)` | Publish a message. `data` may be a function |
+| `publishBatch(topic, messages)` | Publish several messages |
 
-| Method                           | Mode   | Description                  |
-| -------------------------------- | ------ | ---------------------------- |
-| `publish(topic, data, options?)` | action | Publish a message to a topic |
-| `publishBatch(topic, messages)`  | action | Publish multiple messages    |
-
-```typescript
-const tc = testCase('publish order', (test) => {
-  const pub = test.use(publisher);
-
-  pub.publish('order-created', {
-    orderId: 'ORD-123',
-    total: 99.99,
-  });
-});
-```
+`options` are `key`, `headers` and what the adapter adds.
 
 ## Subscriber
 
-Subscribes to messages from message queues and provides assertion/wait capabilities.
+Receives messages and checks them. One adapter can serve publishers and subscribers.
 
 ```typescript
-import { Subscriber } from 'testurio';
-import { KafkaAdapter } from '@testurio/adapter-kafka';
+const subscriber = new Subscriber<OrderTopics>('order-sub', { adapter: kafka });
+```
 
-const sub = new Subscriber<OrderTopics>('order-sub', {
-  adapter: new KafkaAdapter({ brokers: ['localhost:9092'], groupId: 'test' }),
+| Option | Description |
+|---|---|
+| `adapter` | Adapter of the message queue |
+| `schema`, `codec`, `validation` | As for `Publisher` |
+| `autoSubscribe` | `true` (default): subscribe to the topics of all hooks before the first step. `false`: the test calls `subscribe()` |
+
+| Step | Description |
+|---|---|
+| `onMessage(topic, { matcher? })` | Handle every message |
+| `waitMessage(topic, { matcher? })` | Wait for a message |
+| `waitMessageFrom(topics, { matcher? })` | Wait for a message of one of several topics |
+| `subscribe(topic?, params?)`, `unsubscribe(topic?)` | Subscribe while the test runs. Without a topic: all topics of the hooks |
+
+```typescript
+const order = testCase('order is published', (test) => {
+  test.use(publisher).publish('order-created', { orderId: 'ORD-123', total: 99.99 });
+
+  test.use(subscriber)
+    .waitMessage('order-created')
+    .assert('order id', (message) => message.payload.orderId === 'ORD-123');
 });
 ```
 
-**Options:**
-- `adapter` — MQ adapter instance
-- `schema` — _(optional)_ Topic-based Zod schemas for validation
-
-**Step builder methods:**
-
-| Method                         | Mode | Description                             |
-| ------------------------------ | ---- | --------------------------------------- |
-| `onMessage(topic)`             | hook | Register a non-blocking message handler |
-| `waitMessage(topic, options?)` | wait | Block until a message arrives           |
-
-```typescript
-const tc = testCase('receive order', (test) => {
-  const sub = test.use(subscriber);
-
-  sub.waitMessage('order-created')
-    .assert('orderId should match', (msg) => msg.value.orderId === 'ORD-123');
-});
-```
+A message is `{ topic, payload, key?, headers?, timestamp?, metadata? }`. Each test case has a subscription of its own. Hooks of a `Subscriber` belong in a test case, not in `init()` or `stop()`.
 
 ## DataSource
 
-Provides direct SDK access to databases and caches (Redis, PostgreSQL, MongoDB). No protocol abstraction — you work directly with the native client.
+Provides direct SDK access to databases and caches (Redis, PostgreSQL, MongoDB, ClickHouse). You work with the client of the driver.
 
 ```typescript
-import { DataSource } from 'testurio';
 import { RedisAdapter } from '@testurio/adapter-redis';
 
 const redis = new DataSource('cache', {
@@ -414,17 +424,12 @@ const redis = new DataSource('cache', {
 });
 ```
 
-**Options:**
-- `adapter` — DataSource adapter instance
-
-**Step builder methods:**
-
-| Method                  | Mode   | Description                          |
-| ----------------------- | ------ | ------------------------------------ |
-| `exec(description, fn)` | action | Execute operations on the data store |
+| Step | Description |
+|---|---|
+| `exec(description?, fn)` | Run a function with the client of the driver. Its result goes to `assert()` and `retry()` |
 
 ```typescript
-const tc = testCase('cache test', (test) => {
+const cached = testCase('cache test', (test) => {
   const cache = test.use(redis);
 
   // Setup
@@ -438,27 +443,4 @@ const tc = testCase('cache test', (test) => {
 });
 ```
 
-> **See also:** `.exec(...)` returns a hook builder that supports `.timeout(ms)` (per-attempt) and `.retry(predicate)` (poll until convergence). See the [Polling & Retry guide](/guide/polling-and-retry) for how to wait for rows to appear, jobs to complete, or other convergence scenarios.
-
-## Component Ordering
-
-In the `components` array, order matters:
-
-1. **Non-network components** (DataSource, Publisher, Subscriber) — started first
-2. **Servers** — started sequentially in array order
-3. **Clients** — started in parallel after all servers are ready
-
-```typescript
-const scenario = new TestScenario({
-  name: 'Full Stack Test',
-  components: [
-    redis,        // 1st: DataSource
-    subscriber,   // 2nd: Subscriber
-    mockServer,   // 3rd: Server
-    proxy,        // 4th: Server (after mockServer)
-    client,       // 5th: Client (parallel)
-  ],
-});
-```
-
-Shutdown happens in reverse order: clients first, then servers, then non-network components.
+`fn` gets the client and `{ signal }`, which is aborted when the step ends at its time limit. Set the limit with `.timeout(ms)`, and wait for a value with [`.retry()`](/guide/polling-and-retry).

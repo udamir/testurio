@@ -4,16 +4,17 @@
 
 import { TcpClient, type TcpClientConfig, TcpServer, type TcpServerConfig } from "@testurio/protocol-tcp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 describe("TcpServer and TcpClient", () => {
 	let server: TcpServer;
 	let client: TcpClient;
 	let port: number;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		server = new TcpServer();
 		client = new TcpClient();
-		port = 10000 + Math.floor(Math.random() * 50000);
+		port = await getFreePort();
 	});
 
 	afterEach(async () => {
@@ -449,7 +450,10 @@ describe("TcpServer and TcpClient", () => {
 			client.on("error", errorHandler);
 
 			// Try to connect to non-existent server
-			await expect(client.connect("127.0.0.1", port, {})).rejects.toThrow();
+			await expect(client.connect("127.0.0.1", port, {})).rejects.toMatchObject({
+				code: "ERR_CONNECT",
+				details: { address: `127.0.0.1:${port}`, code: "ECONNREFUSED" },
+			});
 		});
 	});
 });

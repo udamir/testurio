@@ -4,14 +4,35 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { OpenApiSource } from "../../config/schema.js";
+import { errorText, invalidSpecError, nameConflictError } from "../../errors.js";
+import { identifier, lowerFirst } from "../../utils/code.js";
+import { NameRegistry } from "../name-registry.js";
 import type { Logger } from "../types.js";
+import {
+	deriveOperationId,
+	listOperations,
+	type OpenApiSpec,
+	type ParsedOperation,
+	primaryStatusCode,
+	statusSuffix,
+} from "./operations-map.js";
+import { protectSlashes } from "./patterns.js";
 
 export interface OrvalResult {
 	/** The generated Zod schema code, normalized to use `z` import */
 	schemasContent: string;
-	/** All exported const names found in the output */
+	/** The names of all exported constants and types in the output */
 	exportedNames: Set<string>;
+	/** What the names of the schemas of an operation start with, by operationId */
+	schemaPrefixes: Map<string, string>;
+}
+
+interface GenerateZodOptions {
+	/** The spec has schemas that refer to themselves */
+	isRecursive: boolean;
+	logger: Logger;
 }
 
 /**
@@ -19,11 +40,25 @@ export interface OrvalResult {
  * The spec should be pre-bundled (no external $ref).
  */
 export async function generateZodSchemas(
-	bundledSpec: object,
+	spec: OpenApiSpec,
+	operations: ParsedOperation[],
 	source: OpenApiSource,
-	logger?: Logger
+	{ isRecursive, logger }: GenerateZodOptions
 ): Promise<OrvalResult> {
-	const { generate } = await import("orval");
+	const { generate, pascal } = await import("orval");
+
+	const strict = source.options?.zod?.strict;
+	if (isRecursive && (strict?.body ?? false) !== (strict?.response ?? false)) {
+		logger.warn(
+			`${source.input} has recursive schemas. Requests and responses share them, so they follow options.zod.strict.body.`
+		);
+	}
+
+	// Orval builds names from the operationId. Placeholders keep the name of the operation out of its
+	// output, so that ids which are no identifiers, or differ only in a character, cannot break it.
+	const placeholders = new OperationPlaceholders(spec);
+	const orvalSpec = placeholders.apply(spec, operations);
+	protectSlashes(orvalSpec);
 
 	// Write bundled spec to temp file (Orval reads from disk)
 	const tempDir = await mkdtemp(path.join(tmpdir(), "testurio-orval-"));
@@ -31,15 +66,19 @@ export async function generateZodSchemas(
 	const tempOutputPath = path.join(tempDir, "generated.ts");
 
 	try {
-		await writeFile(tempSpecPath, JSON.stringify(bundledSpec), "utf-8");
+		await writeFile(tempSpecPath, JSON.stringify(orvalSpec), "utf-8");
 
-		// Suppress ALL Orval console output (it leaks internal details, emoji, and branding).
-		// Orval caches `console.log` at module load (`const log = console.log`), so reassigning
-		// console methods is insufficient. We suppress at the process stream level instead.
+		// Orval prints to the console and does not throw for every error. It caches `console.log` at
+		// module load (`const log = console.log`), so its output is caught at the process stream level.
+		const printed: string[] = [];
+		const capture = (chunk: string | Uint8Array): boolean => {
+			printed.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf-8"));
+			return true;
+		};
 		const origStdoutWrite = process.stdout.write;
 		const origStderrWrite = process.stderr.write;
-		process.stdout.write = () => true;
-		process.stderr.write = () => true;
+		process.stdout.write = capture;
+		process.stderr.write = capture;
 		try {
 			await generate({
 				input: {
@@ -57,7 +96,10 @@ export async function generateZodSchemas(
 					// controlled cwd so biome uses defaults.
 					override: {
 						zod: {
-							strict: source.options?.zod?.strict,
+							// Only shared schemas can refer to themselves
+							generateReusableSchemas: isRecursive,
+							generateEachHttpStatus: true,
+							strict,
 							coerce: source.options?.zod?.coerce,
 							generate: {
 								body: true,
@@ -71,30 +113,19 @@ export async function generateZodSchemas(
 				},
 			});
 		} catch (err) {
-			logger?.debug(`Orval error object: ${stringifyError(err)}`);
-			const detail = extractOrvalErrorDetail(err);
-			throw new Error(
-				`Orval failed to generate Zod schemas from OpenAPI spec.\n` +
-					`  Input: ${source.input}\n` +
-					`  ${detail}\n\n` +
-					`  This usually indicates a schema shape Orval cannot handle. ` +
-					`Run \`testurio generate --verbose\` for the full stack.`
-			);
+			logger.debug(`Orval error object: ${stringifyError(err)}`);
+			throw toCliError(extractOrvalErrorDetail(err), source, err);
 		} finally {
 			process.stdout.write = origStdoutWrite;
 			process.stderr.write = origStderrWrite;
 		}
 
-		// Check output exists (Orval may silently fail without throwing).
-		// In the normal flow this branch is unreachable — validation runs before
-		// Orval — but we keep it as a defensive guard for cases where Orval
-		// silently produces no file for a spec that the validator accepted.
+		const orvalOutput = stripVTControlCharacters(printed.join("")).trim();
+		if (orvalOutput) logger.debug(`orval: ${orvalOutput}`);
+
+		// Orval prints some errors, such as a pattern that is no regular expression, and writes no file.
 		if (!existsSync(tempOutputPath)) {
-			throw new Error(
-				`Orval produced no output for a spec that passed validation.\n` +
-					`  Input: ${source.input}\n` +
-					`  This is likely a bug — please open an issue with the spec attached.`
-			);
+			throw toCliError(orvalOutput || "Orval produced no output.", source);
 		}
 
 		// Read and normalize the generated output
@@ -105,19 +136,17 @@ export async function generateZodSchemas(
 		// 1. Remove Orval's import line (we add our own)
 		schemasContent = schemasContent.replace(/^import\s.*?from\s+['"]zod['"];?\s*\n?/gm, "").trim();
 
-		// 2. Replace `zod.` with `z.` throughout
-		schemasContent = schemasContent.replace(/\bzod\./g, "z.");
+		// 2. Replace `zod.` with `z.` everywhere but in strings and comments.
+		schemasContent = replaceZodNamespace(schemasContent);
 
-		// 3. Lowercase the first letter of every `export const Xxx` and rewrite
-		//    internal references with word-boundary-safe replace. Orval v8.5.3 always
-		//    PascalCases the first letter of its exports; downstream lookups
-		//    (`findOrval*Name` / `orvalName(opId, suffix)`) use the verbatim
-		//    (lowercase-first) operationId, so without this step every body/query/
-		//    response slot falls back to `z.never()` / `z.unknown()`.
-		const renamed = lowercaseFirstLetterOfExports(schemasContent);
+		// 3. Put the names of the operations in.
+		const renamed = placeholders.rename(schemasContent, operations, source.input, (operation) => {
+			const { operationId, method, path } = operation;
+			return identifier(pascal(operationId)) || identifier(deriveOperationId(method, path)) || "operation";
+		});
 		schemasContent = renamed.content;
 
-		// 4. Format with biome if available. Without this Orval leaves nested
+		// 4. Format with biome if the user's project has it. Without this Orval leaves nested
 		//    z.object children at the parent's indent column (syntactically valid
 		//    but visually broken). We run biome via stdin with cwd=tempDir so
 		//    biome's config discovery walks /tmp upward, finds no biome.json, and
@@ -128,15 +157,13 @@ export async function generateZodSchemas(
 			try {
 				schemasContent = await formatWithBiome(biomePath, schemasContent, tempDir);
 			} catch (err) {
-				logger?.debug(
-					`Biome formatting failed; using unformatted output. ${err instanceof Error ? err.message : String(err)}`
-				);
+				logger.debug(`Biome formatting failed; using unformatted output. ${errorText(err)}`);
 			}
 		} else {
-			logger?.debug("Biome binary not found; Orval output will not be formatted.");
+			logger.debug("The project does not have @biomejs/biome, so the output of Orval is not formatted.");
 		}
 
-		return { schemasContent, exportedNames: renamed.names };
+		return { schemasContent, exportedNames: renamed.exportedNames, schemaPrefixes: renamed.schemaPrefixes };
 	} finally {
 		await rm(tempDir, { recursive: true, force: true });
 	}
@@ -176,64 +203,116 @@ async function formatWithBiome(biomePath: string, content: string, tempCwd: stri
 }
 
 /**
- * Lowercase the first letter of every top-level `export const Xxx` and rewrite
- * all internal references with a single word-boundary-safe regex pass.
- *
- * - Sorts renames longest-name-first so a shorter name cannot corrupt a longer
- *   name that contains it as a prefix (word boundaries already protect this,
- *   but ordering keeps the pass deterministic regardless of regex flavour).
- * - Throws if lowercasing would collide with an existing already-lowercase
- *   export name — unreachable for normal Orval output but defended.
+ * Replaces operationIds with placeholders for Orval and puts the real names into its output.
  */
-function lowercaseFirstLetterOfExports(content: string): { content: string; names: Set<string> } {
-	const exportRegex = /export const (\w+)/g;
-	const renameMap = new Map<string, string>();
-	const finalNames = new Set<string>();
-	const allOriginalExports = new Set<string>();
+class OperationPlaceholders {
+	private readonly token: string;
 
-	let match = exportRegex.exec(content);
-	while (match) {
-		allOriginalExports.add(match[1]);
-		match = exportRegex.exec(content);
+	constructor(spec: OpenApiSpec) {
+		// The token must not occur in the spec, because it is replaced in the whole output
+		const text = JSON.stringify(spec).toLowerCase();
+		let token = "tstr";
+		while (text.includes(token)) token += "x";
+		this.token = token;
 	}
 
-	for (const original of allOriginalExports) {
-		const renamed = original.charAt(0).toLowerCase() + original.slice(1);
-		if (renamed !== original && allOriginalExports.has(renamed)) {
-			throw new Error(
-				`Orval export rename collision: '${original}' would become '${renamed}' but that name is already used. ` +
-					`Add an explicit operationId to disambiguate.`
+	/** A copy of the spec with a placeholder for each operationId. */
+	apply(spec: OpenApiSpec, operations: ParsedOperation[]): OpenApiSpec {
+		const copy = structuredClone(spec);
+		const indexes = new Map(operations.map(({ operationId }, index) => [operationId, index]));
+		for (const { operation } of listOperations(copy)) {
+			const index = indexes.get(operation.operationId ?? "");
+			if (index === undefined) continue;
+			operation.operationId = `${this.token}${index}op`;
+			// A response without content has no schema. An operation needs at least one response.
+			const { responses } = operations[index];
+			const primary = primaryStatusCode(responses.map(({ code }) => code));
+			const described = Object.entries(operation.responses ?? {}).filter(
+				([code]) => code === primary || responses.some((response) => response.code === code && response.hasBody)
 			);
+			if (described.length > 0) operation.responses = Object.fromEntries(described);
 		}
-		finalNames.add(renamed);
-		if (renamed !== original) {
-			renameMap.set(original, renamed);
-		}
+		return copy;
 	}
 
-	if (renameMap.size === 0) {
-		return { content, names: finalNames };
+	/**
+	 * Names every export `{operation}{Suffix}` with a lowercase first letter, such as `getUserResponse`.
+	 * When two operations give the same names, the later one gets a number.
+	 */
+	rename(
+		content: string,
+		operations: ParsedOperation[],
+		file: string,
+		baseNameOf: (operation: ParsedOperation) => string
+	): { content: string; exportedNames: Set<string>; schemaPrefixes: Map<string, string> } {
+		const placeholder = new RegExp(`${this.token}(\\d+)op(\\w*)`, "gi");
+		const primarySuffixes = operations.map(({ responses }) => {
+			const primary = primaryStatusCode(responses.map(({ code }) => code));
+			return primary && `${statusSuffix(primary)}Response`;
+		});
+		// The schema of the primary response has no status in its name
+		const nameSuffix = (index: number, suffix: string): string => {
+			const primary = primarySuffixes[index];
+			return primary && suffix.startsWith(primary) ? `Response${suffix.slice(primary.length)}` : suffix;
+		};
+
+		const registry = new NameRegistry(file);
+		for (const name of GLOBALS_IN_SCHEMAS) {
+			if (new RegExp(`(?:new |instanceof\\()${name}\\b`).test(content)) registry.declare([name], `the global ${name}`);
+		}
+		const suffixes = operations.map(() => new Set(["HeaderSchema"]));
+		// A type that Orval derives from a component names the component: `type NodeOutput = z.output<typeof Node>`
+		for (const [, kind, name, component = name] of content.matchAll(
+			/^export (const|type) (\w+)(?: = z\.\w+<typeof (\w+)>)?/gm
+		)) {
+			const match = new RegExp(placeholder).exec(name);
+			if (match) suffixes[Number(match[1])].add(nameSuffix(Number(match[1]), match[2]));
+			else registry.declare([kind === "type" ? `type ${name}` : name], `component ${component}`);
+		}
+
+		const prefixes = operations.map((operation, index) => {
+			const baseName = lowerFirst(baseNameOf(operation));
+			const namesOf = (prefix: string) => [...suffixes[index]].map((suffix) => `${prefix}${suffix}`);
+			let prefix = baseName;
+			for (let number = 2; !registry.areFree(namesOf(prefix)); number++) prefix = `${baseName}${number}`;
+			registry.declare(namesOf(prefix), `${operation.method} ${operation.path}`);
+			return prefix;
+		});
+
+		const renamed = content.replace(placeholder, (_match, digits: string, suffix: string) => {
+			const index = Number(digits);
+			return `${prefixes[index]}${nameSuffix(index, suffix)}`;
+		});
+		return {
+			content: renamed,
+			exportedNames: extractExportedNames(renamed),
+			schemaPrefixes: new Map(operations.map(({ operationId }, index) => [operationId, prefixes[index]])),
+		};
 	}
+}
 
-	const sortedOldNames = [...renameMap.keys()].sort((a, b) => b.length - a.length);
-	const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const pattern = new RegExp(`\\b(${sortedOldNames.map(escapeRegex).join("|")})\\b`, "g");
-	const renamedContent = content.replace(pattern, (m) => renameMap.get(m) ?? m);
+/** Globals that Orval uses in schemas: a component with such a name would hide the global. */
+const GLOBALS_IN_SCHEMAS = ["RegExp", "Blob", "File"];
 
-	return { content: renamedContent, names: finalNames };
+function extractExportedNames(content: string): Set<string> {
+	return new Set([...content.matchAll(/^export (?:const|type) (\w+)/gm)].map((match) => match[1]));
+}
+
+/** Orval imports zod as `zod`. Strings and comments hold text of the spec and stay as they are. */
+function replaceZodNamespace(content: string): string {
+	const textOrNamespace = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\/\*[\s\S]*?\*\/|\bzod\./g;
+	return content.replace(textOrNamespace, (match) => (match === "zod." ? "z." : match));
+}
+
+/** What Orval reports is about the spec: we pass only options that it knows. */
+function toCliError(detail: string, source: OpenApiSource, cause?: unknown): Error {
+	const conflict = /refs (\S+) and (\S+) both resolve to the export name "([^"]+)"/.exec(detail);
+	if (conflict) return nameConflictError(conflict[3], source.input, conflict[1], conflict[2]);
+	return invalidSpecError(source.input, [`Orval failed to generate Zod schemas: ${detail}`], cause);
 }
 
 let biomeBinaryCache: string | null | undefined;
 
-/**
- * Resolve the path to the `biome` binary from `@biomejs/biome`'s package layout
- * (`bin/biome`). Returns the absolute path if resolvable, or null if the package
- * is not installed. Cached after first call.
- *
- * Uses `process.cwd()` as the resolution base so the lookup works whether the
- * CLI runs from a tsup-built CJS bundle or ESM bundle without relying on
- * `import.meta`.
- */
 /**
  * Walk the `err.cause` chain and join each link's message with `caused by:`.
  * Orval often nests its real failure inside an outer error wrapper.
@@ -285,6 +364,10 @@ function replaceCircular(): (key: string, value: unknown) => unknown {
 	};
 }
 
+/**
+ * The path of the `biome` binary of the user's project, or null if the project does not have
+ * `@biomejs/biome`. The CLI does not install Biome itself. Cached after the first call.
+ */
 function resolveBiomeBinary(): string | null {
 	if (biomeBinaryCache !== undefined) return biomeBinaryCache;
 	try {

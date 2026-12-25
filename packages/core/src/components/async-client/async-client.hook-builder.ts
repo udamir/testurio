@@ -10,7 +10,7 @@
  */
 
 import type { SchemaLike } from "../../validation";
-import { BaseHookBuilder } from "../base/hook-builder";
+import { type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
 
 /**
  * Async Client Hook Builder
@@ -20,49 +20,17 @@ import { BaseHookBuilder } from "../base/hook-builder";
  *
  * @template TPayload - Event payload type from the protocol
  */
-export class AsyncClientHookBuilder<TPayload = unknown> extends BaseHookBuilder {
-	/**
-	 * Add assertion handler to validate the event.
-	 *
-	 * @param descriptionOrPredicate - Description string or predicate function
-	 * @param predicate - Predicate function (if first param is description)
-	 * @returns this for chaining
-	 */
-	assert(
-		descriptionOrPredicate: string | ((payload: TPayload) => boolean | undefined | Promise<boolean | undefined>),
-		predicate?: (payload: TPayload) => boolean | undefined | Promise<boolean | undefined>
-	): this {
-		const [description, fn] =
-			typeof descriptionOrPredicate === "string"
-				? [descriptionOrPredicate, predicate]
-				: [undefined, descriptionOrPredicate];
-
-		return this.addHandler({
-			type: "assert",
-			description,
-			params: { predicate: fn },
-		});
-	}
-
+export class AsyncClientHookBuilder<TPayload = unknown> extends PayloadHookBuilder<TPayload> {
 	/**
 	 * Add transform handler to modify the event payload.
 	 *
-	 * @param descriptionOrHandler - Description string or transform function
-	 * @param handler - Transform function (if first param is description)
+	 * @param args - The function, or a description and the function
 	 * @returns new hook builder with transformed type
 	 */
 	transform<TResult = TPayload>(
-		descriptionOrHandler: string | ((payload: TPayload) => TResult | Promise<TResult>),
-		handler?: (payload: TPayload) => TResult | Promise<TResult>
+		...args: DescribedArguments<(payload: TPayload) => TResult | Promise<TResult>>
 	): AsyncClientHookBuilder<TResult> {
-		const [description, fn] =
-			typeof descriptionOrHandler === "string" ? [descriptionOrHandler, handler] : [undefined, descriptionOrHandler];
-
-		return this.addHandler<AsyncClientHookBuilder<TResult>>({
-			type: "transform",
-			description,
-			params: { handler: fn },
-		});
+		return this.addFunction("transform", args);
 	}
 
 	/**
@@ -78,25 +46,6 @@ export class AsyncClientHookBuilder<TPayload = unknown> extends BaseHookBuilder 
 	validate<TOutput>(schema: SchemaLike<TOutput>): AsyncClientHookBuilder<TOutput>;
 	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): AsyncClientHookBuilder<TOutput> {
 		const stepParams = this.step.params as Record<string, unknown>;
-		return this.addHandler<AsyncClientHookBuilder<TOutput>>({
-			type: "validate",
-			params: {
-				schema: schema ?? undefined,
-				lookupKey: stepParams.eventType,
-				lookupDirection: "serverMessage",
-			},
-		});
-	}
-
-	/**
-	 * Set timeout for waiting for the event.
-	 * If the event is not received within the timeout, the step fails.
-	 * Updates step.params.timeout (not a handler).
-	 *
-	 * @param ms - Timeout in milliseconds
-	 * @returns this for chaining
-	 */
-	timeout(ms: number): this {
-		return this.setParam("timeout", ms);
+		return this.addValidation(schema, stepParams.eventType, "serverMessage");
 	}
 }

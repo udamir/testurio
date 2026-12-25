@@ -11,18 +11,19 @@ import type { AsyncSchemaInput, SyncSchemaInput } from "../../validation";
 // =============================================================================
 
 /**
- * TLS/SSL configuration
+ * TLS/SSL configuration. Certificates and keys are PEM text, not paths:
+ * `readFileSync("server.crt", "utf8")`.
  */
 export interface TlsConfig {
-	/** Enable TLS */
-	enabled: boolean;
-	/** Path to CA certificate */
+	/** `false` switches TLS off and ignores the other options. Default: true */
+	enabled?: boolean;
+	/** Certificate authorities that are trusted, as PEM text */
 	ca?: string;
-	/** Path to client certificate */
+	/** Own certificate, as PEM text. A server needs one. */
 	cert?: string;
-	/** Path to client private key */
+	/** Private key of `cert`, as PEM text */
 	key?: string;
-	/** Skip certificate verification (insecure, for testing only) */
+	/** Accept every certificate of the other side (for testing only). Default: false */
 	insecureSkipVerify?: boolean;
 	/** Server name for SNI (Server Name Indication) */
 	serverName?: string;
@@ -36,11 +37,14 @@ export interface Address {
 	host: string;
 	/** Port number */
 	port: number;
-	/** Optional path (for HTTP/WebSocket) */
+	/** Path of the connection, only for WebSocket. HTTP has its paths in the requests and routes. */
 	path?: string;
 	/** Optional TLS configuration */
 	tls?: TlsConfig;
 }
+
+/** A target that may be known only after another server has started: its port, for example */
+export type TargetAddress = Address | (() => Address | Promise<Address>);
 
 // =============================================================================
 // Schema Configuration
@@ -132,6 +136,18 @@ export const DEFAULT_TIMEOUTS: Required<TimeoutConfig> = {
 // Protocol Handles
 // =============================================================================
 
+/** Options of a component for its connections, the same for all protocols */
+export interface ConnectionOptions {
+	/** Address to listen on. Port 0 takes a free port. */
+	listenAddress?: Address;
+	/** Address of the other side; for a server the backend of a proxy */
+	targetAddress?: TargetAddress;
+	/** TLS of the own server, or of the connection of a client */
+	tls?: TlsConfig;
+	/** TLS from a proxy to its backend */
+	targetTls?: TlsConfig;
+}
+
 /**
  * Protocol-level server configuration for starting a server/proxy
  */
@@ -157,7 +173,10 @@ export type ClientProtocolConfig = {
  * Protocols can extend this with protocol-specific options.
  */
 export type SyncRequestOptions<TReq = unknown> = {
-	/** Request timeout in milliseconds */
+	/**
+	 * Limit in ms for this request with its complete response, instead of `timeout` of the protocol. It is
+	 * not sent. After it the request fails with `ERR_REQUEST_TIMEOUT`. A response step has its own limit.
+	 */
 	timeout?: number;
 } & TReq;
 
@@ -200,6 +219,17 @@ export type AsyncMessages<T = object> = {
 // Base Protocol Interface
 // =============================================================================
 
+/** Whose message it is: client and server have their own ones */
+export type MessageDirection = "request" | "response" | "clientMessage" | "serverMessage";
+
+/** Fields of a message that are not in its definition */
+export interface UnknownFields {
+	/** Name of the definition */
+	message: string;
+	/** Paths of the fields */
+	fields: string[];
+}
+
 /**
  * Base protocol interface - common for sync and async protocols
  *
@@ -211,14 +241,28 @@ export interface IBaseProtocol<M = unknown, TServerAdapter = unknown, TClientAda
 	/** Protocol type identifier (e.g., "http", "tcp", "websocket") */
 	readonly type: string;
 
+	/** Requests with one response, or messages over a connection */
+	readonly kind: "sync" | "async";
+
 	/** Phantom type for message type inference */
 	readonly $types: M;
 
 	/** Runtime validation schema (optional) */
 	readonly schema?: SyncSchemaInput | AsyncSchemaInput;
 
-	/** Load schema (optional) */
-	loadSchema?(schemaPath: string | string[]): Promise<unknown>;
+	/**
+	 * For a protocol that has no use for `path` of an address: what to do instead. Such a path is refused
+	 * with this text as the hint. Without it the protocol gets the path.
+	 */
+	readonly noPathHint?: string;
+
+	/**
+	 * Check a message of the user before it is sent, when only the protocol knows its form. It throws for
+	 * one that cannot be sent as it is, and returns the fields that would be lost.
+	 *
+	 * @param operation - Operation or message type
+	 */
+	checkMessage?(operation: string, direction: MessageDirection, message: unknown): UnknownFields | undefined;
 
 	/** Create and start a server (component owns the returned adapter) */
 	createServer(config: ServerProtocolConfig): Promise<TServerAdapter>;
@@ -273,6 +317,116 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 	 * @returns Matcher function or string for exact match
 	 */
 	createMessageTypeMatcher?(messageType: string, payload: TReq): MessageMatcher<TReq> | string;
+
+	/**
+	 * A server of this protocol does not learn the names of operations: a hook whose matcher is only a
+	 * name would never match, so it is refused when it is declared. Default: false
+	 */
+	readonly needsRoute?: boolean;
+
+	/** Find what is wrong with a request of the user, before it is sent. The body is not looked at. */
+	checkRequest?(request: unknown): InvalidPart | undefined;
+
+	/** Find what is wrong with the answer of a mock, so that its test case fails before anything is sent */
+	checkAnswer?(answer: unknown): InvalidPart | undefined;
+
+	/** Text of an answer that the protocol regards as a failure, such as `5 NOT_FOUND`: no schema describes it */
+	describeFailure?(response: unknown): string | undefined;
+
+	/** The form in which the schema of an operation describes a request. Default: the request itself */
+	requestForSchema?(operation: string, request: unknown): unknown;
+
+	/**
+	 * The opposite for `validate()` of a hook: the result of the schema with the parts of the request that
+	 * `requestForSchema()` had replaced. Default: the result itself
+	 */
+	requestFromSchema?(operation: string, result: unknown, request: unknown): unknown;
+}
+
+/** A part of a request or an answer that cannot be sent */
+export interface InvalidPart {
+	/** For example `headers.x-id`; missing when it is the whole value */
+	part?: string;
+	/** Continues the text "must be" */
+	expected: string;
+	/** Short text of what is there instead, without secrets */
+	received: string;
+	/** Original error, for example of the encoding */
+	cause?: unknown;
+}
+
+/**
+ * Fields that a protocol adds to every response, whatever its service definition says. gRPC has the
+ * phantom type `$statusFields` for them: the status, metadata and trailers.
+ */
+export type StatusFields<A> = A extends { readonly $statusFields: infer F } ? F : unknown;
+
+/** A response with the fields of its protocol. One of which nothing is known stays so. */
+export type WithStatus<A, TResponse> = unknown extends TResponse ? TResponse : TResponse & StatusFields<A>;
+
+/** Answer of a mock that is a failure for the protocol. gRPC has the phantom type `$failedAnswer` for it. */
+export type FailedAnswer<A> = A extends { readonly $failedAnswer: infer F } ? F : never;
+
+/** What becomes of a request */
+export type RequestOutcome<TRes = unknown> =
+	| {
+			kind: "answer";
+			response: TRes;
+			/** Only in a proxy: the response as the client adapter gave it, when hooks made `response` of it */
+			received?: TRes;
+	  }
+	/** No answer at all, on purpose */
+	| { kind: "drop" }
+	/** No hook wanted it; the protocol sends its own answer for that */
+	| { kind: "unhandled" };
+
+/** Options of one request */
+export interface RequestOptions {
+	/** Limit for the response in ms */
+	timeout?: number;
+	/** Ends the request when it is aborted */
+	signal?: AbortSignal;
+	/**
+	 * Only in a proxy: the request as the server adapter gave it. The data are what hooks made of it, or
+	 * the same object. What they did not change is sent on as it arrived.
+	 */
+	received?: unknown;
+}
+
+/**
+ * What a client adapter got from the other side. An adapter may also return the bare response, which
+ * stands for `ok: true`.
+ *
+ * `ok: false` is an answer that the protocol itself regards as a failure, as gRPC does with every status
+ * except OK. An `onResponse()` with a handler gets its `response`, otherwise the step fails with
+ * `reason`. HTTP has no such answers: 4xx and 5xx are `ok: true`.
+ */
+export type RequestResult<TRes = unknown> =
+	| { ok: true; response: TRes }
+	| {
+			ok: false;
+			response: TRes;
+			/** Text for the error of the step */
+			reason: string;
+			/** Status of the protocol */
+			code?: string | number;
+	  };
+
+/** What an adapter resolved with, as a result */
+export function toRequestResult<TRes>(answer: TRes | RequestResult<TRes>): RequestResult<TRes> {
+	return isRequestResult(answer) ? answer : { ok: true, response: answer };
+}
+
+function isRequestResult<TRes>(answer: TRes | RequestResult<TRes>): answer is RequestResult<TRes> {
+	return typeof answer === "object" && answer !== null && "response" in answer && "ok" in answer;
+}
+
+/** What a server adapter tells about a request besides its content */
+export interface RequestContext {
+	/** Aborted when the client leaves before it has the answer */
+	signal?: AbortSignal;
+	/** What the client gets when no hook wants the request, for messages: `404` */
+	unhandled?: string;
 }
 
 /**
@@ -280,9 +434,12 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
  * Wraps the server instance, component owns it
  */
 export interface ISyncServerAdapter {
-	/** Register request handler */
+	/** Address on which the server really listens */
+	readonly address: Address;
+
+	/** Register request handler. It returns what becomes of the request. */
 	onRequest<TReq = unknown, TRes = unknown>(
-		handler: (messageType: string, request: TReq) => Promise<TRes | null>
+		handler: (messageType: string, request: TReq, context?: RequestContext) => Promise<RequestOutcome<TRes>>
 	): void;
 
 	/** Stop server */
@@ -294,8 +451,11 @@ export interface ISyncServerAdapter {
  * Wraps the client connection, component owns it
  */
 export interface ISyncClientAdapter {
-	/** Send request and wait for response */
-	request<TReq = unknown, TRes = unknown>(messageType: string, data: TReq, timeout?: number): Promise<TRes>;
+	/**
+	 * Send request and wait for response.
+	 * An adapter whose protocol knows failed answers resolves with a `RequestResult` of the response.
+	 */
+	request<TReq = unknown, TRes = unknown>(messageType: string, data: TReq, options?: RequestOptions): Promise<TRes>;
 
 	/** Close client connection */
 	close(): Promise<void>;
@@ -315,6 +475,9 @@ export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnec
 	extends IBaseProtocol<M, IAsyncServerAdapter, IAsyncClientAdapter> {
 	/** Phantom type for connection parameters inference */
 	readonly $connectParams?: TConnectParams;
+
+	/** Find what is wrong with the reason that a server gives to `disconnect()`, when the test is declared */
+	checkDisconnect?(reason: DisconnectReason): InvalidPart | undefined;
 }
 
 /**
@@ -322,6 +485,9 @@ export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnec
  * Wraps the server instance, component owns it
  */
 export interface IAsyncServerAdapter {
+	/** Address on which the server really listens */
+	readonly address: Address;
+
 	/** Register connection handler - called for each new client connection */
 	onConnection(handler: (connection: IAsyncClientAdapter) => void): void;
 
@@ -363,6 +529,9 @@ export interface IAsyncClientAdapter<TContext = unknown> {
 	/** Send message to the other end */
 	send(message: Message): Promise<void>;
 
+	/** After the own close() the other end still sends messages, because close() ended only the own side */
+	readonly isReceiving?: boolean;
+
 	/**
 	 * Parameters with which a proxy opens its own connection to the target for this one
 	 * (gRPC: the metadata of the client). Omit it when there is nothing to pass on.
@@ -386,6 +555,9 @@ export interface IAsyncClientAdapter<TContext = unknown> {
 
 	/** Register error handler */
 	onError(handler: (error: Error) => void): void;
+
+	/** Register the handler for an end that sends nothing more, but still takes messages (gRPC: half close) */
+	onEnd?(handler: () => void): void;
 }
 
 // =============================================================================

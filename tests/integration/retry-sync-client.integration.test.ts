@@ -3,7 +3,7 @@
  *
  * Covers cases I-1..I-16 from design §4d (task 024).
  *
- * Uses real `Client` + `Server` over HTTP. Port range: 22xxx.
+ * Uses real `Client` + `Server` over HTTP.
  *
  * For the `RetryTimeoutError` shape assertions: the framework converts the
  * raw `Error` instance to a string before exposing it on `TestCaseResult`, so
@@ -14,6 +14,7 @@
 
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // =============================================================================
 // Type Definitions
@@ -32,12 +33,6 @@ interface RetryHttpService {
 		request: { method: "GET"; path: "/v1/orders/1" };
 		response: { code: 200; body: { id: number; state: "PENDING" | "FILLED" | "CANCELLED" } };
 	};
-}
-
-// Port counter for this test file (22xxx range — see CLAUDE.md port allocation).
-let portCounter = 22000;
-function getNextPort(): number {
-	return portCounter++;
 }
 
 interface ParsedRetryError {
@@ -107,7 +102,7 @@ function buildPair(port: number): {
 describe("Retry — SyncClient (HTTP)", () => {
 	describe("Defaults", () => {
 		it("I-1: uses 5s timeout and 1s interval when called as `.retry(pred)`", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -140,7 +135,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		}, 15_000);
 
 		it("I-2: fails with `RetryTimeoutError` after ~5000 ms when predicate stays true", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 
 			const scenario = new TestScenario({ name: "I-2", components: [server, client] });
@@ -178,7 +173,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Call forms", () => {
 		it("I-3: accepts `.retry(pred, timeoutMs)` short form", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -206,7 +201,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		}, 10_000);
 
 		it("I-4: accepts `.retry(pred, { timeout, interval })` options form", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -237,7 +232,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		}, 10_000);
 
 		it("I-5: partial options merge with defaults (interval only)", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -270,7 +265,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		}, 15_000);
 
 		it("I-6: partial options merge with defaults (timeout only)", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -311,7 +306,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Convergence", () => {
 		it("I-7: single attempt when predicate is false on first response", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -338,7 +333,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		});
 
 		it("I-8: retries until mock starts returning 200", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -368,7 +363,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		}, 10_000);
 
 		it("I-9: `onResponse().assert()` receives the terminal response only", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 			let assertCalls = 0;
@@ -408,7 +403,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Timeout", () => {
 		it("I-10: RetryTimeoutError message includes attempts, elapsedMs, lastResult marker", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -456,7 +451,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 			// HTTP adapter only throws on transport errors). This surrogate verifies
 			// the integration of retry with the response path; U-7 covers the actual
 			// attempt-error swallow logic at the unit-test level.
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -486,7 +481,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 		it("I-12: fails fast when retryOnError: false and attempt throws (real connection error)", async () => {
 			// Point Client at a port with no Server listening → adapter throws on first attempt.
-			const port = getNextPort();
+			const port = await getFreePort();
 			const client = new Client("api", {
 				protocol: new HttpProtocol<RetryHttpService>(),
 				targetAddress: { host: "localhost", port },
@@ -520,7 +515,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Interval", () => {
 		it("I-13: interval: 0 hot-loops", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -559,7 +554,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Data factory", () => {
 		it("I-14: request data factory re-resolves every attempt", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 			let factoryCalls = 0;
@@ -599,7 +594,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Composition", () => {
 		it("I-15: `.retry()` composes with chained `.onResponse().assert()`", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 			let attempts = 0;
 
@@ -650,7 +645,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 
 	describe("Unhandled rejection — orphan hook pending", () => {
 		it("I-17: retry exhaustion with downstream onResponse does not crash the process", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 
 			const scenario = new TestScenario({ name: "I-17", components: [server, client] });
@@ -683,7 +678,7 @@ describe("Retry — SyncClient (HTTP)", () => {
 		}, 10_000);
 
 		it("I-18: retry exhaustion does not corrupt sibling test cases in the same scenario", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const { client, server } = buildPair(port);
 
 			const scenario = new TestScenario({ name: "I-18", components: [server, client] });

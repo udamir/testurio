@@ -17,21 +17,28 @@
  *   };
  * }
  *
- * const server = AsyncServer.create('backend', {
+ * const server = new AsyncServer('backend', {
  *   listenAddress: { host: 'localhost', port: 9000 },
  *   protocol: new TcpProtocol<MyTcpService>(),
  * });
  * ```
  */
 
-export * from "./framing";
-export { TcpClientAdapter, TcpServerAdapter } from "./tcp.adapters";
+export {
+	type FramingConfig,
+	type FramingResult,
+	frameMessage,
+	processIncomingBuffer,
+	readLength,
+	writeLength,
+} from "./framing";
+export type { TcpClientAdapter, TcpServerAdapter } from "./tcp.adapters";
 
 // Export TCP client/server classes
-export * from "./tcp.client";
+export { TcpClient, type TcpClientConfig } from "./tcp.client";
 export { createTcpProtocol, TcpProtocol } from "./tcp.protocol";
-export * from "./tcp.server";
-export * from "./tcp.socket";
+export { TcpServer, type TcpServerConfig } from "./tcp.server";
+export type { TcpSocket, TcpSocketCallbacks, TcpSocketConfig } from "./tcp.socket";
 
 // Export TCP-specific types
-export type { TcpProtocolOptions, TcpServiceDefinition } from "./types";
+export type { TcpConnectionContext, TcpProtocolOptions, TcpServiceDefinition } from "./types";

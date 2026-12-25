@@ -37,18 +37,21 @@ import type { ExtractEventPayload, ExtractMessagePayload } from "./async-client.
 export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> extends BaseStepBuilder {
 	/**
 	 * Connect to server (action step).
-	 * Use when autoConnect is false (default), or to reconnect after disconnect().
+	 * Use when autoConnect is false (default), or to reconnect after disconnect(). Fails when the client is
+	 * connected already. A connection that a test case opened ends with that test case.
 	 *
 	 * @param paramsOrFactory - Protocol-specific connection params or factory function.
 	 *   Static: connect({ headers: { Authorization: 'Bearer token' } })
-	 *   Dynamic: connect(() => ({ headers: { Authorization: `Bearer ${token}` } }))
+	 *   Dynamic, also async: connect(() => ({ headers: { Authorization: `Bearer ${token}` } }))
 	 *
 	 * Type is inferred from the protocol:
 	 *   WebSocket → WsConnectParams (headers, query, path, protocols)
 	 *   gRPC Stream → GrpcStreamConnectParams (metadata)
 	 *   TCP → no params
 	 */
-	connect(paramsOrFactory?: ProtocolConnectParams<P> | (() => ProtocolConnectParams<P>)): void {
+	connect(
+		paramsOrFactory?: ProtocolConnectParams<P> | (() => ProtocolConnectParams<P> | Promise<ProtocolConnectParams<P>>)
+	): void {
 		this.registerStep({
 			type: "connect",
 			description: "Connect",
@@ -68,6 +71,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		messageType: K,
 		payload: ValueOrFactory<ExtractMessagePayload<P, K>>
 	): void {
+		this.argumentsOf("sendMessage").name("messageType", messageType);
 		this.registerStep({
 			type: "sendMessage",
 			description: `Send ${messageType}`,
@@ -114,6 +118,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	waitDisconnect(options?: {
 		matcher?: (reason: DisconnectReason) => boolean;
 	}): AsyncClientHookBuilder<DisconnectReason> {
+		this.argumentsOf("waitDisconnect").hookOptions(options);
 		return this.registerStep(
 			{
 				type: "waitDisconnect",
@@ -164,6 +169,9 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		eventType: K,
 		options?: { matcher?: (payload: TPayload) => boolean }
 	): AsyncClientHookBuilder<TPayload> {
+		const check = this.argumentsOf("onEvent");
+		check.name("eventType", eventType);
+		check.hookOptions(options);
 		return this.registerStep(
 			{
 				type: "onEvent",
@@ -192,6 +200,9 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		eventType: K,
 		options?: { matcher?: (payload: TPayload) => boolean }
 	): AsyncClientHookBuilder<TPayload> {
+		const check = this.argumentsOf("waitEvent");
+		check.name("eventType", eventType);
+		check.hookOptions(options);
 		return this.registerStep(
 			{
 				type: "waitEvent",

@@ -1,0 +1,37 @@
+{
+  "name": "@testurio/core-bench",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Benchmarks of testurio and its protocols, checked against the limits in budget.json",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "bench": "pnpm bench:all && pnpm report && pnpm budget",
+    "bench:all": "node startup.ts && node scenario.ts && node http.ts && node streams.ts && node grpc.ts && node hooks.ts && node leak.ts && node checks/restart.ts",
+    "bench:short": "BENCH_SHORT=1 pnpm bench:all && BENCH_SHORT=1 pnpm budget",
+    "bench:startup": "node startup.ts",
+    "bench:scenario": "node scenario.ts",
+    "bench:http": "node http.ts",
+    "bench:streams": "node streams.ts",
+    "bench:grpc": "node grpc.ts",
+    "bench:hooks": "node hooks.ts",
+    "bench:leak": "node leak.ts",
+    "bench:restart": "node checks/restart.ts",
+    "budget": "node budget.ts",
+    "report": "node report.ts",
+    "report:check": "node report.ts --check",
+    "typecheck": "tsc --noEmit",
+    "verify": "pnpm typecheck && pnpm report:check"
+  },
+  "devDependencies": {
+    "@testurio/protocol-grpc": "workspace:*",
+    "@testurio/protocol-tcp": "workspace:*",
+    "@testurio/protocol-ws": "workspace:*",
+    "@types/node": "^24.19.5",
+    "get-port": "^7.1.0",
+    "testurio": "workspace:*",
+    "typescript": "^5.9.3"
+  }
+}

@@ -10,7 +10,7 @@
  */
 
 import type { SchemaLike } from "../../validation";
-import { BaseHookBuilder } from "../base/hook-builder";
+import { type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
 
 /**
  * Sync Client Hook Builder
@@ -20,50 +20,17 @@ import { BaseHookBuilder } from "../base/hook-builder";
  *
  * @template TResponse - Response type from the protocol
  */
-export class SyncClientHookBuilder<TResponse = unknown> extends BaseHookBuilder {
-	/**
-	 * Add assertion handler to validate the response.
-	 *
-	 * @param descriptionOrPredicate - Description string or predicate function
-	 * @param predicate - Predicate function (if first param is description)
-	 * @returns this for chaining
-	 */
-	assert(
-		descriptionOrPredicate: string | ((response: TResponse) => boolean | undefined | Promise<boolean | undefined>),
-		predicate?: (response: TResponse) => boolean | undefined | Promise<boolean | undefined>
-	): this {
-		const [description, fn] =
-			typeof descriptionOrPredicate === "string"
-				? [descriptionOrPredicate, predicate]
-				: [undefined, descriptionOrPredicate];
-
-		return this.addHandler({
-			type: "assert",
-			description,
-			params: { predicate: fn },
-		});
-	}
-
+export class SyncClientHookBuilder<TResponse = unknown> extends PayloadHookBuilder<TResponse> {
 	/**
 	 * Add transform handler to modify the response.
 	 *
-	 * @param descriptionOrHandler - Description string or transform function
-	 * @param handler - Transform function (if first param is description)
+	 * @param args - The function, or a description and the function
 	 * @returns this for chaining
 	 */
 	transform<TResult = TResponse>(
-		descriptionOrHandler: string | ((response: TResponse) => TResult | Promise<TResult>),
-		handler?: (response: TResponse) => TResult | Promise<TResult>
+		...args: DescribedArguments<(payload: TResponse) => TResult | Promise<TResult>>
 	): SyncClientHookBuilder<TResult> {
-		const [description, fn] =
-			typeof descriptionOrHandler === "string" ? [descriptionOrHandler, handler] : [undefined, descriptionOrHandler];
-
-		// Return with new type
-		return this.addHandler<SyncClientHookBuilder<TResult>>({
-			type: "transform",
-			description,
-			params: { handler: fn },
-		});
+		return this.addFunction("transform", args);
 	}
 
 	/**
@@ -79,25 +46,6 @@ export class SyncClientHookBuilder<TResponse = unknown> extends BaseHookBuilder 
 	validate<TOutput>(schema: SchemaLike<TOutput>): SyncClientHookBuilder<TOutput>;
 	validate<TOutput = TResponse>(schema?: SchemaLike<TOutput>): SyncClientHookBuilder<TOutput> {
 		const stepParams = this.step.params as Record<string, unknown>;
-		return this.addHandler<SyncClientHookBuilder<TOutput>>({
-			type: "validate",
-			params: {
-				schema: schema ?? undefined,
-				lookupKey: stepParams.messageType,
-				lookupDirection: "response",
-			},
-		});
-	}
-
-	/**
-	 * Set timeout for waiting for the response.
-	 * If the response is not received within the timeout, the request fails.
-	 * Updates step.params.timeout (not a handler).
-	 *
-	 * @param ms - Timeout in milliseconds
-	 * @returns this for chaining
-	 */
-	timeout(ms: number): this {
-		return this.setParam("timeout", ms);
+		return this.addValidation(schema, stepParams.messageType, "response");
 	}
 }

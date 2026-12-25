@@ -1,4 +1,4 @@
-import { resolveValue } from "testurio";
+import { resolveValue } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
 describe("resolveValue", () => {

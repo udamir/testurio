@@ -7,10 +7,49 @@
  * `getClickHouseClient()` and `wrapper.raw()`.
  */
 
+import { setImmediate } from "node:timers/promises";
 import { type ClickHouseClient, createClient } from "@clickhouse/client";
 import type { DataSourceAdapter, DataSourceAdapterEvents, Unsubscribe } from "testurio";
+import {
+	checkAdapterOptions,
+	checkBoolean,
+	checkCount,
+	checkDuration,
+	checkHost,
+	checkObject,
+	checkPort,
+	checkText,
+	connectionError,
+	createError,
+	withLimit,
+} from "testurio/internal";
 import type { ClickHouseAdapterConfig } from "./clickhouse.types.js";
 import { ClickHouseClientWrapper } from "./clickhouse.wrapper.js";
+
+const OPTIONS = {
+	url: checkText,
+	host: checkHost,
+	port: checkPort,
+	tls: checkBoolean,
+	username: checkText,
+	password: checkText,
+	database: checkText,
+	requestTimeout: checkDuration,
+	maxOpenConnections: checkCount,
+	compression: checkObject,
+	application: checkText,
+	clickhouseSettings: checkObject,
+};
+
+const URL_OPTION = {
+	name: "url",
+	pattern: /^https?:\/\//i,
+	example: "http://localhost:8123",
+	alternatives: ["host", "port", "database"],
+};
+
+/** Limit for the first answer of the server (ms), unless the user has set requestTimeout */
+const CONNECT_LIMIT = 5000;
 
 /**
  * ClickHouse Adapter Implementation
@@ -40,15 +79,17 @@ export class ClickHouseAdapter implements DataSourceAdapter<ClickHouseClientWrap
 	private client: ClickHouseClient | null = null;
 	private wrapper: ClickHouseClientWrapper | null = null;
 	private connected = false;
+	private closing?: Promise<void>;
+	private closed = new AbortController();
 	private eventHandlers: Map<keyof DataSourceAdapterEvents, Set<(data: unknown) => void>> = new Map();
 
 	constructor(config: ClickHouseAdapterConfig) {
+		checkAdapterOptions("ClickHouseAdapter", config, OPTIONS, URL_OPTION);
 		this.config = config;
 	}
 
 	/**
 	 * Build ClickHouse HTTP URL from config.
-	 * `url` takes precedence over `host`/`port`/`tls`.
 	 */
 	private buildUrl(): string {
 		if (this.config.url) {
@@ -60,72 +101,75 @@ export class ClickHouseAdapter implements DataSourceAdapter<ClickHouseClientWrap
 		return `${scheme}://${host}:${port}`;
 	}
 
-	/**
-	 * Initialize the adapter and verify connection via `/ping`.
-	 */
-	async init(): Promise<void> {
-		if (this.client) {
-			throw new Error("ClickHouseAdapter: already initialized");
-		}
-
-		this.client = createClient({
+	private createClient(): ClickHouseClient {
+		const { config } = this;
+		return createClient({
 			url: this.buildUrl(),
-			username: this.config.username ?? "default",
-			password: this.config.password ?? "",
-			database: this.config.database,
-			request_timeout: this.config.requestTimeout,
-			max_open_connections: this.config.maxOpenConnections ?? 10,
+			username: config.username ?? "default",
+			password: config.password ?? "",
+			database: config.database,
+			request_timeout: config.requestTimeout,
+			max_open_connections: config.maxOpenConnections ?? 10,
 			compression: {
-				request: this.config.compression?.request ?? false,
-				response: this.config.compression?.response ?? true,
+				request: config.compression?.request ?? false,
+				response: config.compression?.response ?? true,
 			},
-			application: this.config.application,
-			clickhouse_settings: this.config.clickhouseSettings,
-			...this.config.options,
+			application: config.application,
+			clickhouse_settings: config.clickhouseSettings,
+			...config.options,
 		});
-
-		try {
-			const result = await this.client.ping();
-			if (!result.success) {
-				throw result.error ?? new Error("ClickHouseAdapter: ping failed");
-			}
-			this.wrapper = new ClickHouseClientWrapper(this.client);
-			this.connected = true;
-			this.emit("connected", undefined);
-		} catch (error) {
-			await this.client.close().catch(() => {});
-			this.client = null;
-			this.wrapper = null;
-			const err = error instanceof Error ? error : new Error(String(error));
-			this.emit("error", err);
-			throw err;
-		}
 	}
 
 	/**
-	 * Dispose of the adapter and close the connection.
+	 * Initialize the adapter and verify address, user and database with a first query.
+	 */
+	async init(): Promise<void> {
+		const { config } = this;
+		let client: ClickHouseClient | undefined;
+		try {
+			if (this.client) throw new Error("ClickHouseAdapter is already initialized");
+			client = this.createClient();
+			this.client = client;
+			await verify(client, config.requestTimeout ?? CONNECT_LIMIT);
+			if (this.client !== client) throw new Error("the adapter was disposed during its start");
+			this.closed = new AbortController();
+			this.wrapper = new ClickHouseClientWrapper(client, this.closed.signal);
+		} catch (cause) {
+			if (client && this.client === client) this.client = null;
+			await client?.close().catch(() => {});
+			const url = URL.parse(String(config.options?.url ?? this.buildUrl()));
+			const error = connectionError({ address: url?.host, cause, config });
+			this.emit("error", error);
+			throw error;
+		}
+		this.connected = true;
+		this.emit("connected", undefined);
+	}
+
+	/**
+	 * Dispose of the adapter and close the connection. Queries that still run fail.
 	 */
 	async dispose(): Promise<void> {
-		if (!this.client) {
-			return;
-		}
-		try {
-			await this.client.close();
-		} finally {
-			this.client = null;
-			this.wrapper = null;
-			this.connected = false;
-			this.emit("disconnected", undefined);
-		}
+		const { client } = this;
+		if (!client) return this.closing;
+
+		this.client = null;
+		this.wrapper = null;
+		this.connected = false;
+		this.closed.abort();
+		// The HTTP agent still connects for the requests that were waiting; close what it opens now
+		this.closing = setImmediate()
+			.then(() => client.close())
+			.catch(() => {});
+		await this.closing;
+		this.emit("disconnected", undefined);
 	}
 
 	/**
 	 * Get the wrapper exposed to `DataSource.exec` callbacks.
 	 */
 	getClient(): ClickHouseClientWrapper {
-		if (!this.wrapper || !this.connected) {
-			throw new Error("ClickHouseAdapter: not connected. Call init() first.");
-		}
+		if (!this.wrapper || !this.connected) throw notConnected("getClient");
 		return this.wrapper;
 	}
 
@@ -133,9 +177,7 @@ export class ClickHouseAdapter implements DataSourceAdapter<ClickHouseClientWrap
 	 * Escape hatch: access the underlying `@clickhouse/client` instance.
 	 */
 	getClickHouseClient(): ClickHouseClient {
-		if (!this.client || !this.connected) {
-			throw new Error("ClickHouseAdapter: not connected. Call init() first.");
-		}
+		if (!this.client || !this.connected) throw notConnected("getClickHouseClient");
 		return this.client;
 	}
 
@@ -164,6 +206,16 @@ export class ClickHouseAdapter implements DataSourceAdapter<ClickHouseClientWrap
 			}
 		}
 	}
+}
+
+function notConnected(method: string): Error {
+	return createError("ERR_NOT_STARTED", { componentType: "ClickHouseAdapter", state: "not connected", method });
+}
+
+/** ping() of the client checks neither the database nor, in its default form, the user */
+async function verify(client: ClickHouseClient, limit: number): Promise<void> {
+	const work = client.query({ query: "SELECT 1" }).then((result) => result.text());
+	await withLimit(work, limit, () => new Error(`no answer within ${limit} ms`));
 }
 
 /**

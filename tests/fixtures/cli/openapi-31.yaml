@@ -1,0 +1,15 @@
+openapi: 3.1.0
+info: { title: V31, version: "1" }
+paths:
+  /a:
+    get:
+      operationId: getA
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { type: object, properties: { n: { type: [string, "null"] }, c: { const: 5 } } }
+webhooks:
+  ev:
+    post: { operationId: onEv, responses: { "200": { description: ok } } }

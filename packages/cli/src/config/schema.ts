@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { errorText, inputError } from "../errors.js";
 
 // --- Source type detection ---
 
@@ -12,9 +13,7 @@ export function detectSourceType(filePath: string): "openapi" | "grpc" {
 	const ext = path.extname(filePath).toLowerCase();
 	if (OPENAPI_EXTENSIONS.includes(ext)) return "openapi";
 	if (PROTO_EXTENSIONS.includes(ext)) return "grpc";
-	throw new Error(
-		`Cannot determine source type from '${filePath}'.\n  Supported: .yaml, .yml, .json (OpenAPI) or .proto (gRPC)`
-	);
+	throw inputError(filePath, `Cannot determine source type from the extension "${ext}"`);
 }
 
 // --- Directory input resolution ---
@@ -30,10 +29,7 @@ export function resolveInputs(inputs: string[]): string[] {
 				.sort()
 				.map((entry) => path.join(input, entry));
 			if (supported.length === 0) {
-				throw new Error(
-					`No supported files found in directory '${input}'.\n` +
-						`  Supported extensions: .yaml, .yml, .json (OpenAPI) or .proto (gRPC)`
-				);
+				throw inputError(input, "No supported files found in the directory");
 			}
 			resolved.push(...supported);
 		} else {
@@ -46,15 +42,15 @@ export function resolveInputs(inputs: string[]): string[] {
 // --- Zod schemas ---
 
 const zodOptionsSchema = z
-	.object({
+	.strictObject({
 		strict: z
-			.object({
+			.strictObject({
 				response: z.boolean().optional(),
 				body: z.boolean().optional(),
 			})
 			.optional(),
 		coerce: z
-			.object({
+			.strictObject({
 				query: z.boolean().optional(),
 				params: z.boolean().optional(),
 			})
@@ -62,30 +58,29 @@ const zodOptionsSchema = z
 	})
 	.optional();
 
-const openApiSourceSchema = z.object({
+const openApiSourceSchema = z.strictObject({
 	type: z.literal("openapi"),
 	input: z.string(),
 	output: z.string().optional(),
 	options: z
-		.object({
+		.strictObject({
 			zod: zodOptionsSchema,
 			operationsMap: z.boolean().default(true),
-			errorSchemaName: z.string().optional(),
 		})
 		.optional(),
 });
 
-const grpcSourceSchema = z.object({
+const grpcSourceSchema = z.strictObject({
 	type: z.literal("grpc"),
 	input: z.union([z.string(), z.array(z.string())]),
 	output: z.string().optional(),
 	options: z
-		.object({
+		.strictObject({
 			services: z.array(z.string()).optional(),
 			streaming: z.boolean().default(true),
 			includeDirs: z.array(z.string()).optional(),
 			metadata: z
-				.object({
+				.strictObject({
 					optionName: z.string().default("required_headers"),
 				})
 				.optional(),
@@ -94,7 +89,11 @@ const grpcSourceSchema = z.object({
 });
 
 const sourceWithAutoDetect = z.preprocess(
-	(val) => {
+	(val, context) => {
+		if (typeof val === "object" && val !== null && !("input" in val)) {
+			context.addIssue({ code: "custom", path: ["input"], message: "Required: path of a specification" });
+			return z.NEVER;
+		}
 		if (typeof val === "object" && val !== null && "input" in val) {
 			const rec = val as Record<string, unknown>;
 			if (!("type" in rec) || rec.type === undefined) {
@@ -102,9 +101,9 @@ const sourceWithAutoDetect = z.preprocess(
 				const primaryInput = Array.isArray(input) ? String(input[0]) : String(input);
 				try {
 					return { ...rec, type: detectSourceType(primaryInput) };
-				} catch {
-					// Return val as-is; the discriminated union will reject it
-					return val;
+				} catch (error) {
+					context.addIssue({ code: "custom", path: ["input"], message: errorText(error) });
+					return z.NEVER;
 				}
 			}
 		}
@@ -113,11 +112,11 @@ const sourceWithAutoDetect = z.preprocess(
 	z.discriminatedUnion("type", [openApiSourceSchema, grpcSourceSchema])
 );
 
-const generateConfigSchema = z.object({
+const generateConfigSchema = z.strictObject({
 	sources: z.array(sourceWithAutoDetect),
 });
 
-export const configSchema = z.object({
+export const configSchema = z.strictObject({
 	generate: generateConfigSchema.optional(),
 	// Future: run config for test runner
 });

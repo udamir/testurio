@@ -1,133 +1,89 @@
 # @testurio/codec-protobuf
 
-Protobuf codec for testurio `Publisher` / `Subscriber` — per-topic message-type dispatch via the codec dispatch key.
+Protocol Buffers for the Publisher and Subscriber of [Testurio](https://github.com/udamir/testurio). The topic chooses the message type.
 
-A single codec instance handles every topic, exact, RegExp, and predicate matchers can mix freely in the same bindings array. First match wins. Throws `CodecError` when no entry matches — no silent fallback.
-
-## Install
+## Installation
 
 ```bash
-pnpm add -D @testurio/codec-protobuf
+npm install @testurio/codec-protobuf
 ```
 
-Peer-depends on `testurio` and depends on `protobufjs` directly.
-
-## Quick start
+## Usage
 
 ```typescript
-import { Publisher, Subscriber } from "testurio";
-import { KafkaAdapter } from "@testurio/adapter-kafka";
-import { ProtobufCodec } from "@testurio/codec-protobuf";
+import { Publisher, Subscriber, testCase } from 'testurio';
+import { KafkaAdapter } from '@testurio/adapter-kafka';
+import { ProtobufCodec } from '@testurio/codec-protobuf';
+
+interface Topics {
+  'orders.v1': { orderId: string; amount: number };
+  'events.user.created': { userId: string };
+}
 
 const codec = new ProtobufCodec({
-  proto: "./events.proto",
+  proto: './events.proto',
   bindings: [
-    { match: "orders.v1", type: "pkg.OrderEvent" },
-    { match: /^events\.user\..+/, type: "pkg.UserEvent" },
-    { match: (k) => k.startsWith("audit."), type: "pkg.AuditEvent" },
+    { match: 'orders.v1', type: 'pkg.OrderEvent' },
+    { match: /^events\.user\..+/, type: 'pkg.UserEvent' },
+    { match: (topic) => topic.startsWith('audit.'), type: 'pkg.AuditEvent' },
   ],
 });
 
-const adapter = new KafkaAdapter({ brokers: ["localhost:9092"] });
-const pub = new Publisher<MyTopics>("p", { adapter, codec });
-const sub = new Subscriber<MyTopics>("s", { adapter, codec });
+const adapter = new KafkaAdapter({ brokers: ['localhost:9092'] });
+const publisher = new Publisher<Topics>('pub', { adapter, codec });
+const subscriber = new Subscriber<Topics>('sub', { adapter, codec });
+
+const tc = testCase('order as protobuf', (test) => {
+  test.use(publisher).publish('orders.v1', { orderId: 'ORD-1', amount: 5 });
+  test.use(subscriber).waitMessage('orders.v1').assert((message) => message.payload.amount === 5);
+});
 ```
 
 ## Bindings
 
-Each entry pairs a **matcher** with a **fully-qualified protobuf type name**.
+A binding has a `match` and the full name of a message `type`. `match` is
 
-| Matcher kind | Use for                                                                              |
-| ------------ | ------------------------------------------------------------------------------------ |
-| `string`     | Exact match — `key === match`.                                                       |
-| `RegExp`     | Kafka RegExp subscribers, ad-hoc regex. Use `^…$` for strict single-segment matches. |
-| `(key) => boolean` | AMQP / glob wildcards (compose with adapter matcher utilities), runtime conditions. |
+- a text, for exactly this topic,
+- a `RegExp`,
+- or a function that gets the topic and returns a boolean.
 
-Entries evaluate in declaration order; the first match wins. Put more-specific matchers before catch-alls.
+The first binding that matches counts, so put special ones before general ones. The topic is always the real one of the message, not the pattern of a subscription. A topic without a binding fails with `ERR_ENCODE` or `ERR_DECODE`, and the text lists the bindings.
 
-```typescript
-bindings: [
-  { match: "events.orders.priority", type: "pkg.PriorityOrder" }, // specific first
-  { match: /^events\.orders\..+$/,   type: "pkg.OrderEvent" },    // catch-all
-];
-```
-
-Matcher utilities like `matchAmqpTopic`, `matchGlobChannel`, and `matchRegex` live in the adapter packages. Import them directly from `@testurio/adapter-rabbitmq` / `@testurio/adapter-redis` / `@testurio/adapter-kafka` when composing predicate matchers — `@testurio/codec-protobuf` has no runtime dependency on the adapter packages.
-
-## `defineBindings` typed helper
+`defineBindings()` lets TypeScript compare the bindings with your types:
 
 ```typescript
-import { defineBindings, ProtobufCodec } from "@testurio/codec-protobuf";
+import { defineBindings } from '@testurio/codec-protobuf';
 
-type Registry = {
-  "pkg.OrderEvent": OrderEvent;
-  "pkg.UserEvent": UserEvent;
+/** Types by the names in the .proto files */
+type Messages = {
+  'pkg.OrderEvent': { orderId: string; amount: number };
+  'pkg.UserEvent': { userId: string };
 };
-interface MyTopics {
-  "orders.v1": OrderEvent;
-  "users.v1": UserEvent;
-}
 
-const bindings = defineBindings<MyTopics, Registry>()([
-  { match: "orders.v1", type: "pkg.OrderEvent" }, // ✅
-  // { match: "users.v1", type: "pkg.OrderEvent" }, // ❌ TS error
-  { match: /^audit\./, type: "pkg.OrderEvent" },  // ✅ (RegExp — type checked only)
+const bindings = defineBindings<Topics, Messages>()([
+  { match: 'orders.v1', type: 'pkg.OrderEvent' },
+  { match: /^events\.user\..+/, type: 'pkg.UserEvent' },
 ]);
 
-const codec = new ProtobufCodec({ proto: "./events.proto", bindings });
+const typedCodec = new ProtobufCodec({ proto: './events.proto', bindings });
 ```
 
-The helper constrains every entry's `type` to `keyof Registry` (catches FQN typos) and, for string-match entries, requires `Registry[type]` to be assignable to `TopicMap[match]` (catches topic ↔ wire-type mismatches).
+It finds names that are not in `Messages`, and for a `match` with a text also types that do not fit the topic. It does not read the `.proto` files.
 
-The user-declared `Registry` is not validated against the actual `.proto` source — a codegen tool is the only way to close that gap fully.
+## Options
 
-## Error behaviour
+| Option | Default | Description |
+|---|---|---|
+| `proto` | required | Path of a `.proto` file, or a list of paths |
+| `bindings` | required | Topics and their message types |
+| `includePaths` | — | Folders for the imports of the files, as `protoc -I` |
+| `keepCase` | `false` | Keep the names of the fields (`order_id`) instead of `orderId`, for sending and receiving |
+| `decodeOptions` | `{ defaults: true, longs: String, enums: String }` | `IConversionOptions` of `protobufjs` for received messages. Fields of the type `bytes` are a `Uint8Array` |
 
-`ProtobufCodec` throws `CodecError` when no entry matches the dispatch key. The error message lists every configured entry's matcher + target type. If a predicate threw during the scan, the last error is attached to `.cause`.
+Imports are searched next to the file, then in `includePaths`. Files of `google/protobuf` are built in.
 
-```text
-CodecError: Failed to decode message with protobuf codec: No binding entry matched key='unmapped.v1' — ProtobufCodec entries: ["orders.v1" → pkg.OrderEvent, /^users\..+/ → pkg.UserEvent]
-```
+A wrong binding, an unknown type or a file that cannot be read throws `ERR_CODEC_BINDING` in the constructor.
 
-No silent fallback. Mixed-codec setups (JSON for some topics, protobuf for others) should use separate `Publisher` / `Subscriber` instances.
+## License
 
-## `keepCase`
-
-protobufjs's `keepCase` parse option, controlling field naming for **both** decode output and encode input. Applied at `.proto` load time so encode and decode always agree.
-
-| Value             | Behaviour                                                                                                                            |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `false` (default) | protobufjs's native behaviour — field names are converted to `camelCase` (`{ orderId: … }`).                                         |
-| `true`            | Preserve the original `.proto` field names (conventionally `snake_case`). `decode` emits `{ order_id: … }`; `encode` reads the same. |
-
-```typescript
-// camelCase (default)
-new ProtobufCodec({ proto: "./events.proto", bindings });
-// → decode: { orderId: "o-1", amount: 1 }
-
-// snake_case
-new ProtobufCodec({ proto: "./events.proto", keepCase: true, bindings });
-// → decode: { order_id: "o-1", amount: 1 }
-```
-
-## `decodeOptions`
-
-Defaults to `{ defaults: true, longs: String, enums: String }`. `bytes` is intentionally omitted so binary fields round-trip as `Uint8Array` via protobufjs's native default. Override per the `protobufjs.IConversionOptions` shape.
-
-## Loading `.proto` files
-
-Three patterns:
-
-1. **Single file** — `proto: "./events.proto"`. Imports resolve next to the file.
-2. **Multiple files** — `proto: ["./orders.proto", "./users.proto"]`. Use when bindings span several top-level files.
-3. **`includePaths`** — mirror of `protoc -I include/path`:
-
-```typescript
-new ProtobufCodec({
-  proto: [path.resolve(__dirname, "schemas/events/orders.proto")],
-  includePaths: [path.resolve(__dirname, "schemas")],
-  bindings: [{ match: "orders.v1", type: "pkg.OrderEvent" }],
-});
-```
-
-`includePaths` are searched in order; the default `Root.resolvePath` (next-to-origin + bundled well-known types) is still consulted if none match.
+MIT

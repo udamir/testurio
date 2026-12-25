@@ -10,50 +10,106 @@
  * - waitRequest (strict): Error if request arrives before step starts
  */
 
+import { checkTls, required } from "../../errors/checks";
+import { createError, type TestWarning } from "../../errors/create-error";
+import { TesturioError } from "../../errors/testurio-error";
 import type {
 	Address,
+	InvalidPart,
 	ISyncClientAdapter,
 	ISyncProtocol,
 	ISyncServerAdapter,
-	MessageMatcher,
+	RequestContext,
+	RequestOutcome,
 	SyncValidationOptions,
+	TargetAddress,
 	TlsConfig,
 } from "../../protocols/base";
+import { toRequestResult } from "../../protocols/base";
+import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
-import { ValidationError } from "../../validation";
-import { recordAssertion } from "../base/assertion-recording";
-import type { ITestCaseContext } from "../base/base.types";
-import { DropMessageError, sleep, stampMetadata } from "../base/base.utils";
+import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
+import { stampMetadata } from "../base/base.utils";
+import {
+	addressCheck,
+	addressOrFunctionCheck,
+	checkComponentOptions,
+	checkedLater,
+	protocolCheck,
+	switchesCheck,
+} from "../base/component-options";
+import { findProxyLoop } from "../base/component-roles";
+import type { Dispatch, HookDecision, StepContext } from "../base/dispatch.types";
+import { CHANGES } from "../base/handler-types";
 import type { Hook } from "../base/hook.types";
+import { validatePayload } from "../base/payload-validation";
 import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step } from "../base/step.types";
+import { resolveTarget } from "../base/target-address";
+import { stepOperation } from "../base/wait-message";
+import { byLikeness } from "./likeness";
+import { RequestFindings } from "./request-findings";
+import { createRequestMatcher, requestMessage, responseMessage, routeOf, type ServerMessage } from "./request-matcher";
 import { SyncServerStepBuilder } from "./sync-server.step-builder";
 
 export interface ServerOptions<P extends ISyncProtocol = ISyncProtocol> {
 	protocol: P;
 	listenAddress: Address;
-	targetAddress?: Address;
+	/** Backend of a proxy. A function is asked at the start, for example `() => backend.address`. */
+	targetAddress?: TargetAddress;
 	tls?: TlsConfig;
+	/** TLS from a proxy to its backend. Default: `tls` */
+	targetTls?: TlsConfig;
 	/** Control auto-validation behavior */
 	validation?: SyncValidationOptions;
 }
 
+/** What the handlers of a hook need besides the message */
+interface HandlerContext {
+	signal?: AbortSignal;
+}
+
 export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComponent<P, SyncServerStepBuilder<P>> {
 	private readonly _listenAddress: Address;
-	private readonly _targetAddress?: Address;
+	private readonly _target?: TargetAddress;
+	/** The target after the start, when a function chooses it */
+	private _targetAddress?: Address;
 	private readonly _tls?: TlsConfig;
+	private readonly _targetTls?: TlsConfig;
 	private readonly _schema?: SyncSchemaInput;
 	private readonly _validation?: SyncValidationOptions;
 	private _serverAdapter?: ISyncServerAdapter;
 	private _clientAdapter?: ISyncClientAdapter;
+	private readonly findings: RequestFindings;
+	/** When the request of a wait step had been handled */
+	private readonly handledAt = new WeakMap<Hook, number>();
+	private requestsInWork = 0;
+	/** Aborted at the end of the test case, so that no delay() outlives it */
+	private readonly ends = new Map<string | undefined, AbortController>();
+
+	readonly role: ComponentRole;
+	protected override readonly exclusiveHooks = true;
 
 	constructor(name: string, options: ServerOptions<P>) {
+		checkComponentOptions(new.target.name, name, options, {
+			protocol: protocolCheck("sync", "createServer"),
+			listenAddress: required(addressCheck(options?.protocol)),
+			targetAddress: addressOrFunctionCheck(options?.protocol),
+			tls: checkedLater,
+			targetTls: checkedLater,
+			validation: switchesCheck("validateRequests", "validateResponses"),
+		});
 		super(name, options.protocol);
-		this._listenAddress = options.listenAddress;
-		this._targetAddress = options.targetAddress;
-		this._tls = options.tls;
+		const { listenAddress, targetAddress, tls, targetTls } = options;
+		this.role = targetAddress ? "proxy" : "server";
+		this._listenAddress = listenAddress;
+		this._target = targetAddress;
+		this._targetAddress = typeof targetAddress === "function" ? undefined : targetAddress;
+		this._tls = checkTls(tls, { ...this.place(), server: true });
+		this._targetTls = targetTls === undefined ? this._tls : checkTls(targetTls, this.place());
 		this._schema = options.protocol.schema as SyncSchemaInput | undefined;
 		this._validation = options.validation;
+		this.findings = new RequestFindings(this.place());
 	}
 
 	static create<P extends ISyncProtocol>(name: string, options: ServerOptions<P>): Server<P> {
@@ -65,7 +121,22 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	}
 
 	get isProxy(): boolean {
-		return this._targetAddress !== undefined;
+		return this._target !== undefined;
+	}
+
+	/** Where the server listens, with the port that it got for port 0. Known while the server is running. */
+	get address(): Address {
+		if (this._serverAdapter) return this.boundAddress;
+		throw createError("ERR_NOT_STARTED", { ...this.place(), state: this.state, method: "address" });
+	}
+
+	private get boundAddress(): Address {
+		const port = this._serverAdapter?.address?.port ?? this._listenAddress.port;
+		return { ...this._listenAddress, port };
+	}
+
+	getAddresses(): ComponentAddresses {
+		return { listen: this.boundAddress, target: this._targetAddress };
 	}
 
 	get validationOptions(): SyncValidationOptions | undefined {
@@ -77,159 +148,211 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// =========================================================================
 
 	async registerHook(step: Step): Promise<Hook> {
-		const withPending = step.type === "waitRequest";
-		return super.registerHook(step, withPending);
+		if (!this.ends.has(step.testCaseId)) this.ends.set(step.testCaseId, new AbortController());
+		const hook = await super.registerHook(step, step.type === "waitRequest");
+		hook.callCount = 0;
+		return hook;
+	}
+
+	protected createHookMatcher(step: Step): (message: unknown) => boolean {
+		return createRequestMatcher(this.protocol, step);
+	}
+
+	clearHooks(testCaseId?: string): void | Promise<void> {
+		this.findings.clear(testCaseId);
+		for (const [id, end] of this.ends) {
+			if (testCaseId !== undefined && id !== testCaseId) continue;
+			end.abort();
+			this.ends.delete(id);
+		}
+		return super.clearHooks(testCaseId);
+	}
+
+	getWarnings(testCaseId: string): readonly TestWarning[] {
+		return [...this.findings.warnings(testCaseId), ...super.getWarnings(testCaseId)];
+	}
+
+	/** @internal */
+	describeLoad(): string | undefined {
+		const count = this.requestsInWork;
+		return count > 0 ? `${count} ${count === 1 ? "request" : "requests"} in work` : undefined;
 	}
 
 	// =========================================================================
 	// Step Execution
 	// =========================================================================
 
-	async executeStep(step: Step): Promise<void> {
+	async executeStep(step: Step, context?: StepContext): Promise<void> {
 		switch (step.type) {
 			case "onRequest":
 			case "onResponse":
-				// Hook steps are no-op - triggered by incoming requests
+				// The hook is there since the registration, incoming requests trigger it
+				if (context?.steps) this.findings.checkReachable(step, context.steps);
 				break;
 			case "waitRequest":
-				await this.executeWaitRequest(step);
+				await this.executeWaitRequest(step, context);
 				break;
 			default:
-				throw new Error(`Unknown step type: ${step.type} for Server ${this.name}`);
+				throw this.unknownStep(step);
 		}
 	}
 
-	private async executeWaitRequest(step: Step): Promise<void> {
-		const params = step.params as {
-			messageType: string;
-			timeout?: number;
-		};
-		const timeout = params.timeout ?? 5000;
+	private async executeWaitRequest(step: Step, context?: StepContext): Promise<void> {
+		const { messageType, timeout = 5000 } = step.params as { messageType: string; timeout?: number };
+		const hook = this.hookOf(step);
 
-		const hook = this.findHookByStepId(step.id);
-		if (!hook) {
-			throw new Error(`No hook found for waitRequest: ${params.messageType}`);
-		}
-
-		// Strict ordering check for waitRequest
 		if (hook.resolved) {
-			throw new Error(
-				`Strict ordering violation: Request arrived before waitRequest started. ` +
-					`Step: ${step.id}, messageType: ${params.messageType}. ` +
-					`Use onRequest() if ordering doesn't matter.`
-			);
+			throw createError("ERR_STRICT_ORDER", {
+				...this.place(),
+				awaited: `request "${messageType}"`,
+				elapsed: Math.round(performance.now() - (this.handledAt.get(hook) ?? performance.now())),
+				method: "waitRequest",
+				alternative: "onRequest",
+			});
 		}
 
 		try {
-			// Wait for handleIncomingRequest to resolve (after executing handlers)
-			await this.awaitHook(hook, timeout);
+			// The handlers have run when this resolves
+			await this.awaitHook(hook, timeout, context);
 		} finally {
-			if (!hook.persistent) {
-				this.removeHook(hook.id);
-			}
+			if (!hook.persistent) this.removeHook(hook.id);
 		}
+	}
+
+	protected override resolveHook(hook: Hook, value: unknown): void {
+		if (hook.pending) this.handledAt.set(hook, performance.now());
+		super.resolveHook(hook, value);
 	}
 
 	// =========================================================================
 	// Request Handling
 	// =========================================================================
 
-	async handleIncomingRequest(messageType: string, request: P["$request"]): Promise<P["$response"] | null> {
-		// Auto-validate incoming request
-		if (this._validation?.validateRequests !== false) {
-			this.autoValidate(messageType, "request", request);
-		}
-
-		const message = { type: messageType, payload: request };
-
-		const hook = this.findMatchingHook(message);
-		if (!hook) {
-			if (this.isProxy) {
-				return this.forwardRequest(messageType, request);
-			}
-			return null; // No handler - protocol sends default 404
-		}
-
-		const step = hook.step;
-		const isWaitStep = step.type === "waitRequest";
-
-		// Stamp incoming request payload before handlers run so it's visible
-		// even if a handler throws.
-		stampMetadata(step, { request });
-
+	async handleIncomingRequest(
+		type: string,
+		request: P["$request"],
+		context: RequestContext = {}
+	): Promise<RequestOutcome<P["$response"]>> {
+		this.requestsInWork++;
 		try {
-			const result = await this.executeServerHandlers(step, message);
+			return await this.answer(type, request, context);
+		} finally {
+			this.requestsInWork--;
+		}
+	}
 
-			// Notify wait step that handling is complete
-			if (isWaitStep) {
-				this.resolveHook(hook, undefined);
-			}
+	private async answer(
+		type: string,
+		request: P["$request"],
+		context: RequestContext
+	): Promise<RequestOutcome<P["$response"]>> {
+		const dispatch = this.dispatchMessage(requestMessage(type, request));
+		for (const { step } of dispatch.hooks) stampMetadata(step, { request });
+		this.validateRequest(type, request, dispatch);
 
-			if (!result) {
-				return null;
-			}
+		const result = await this.runChains(dispatch, request, context);
+		switch (result.decision) {
+			case "answer":
+				for (const { step } of dispatch.hooks) stampMetadata(step, { response: result.answer });
+				return { kind: "answer", response: result.answer };
+			case "drop":
+				return { kind: "drop" };
+			default:
+				if (this.isProxy) return this.passOn(type, request, { dispatch, result, context });
+				this.findings.noteUnexpected(type, {
+					unhandled: context.unhandled,
+					testCaseIds: ownersOf(dispatch) ?? this.runningTestCases,
+					hooks: this.hooks,
+				});
+				return { kind: "unhandled" };
+		}
+	}
 
-			if (result.type === "response") {
-				stampMetadata(step, { response: result.payload });
-				return result.payload as P["$response"];
-			}
+	private dispatchMessage(message: ServerMessage): Dispatch {
+		const dispatch = this.dispatch(message, { proxy: this.isProxy });
+		if (dispatch.overlap) throw dispatch.overlap;
+		// A mock server gives no answer when its hook fails, also when that one only looks at the message
+		const deciding = dispatch.deciding ?? (this.isProxy ? undefined : dispatch.hooks[0]);
+		return { ...dispatch, deciding };
+	}
 
-			if (this.isProxy) {
-				const forwarded = await this.forwardRequest(result.type, result.payload);
-				stampMetadata(step, { response: forwarded });
-				return forwarded;
-			}
-
-			return null;
+	/** Run the handlers of all hooks. An error of the deciding one is thrown, for the client. */
+	private async runChains<T>(dispatch: Dispatch, message: T, { signal }: HandlerContext): Promise<HookDecision<T>> {
+		const { deciding, wait } = dispatch;
+		try {
+			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true });
 		} catch (error) {
-			// Notify wait step of error
-			if (isWaitStep) {
-				this.rejectHook(hook, error instanceof Error ? error : new Error(String(error)));
-			}
-
-			if (error instanceof DropMessageError) {
-				return null;
-			}
-			if (error instanceof Error) {
-				this.trackUnhandledError(error);
-			}
+			// The step of a wait reports its own error
+			if (deciding !== wait) this.trackUnhandledError(toError(error), deciding?.testCaseId);
 			throw error;
 		}
 	}
 
-	/**
-	 * Execute handlers for server step.
-	 * Extracts payload from message and handles response type specially.
-	 */
-	private async executeServerHandlers<TMessage extends { type: string; payload: unknown }>(
-		step: Step,
-		message: TMessage
-	): Promise<TMessage | null> {
-		let payload = message.payload;
-		let resultType = message.type;
-
-		for (const handler of step.handlers) {
-			const result = await this.executeHandler(handler, step, payload, message);
-
-			if (result === null) {
-				return null;
+	/** Send a request to the backend and return its response through the hooks */
+	private async passOn(
+		type: string,
+		request: P["$request"],
+		{ dispatch, result, context }: { dispatch: Dispatch; result: HookDecision<P["$request"]>; context: RequestContext }
+	): Promise<RequestOutcome<P["$response"]>> {
+		const { deciding, hooks } = dispatch;
+		const owner = deciding ?? hooks[0];
+		let received: P["$response"];
+		try {
+			const message = result.decision === "forward" ? result.message : request;
+			if (deciding && message !== request) {
+				this.checkChange(deciding.step, this.protocol.checkRequest?.(message));
+				this.checkOutgoing(deciding.testCaseId, { operation: type, direction: "request", message });
 			}
-
-			if (result !== undefined) {
-				if (typeof result === "object" && result !== null && "type" in result && "payload" in result) {
-					const typed = result as { type: string; payload: unknown };
-					if (typed.type === "response") {
-						return typed as unknown as TMessage;
-					}
-					payload = typed.payload;
-					resultType = typed.type;
-				} else {
-					payload = result;
-				}
-			}
+			received = await this.forward(type, message, { received: request, signal: context.signal });
+		} catch (error) {
+			// Nobody waits for the answer any more, which also ends the request to the backend
+			if (context.signal?.aborted) return { kind: "drop" };
+			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
+			if (owner || isUpstream) this.trackUnhandledError(toError(error), owner?.testCaseId);
+			throw error;
 		}
+		for (const { step } of hooks) stampMetadata(step, { response: received });
 
-		return { ...message, type: resultType, payload } as TMessage;
+		const responses = this.dispatchMessage(responseMessage(type, request, received));
+		for (const { step } of responses.hooks) stampMetadata(step, { response: received });
+		const returned = await this.runChains(responses, received, context);
+		switch (returned.decision) {
+			case "answer":
+				return { kind: "answer", response: returned.answer };
+			case "drop":
+				return { kind: "drop" };
+			case "forward":
+				this.checkReturned(responses.deciding, type, returned.message);
+				return { kind: "answer", response: returned.message, received };
+			default:
+				return { kind: "answer", response: received, received };
+		}
+	}
+
+	private checkReturned(deciding: Hook | undefined, operation: string, response: unknown): void {
+		if (!deciding) return;
+		try {
+			this.checkChange(deciding.step, this.protocol.checkAnswer?.(response));
+			this.checkOutgoing(deciding.testCaseId, { operation, direction: "response", message: response });
+		} catch (error) {
+			this.trackUnhandledError(toError(error), deciding.testCaseId);
+			throw error;
+		}
+	}
+
+	private checkChange(step: Step, invalid: InvalidPart | undefined): void {
+		const handler = step.handlers.filter(({ type }) => CHANGES.has(type)).at(-1);
+		if (invalid) throw this.invalidAnswer(step, handler?.type ?? step.type, invalid);
+	}
+
+	private invalidAnswer(step: Step, method: string, { part, expected, received, cause }: InvalidPart): Error {
+		const operation = stepOperation(step);
+		const value = part ? `${part} ${received}` : received;
+		return createError(
+			"ERR_INVALID_ANSWER",
+			{ ...this.place(), method, operation, received: value, expected },
+			{ cause }
+		);
 	}
 
 	// =========================================================================
@@ -240,98 +363,38 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		handler: Handler,
 		step: Step,
 		payload: unknown,
-		_context?: TContext
+		context?: TContext
 	): Promise<unknown> {
 		const params = handler.params as Record<string, unknown>;
 
 		switch (handler.type) {
-			case "assert": {
-				const predicate = params.predicate as (p: unknown) => boolean | undefined | Promise<boolean | undefined>;
-				const description = handler.description;
-				try {
-					const result = await predicate(payload);
-					if (result === false) {
-						const errorMsg = description ? `Assertion failed: ${description}` : "Assertion failed";
-						recordAssertion(step, { passed: false, description, error: errorMsg });
-						throw new Error(errorMsg);
-					}
-					recordAssertion(step, { passed: true, description });
-					return undefined;
-				} catch (err) {
-					if (err instanceof Error && !err.message.startsWith("Assertion failed")) {
-						recordAssertion(step, { passed: false, description, error: err.message });
-					}
-					throw err;
-				}
-			}
-
-			case "transform": {
-				const transformFn = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				return await transformFn(payload);
-			}
-
-			case "delay": {
-				const ms = params.ms as number | (() => number);
-				const delayMs = typeof ms === "function" ? ms() : ms;
-				await sleep(delayMs);
-				return undefined;
-			}
-
-			case "drop":
-				throw new DropMessageError();
-
-			case "proxy": {
-				const transformFn = params.handler as ((p: unknown) => unknown | Promise<unknown>) | undefined;
-				if (transformFn) {
-					return await transformFn(payload);
-				}
-				return undefined;
-			}
-
 			case "mockResponse": {
-				const responseHandler = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				const response = await responseHandler(payload);
-
-				// Auto-validate outgoing mock response
-				if (this._validation?.validateResponses !== false) {
-					const ctx = _context as { type: string } | undefined;
-					if (ctx?.type) {
-						this.autoValidate(ctx.type, "response", response);
-					}
+				const answer = params.handler as (payload: unknown) => unknown;
+				const response = await this.callUser(step, "mockResponse", () => answer(payload));
+				const invalid = this.protocol.checkAnswer?.(response);
+				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
+				const operation = stepOperation(step) ?? "";
+				this.checkOutgoing(step.testCaseId, { operation, direction: "response", message: response });
+				const isFailure = this.protocol.describeFailure?.(response) !== undefined;
+				if (!isFailure && this._validation?.validateResponses !== false) {
+					this.autoValidate(operation, "response", response);
 				}
-
-				return { type: "response", payload: response };
+				return response;
 			}
 
 			case "validate": {
-				const explicitSchema = params.schema as SchemaLike | undefined;
-				const lookupKey = params.lookupKey as string;
-				const lookupDirection = params.lookupDirection as string;
-
-				const schema = explicitSchema ?? this.lookupSchema(lookupKey, lookupDirection);
-				if (!schema) {
-					throw new ValidationError(`No schema registered for '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-					});
-				}
-
-				try {
-					return schema.parse(payload);
-				} catch (cause) {
-					if (cause instanceof ValidationError) throw cause;
-					throw new ValidationError(`Validation failed for ${this.name} '${lookupKey}' (${lookupDirection})`, {
-						componentName: this.name,
-						operationId: lookupKey,
-						direction: lookupDirection,
-						cause,
-					});
-				}
+				const isRegistered = params.schema === undefined && params.lookupDirection === "request";
+				if (!isRegistered) return this.executeCommonHandler(handler, step, payload);
+				const operation = String(params.lookupKey);
+				const result = await this.executeCommonHandler(handler, step, this.schemaView(operation, payload));
+				return this.protocol.requestFromSchema?.(operation, result, payload) ?? result;
 			}
 
-			default:
-				return undefined;
+			default: {
+				const signals = [(context as HandlerContext | undefined)?.signal, this.ends.get(step.testCaseId)?.signal];
+				const signal = AbortSignal.any(signals.filter((candidate) => candidate !== undefined));
+				return this.executeCommonHandler(handler, step, payload, signal);
+			}
 		}
 	}
 
@@ -352,87 +415,88 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		return undefined;
 	}
 
-	/**
-	 * Auto-validate data against registered schema.
-	 * No-op if no schema is registered for the given key/direction.
-	 */
-	private autoValidate(key: string, direction: string, data: unknown): void {
-		const schema = this.lookupSchema(key, direction);
-		if (!schema) return;
+	protected schemaNames(direction: string): string[] {
+		return Object.keys(this._schema ?? {}).filter((name) => this.lookupSchema(name, direction));
+	}
 
+	/** A request as the schema of its operation describes it */
+	private schemaView(operation: string, request: unknown): unknown {
+		return this.protocol.requestForSchema ? this.protocol.requestForSchema(operation, request) : request;
+	}
+
+	/** Which operation a request is about is known from the hooks that take it */
+	private validateRequest(type: string, request: unknown, { hooks }: Dispatch): void {
+		if (this._validation?.validateRequests === false) return;
+		const operations = new Set(hooks.length > 0 ? hooks.map(({ step }) => stepOperation(step) ?? type) : [type]);
 		try {
-			schema.parse(data);
-		} catch (cause) {
-			throw new ValidationError(`Auto-validation failed for ${this.name} '${key}' (${direction})`, {
-				componentName: this.name,
-				operationId: key,
-				direction,
-				cause,
-			});
+			for (const operation of operations) {
+				this.autoValidate(operation, "request", this.schemaView(operation, request));
+			}
+		} catch (reason) {
+			const error = toError(reason);
+			for (const hook of hooks) {
+				if (hook.pending) this.rejectHook(hook, error);
+				else this.trackUnhandledError(error, hook.testCaseId);
+			}
+			if (hooks.length === 0) this.trackUnhandledError(error);
+			throw error;
 		}
 	}
 
-	// =========================================================================
-	// Hook Matching
-	// =========================================================================
+	/** Nothing happens without a schema for the operation */
+	private autoValidate(operation: string, direction: "request" | "response", value: unknown): void {
+		const schema = this.lookupSchema(operation, direction);
+		if (!schema) return;
+		const place = { ...this.place(), operation, direction, kind: "Auto-validation" };
+		validatePayload(value, { place, schema, known: [] });
+	}
 
-	protected createHookMatcher(step: Step): (message: unknown) => boolean {
-		if (step.type !== "onRequest" && step.type !== "waitRequest" && step.type !== "onResponse") {
-			return () => false;
-		}
-
-		const params = step.params as {
-			messageType?: string;
-			options?: { method?: string; path?: string };
-		};
-
-		const messageType = params.messageType ?? "";
-
-		// Use protocol-specific matcher if available (e.g., HTTP method+path matching)
-		if ("createMessageTypeMatcher" in this.protocol && typeof this.protocol.createMessageTypeMatcher === "function") {
-			const protocolMatcher = (
-				this.protocol.createMessageTypeMatcher as (
-					messageType: string,
-					options: unknown
-				) => MessageMatcher<unknown> | string
-			).bind(this.protocol);
-
-			const matcher = protocolMatcher(messageType, params.options);
-
-			if (typeof matcher === "function") {
-				return (message: unknown): boolean => {
-					const msg = message as { type: string; payload: unknown };
-					return matcher(msg.type, msg.payload);
-				};
-			}
-
-			return (message: unknown): boolean => {
-				const msg = message as { type: string };
-				return msg.type === matcher;
-			};
-		}
-
-		// Fallback: simple string matching
-		return (message: unknown): boolean => {
-			const msg = message as { type: string };
-			return msg.type === messageType;
-		};
+	/**
+	 * Check the operation of a hook where it is declared
+	 * @internal
+	 */
+	checkOperation(method: string, params: { messageType: string; options?: object }): void {
+		const { messageType, options } = params;
+		const route = routeOf(this.protocol, params, this.place());
+		if (!this.protocol.needsRoute || typeof route === "function") return;
+		const known = Object.keys(this._schema ?? {});
+		const isKnown = known.includes(messageType);
+		throw createError("ERR_UNKNOWN_OPERATION", {
+			...this.place(),
+			operation: messageType,
+			reason: isKnown
+				? "Its schema has no literal method and path."
+				: known.length > 0
+					? "The schema does not have it."
+					: `${options ? "Its options have no method and path" : "Without method and path"} no request can match it.`,
+			known: known.length > 0 ? byLikeness(messageType, known) : "none",
+			hint: `${known.length > 0 && !isKnown ? "correct the name, or " : ""}write ${method}("${messageType}", { method: "GET", path: "/..." }).`,
+		});
 	}
 
 	// =========================================================================
 	// Protocol Operations
 	// =========================================================================
 
-	async forwardRequest(messageType: string, data?: P["$request"]): Promise<P["$response"]> {
-		if (!this.isProxy) {
-			throw new Error(`Server ${this.name} is not in proxy mode`);
-		}
+	/** @param received - The request as it arrived, when a proxy sends it on */
+	async forwardRequest(type: string, data?: P["$request"], received?: P["$request"]): Promise<P["$response"]> {
+		return this.forward(type, data, { received });
+	}
 
+	/** The client of a proxy gets every response, also one that its protocol regards as a failure */
+	private async forward(
+		type: string,
+		data: P["$request"],
+		options: { received?: unknown; signal?: AbortSignal }
+	): Promise<P["$response"]> {
 		if (!this._clientAdapter) {
-			throw new Error(`Server ${this.name} is not started or has no client adapter`);
+			throw createError("ERR_NOT_STARTED", { ...this.place(), state: this.state, method: "forwardRequest" });
 		}
-
-		return this._clientAdapter.request(messageType, data);
+		try {
+			return toRequestResult(await this._clientAdapter.request<P["$request"], unknown>(type, data, options)).response;
+		} catch (error) {
+			throw error instanceof TesturioError ? error.withPlace(this.place()) : error;
+		}
 	}
 
 	// =========================================================================
@@ -440,32 +504,44 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// =========================================================================
 
 	protected async doStart(): Promise<void> {
-		this._serverAdapter = await this.protocol.createServer({
-			listenAddress: this._listenAddress,
-			tls: this._tls,
-		});
-
-		this._serverAdapter.onRequest((messageType, request) => this.handleIncomingRequest(messageType, request));
-
-		if (this._targetAddress) {
-			this._clientAdapter = await this.protocol.createClient({
-				targetAddress: this._targetAddress,
+		try {
+			// Before the first request can arrive
+			if (this._target) {
+				this._targetAddress = await resolveTarget(this, this._target);
+				const loop = findProxyLoop([this]);
+				if (loop) throw loop;
+				this._clientAdapter = await this.protocol.createClient({
+					targetAddress: this._targetAddress,
+					tls: this._targetTls,
+				});
+			}
+			this._serverAdapter = await this.protocol.createServer({
+				listenAddress: this._listenAddress,
 				tls: this._tls,
 			});
+			this._serverAdapter.onRequest((type, request, context) => this.handleIncomingRequest(type, request, context));
+		} catch (error) {
+			await this.closeAdapters();
+			throw error;
 		}
 	}
 
 	protected async doStop(): Promise<void> {
-		if (this._serverAdapter) {
-			await this._serverAdapter.stop();
-			this._serverAdapter = undefined;
-		}
-
-		if (this._clientAdapter) {
-			await this._clientAdapter.close();
-			this._clientAdapter = undefined;
-		}
-
+		await this.closeAdapters();
 		this.clearHooks();
 	}
+
+	private async closeAdapters(): Promise<void> {
+		const [server, client] = [this._serverAdapter, this._clientAdapter];
+		this._serverAdapter = undefined;
+		await server?.stop();
+		this._clientAdapter = undefined;
+		await client?.close();
+	}
+}
+
+/** Test cases whose hooks took a message; undefined when there is none */
+function ownersOf({ hooks }: Dispatch): string[] | undefined {
+	const ids = hooks.map(({ testCaseId }) => testCaseId).filter((id) => id !== undefined);
+	return ids.length > 0 ? ids : undefined;
 }

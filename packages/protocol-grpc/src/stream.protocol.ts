@@ -1,7 +1,7 @@
 /**
  * gRPC Stream Protocol
  *
- * Protocol for gRPC bidirectional streaming.
+ * Protocol for the streams of gRPC: from the client, from the server, and in both directions.
  * Supports client connections, mock servers, and proxy servers.
  *
  * Flexible type system:
@@ -14,24 +14,23 @@
  *   protoPath: './chat.proto',
  *   methodName: 'Chat',
  * });
- * // client.send('Chat', { type: 'message', payload: { ... } })
+ * // client.sendMessage('message', { message: { text: 'Hello' } })
  * ```
  *
  * @example Strict mode
  * ```typescript
  * interface ChatService {
- *   clientMessages: { message: { text: string } };
- *   serverMessages: { reply: { text: string; timestamp: number } };
+ *   clientMessages: { message: { message: { text: string } } };
+ *   serverMessages: { reply: { reply: { text: string; timestamp: number } } };
  * }
  * const protocol = new GrpcStreamProtocol<ChatService>({
  *   protoPath: './chat.proto',
  *   methodName: 'Chat',
  * });
- * // client.send('message', { type: 'message', payload: { text: 'Hello' } })
+ * // client.sendMessage('message', { message: { text: 'Hello' } })
  * ```
  */
 
-import type * as grpc from "@grpc/grpc-js";
 import type {
 	AsyncSchemaInput,
 	ClientProtocolConfig,
@@ -39,13 +38,25 @@ import type {
 	IAsyncProtocol,
 	IAsyncServerAdapter,
 	InferAsyncMessages,
+	MessageDirection,
 	SchemaDefinition,
 	ServerProtocolConfig,
+	UnknownFields,
 } from "testurio";
 import { BaseAsyncProtocol } from "testurio";
-import { GrpcBaseProtocol } from "./grpc-base";
+import { checkOptions, checkSchemaMap, DEFAULT_TIMEOUTS, type OptionRules } from "testurio/internal";
+import { checkFields } from "./message-checks";
+import { COMMON_RULES, checkName, NO_PATH_HINT } from "./options";
+import { type GrpcMethodDefinition, type GrpcSchema, refuseUnary, SchemaRegistry } from "./schema-loader";
 import { GrpcStreamClientAdapter, GrpcStreamServerAdapter } from "./stream.adapters";
 import type { DefaultGrpcStreamMessages, GrpcStreamConnectParams, GrpcStreamProtocolOptions } from "./types";
+
+const OWNER = "GrpcStreamProtocol";
+const OPTION_RULES: OptionRules = {
+	...COMMON_RULES,
+	schema: (owner, path, value) => checkSchemaMap(owner, path, value, "async"),
+	methodName: checkName,
+};
 
 /**
  * Resolve gRPC stream protocol type from generic parameter.
@@ -66,7 +77,13 @@ type ResolveGrpcStreamType<S> = [S] extends [never]
 /**
  * gRPC Stream Protocol
  *
- * Implements asynchronous bidirectional streaming for gRPC.
+ * Implements the streams of gRPC.
+ *
+ * - Both directions: messages and events in any order.
+ * - From the server: the first message of the client starts the call, and is its only one.
+ * - From the client: disconnect() ends the messages, and the server answers with one event.
+ *
+ * The type of a message is the field of its first `oneof` that is set, otherwise the name of the method.
  *
  * @template S - Schema input, explicit messages type, or never (loose mode)
  *   - If omitted: loose mode (any message type accepted)
@@ -78,61 +95,42 @@ export class GrpcStreamProtocol<S = never>
 	implements IAsyncProtocol<ResolveGrpcStreamType<S>, GrpcStreamConnectParams>
 {
 	readonly type = "grpc-stream";
+	readonly noPathHint = NO_PATH_HINT;
 	override readonly schema?: AsyncSchemaInput;
 
-	private base: GrpcBaseProtocol;
+	private readonly registry: SchemaRegistry;
 
-	/** Protocol options */
-	private protocolOptions: GrpcStreamProtocolOptions<S>;
-
-	constructor(options: GrpcStreamProtocolOptions<S> = {} as GrpcStreamProtocolOptions<S>) {
+	constructor(private readonly options: GrpcStreamProtocolOptions<S> = {} as GrpcStreamProtocolOptions<S>) {
 		super();
-		this.protocolOptions = options;
+		checkOptions(OWNER, options, OPTION_RULES);
 		this.schema = options.schema as AsyncSchemaInput | undefined;
-		this.base = new (class extends GrpcBaseProtocol {})();
+		this.registry = new SchemaRegistry(OWNER, options.protoPath);
 	}
 
 	/**
-	 * Load Protobuf schema from .proto files
+	 * Get protocol options
+	 */
+	getOptions(): GrpcStreamProtocolOptions<S> & { codec: { name: string } } {
+		return { ...this.options, codec: { name: "protobuf" } };
+	}
+
+	/**
+	 * Load other .proto files than those of the options
 	 */
 	async loadSchema(schemaPath: string | string[]): Promise<SchemaDefinition> {
-		return this.base.loadSchema(schemaPath);
+		return this.registry.replace(schemaPath);
 	}
-
-	/**
-	 * Get service client constructor by name
-	 */
-	getServiceClient(serviceName: string): grpc.ServiceClientConstructor | undefined {
-		return this.base.getServiceClient(serviceName);
-	}
-
-	/**
-	 * Get service definitions from loaded schema
-	 */
-	private getServiceDefinitions(): Map<string, grpc.ServiceDefinition> {
-		return this.base.schema?.services ?? new Map();
-	}
-
-	// =========================================================================
-	// v3 API: Stateless factory methods (component owns adapters)
-	// =========================================================================
 
 	/**
 	 * Create and start gRPC stream server adapter (v3 API)
 	 * Component owns the returned adapter
 	 */
 	async createServer(config: ServerProtocolConfig): Promise<IAsyncServerAdapter> {
-		// Auto-load schema from options if not already loaded
-		if (!this.base.getServiceClient("") && this.protocolOptions.protoPath) {
-			await this.loadSchema(this.protocolOptions.protoPath);
-		}
-
-		return GrpcStreamServerAdapter.create(
-			config.listenAddress.host,
-			config.listenAddress.port,
-			this.getServiceDefinitions(),
-			config.tls
-		);
+		const { serviceName, methodName, channelOptions } = this.options;
+		const schema = await this.registry.load();
+		if (methodName !== undefined) this.checkMethod(schema);
+		else if (serviceName !== undefined) schema.service(serviceName);
+		return GrpcStreamServerAdapter.create(config, { schema, channelOptions });
 	}
 
 	/**
@@ -140,42 +138,30 @@ export class GrpcStreamProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createClient(config: ClientProtocolConfig): Promise<IAsyncClientAdapter> {
-		// Auto-load schema from options if not already loaded
-		if (!this.base.getServiceClient("") && this.protocolOptions.protoPath) {
-			await this.loadSchema(this.protocolOptions.protoPath);
-		}
+		const { channelOptions } = this.options;
+		const schema = await this.registry.load();
+		const method = this.checkMethod(schema);
+		const timeout = config.timeouts?.connectionTimeout ?? this.options.timeout ?? DEFAULT_TIMEOUTS.connectionTimeout;
+		return GrpcStreamClientAdapter.create(config, { schema, method, channelOptions, timeout });
+	}
 
-		const serviceName = this.protocolOptions.serviceName;
-		const methodName = this.protocolOptions.methodName;
+	private checkMethod(schema: GrpcSchema): GrpcMethodDefinition {
+		const { serviceName, methodName } = this.options;
+		return schema.method(schema.service(serviceName), methodName, refuseUnary);
+	}
 
-		if (!methodName) {
-			throw new Error("methodName is required in protocol options for streaming");
-		}
-
-		let ServiceClient: grpc.ServiceClientConstructor | undefined;
-		if (serviceName) {
-			ServiceClient = this.getServiceClient(serviceName);
-		} else {
-			for (const [name] of this.getServiceDefinitions()) {
-				ServiceClient = this.getServiceClient(name);
-				if (ServiceClient) break;
-			}
-		}
-
-		if (!ServiceClient) {
-			throw new Error(`Service ${serviceName || "any"} not found. Make sure to load schema first.`);
-		}
-
-		const grpcParams = config.connectParams as GrpcStreamConnectParams | undefined;
-
-		return GrpcStreamClientAdapter.create(
-			config.targetAddress.host,
-			config.targetAddress.port,
-			ServiceClient,
-			methodName,
-			config.tls,
-			grpcParams?.metadata
-		);
+	/** The payload has the fields of the .proto files */
+	checkMessage(operation: string, direction: MessageDirection, message: unknown): UnknownFields | undefined {
+		const { schema } = this.registry;
+		if (!schema) return undefined;
+		const { serviceName, methodName } = this.options;
+		// A server may have streams with different messages, and only its connection knows which one it is
+		const method = methodName === undefined ? schema.onlyStream(serviceName) : this.checkMethod(schema);
+		return checkFields(schema, method, {
+			operation,
+			side: direction === "clientMessage" ? "request" : "response",
+			message,
+		});
 	}
 }
 

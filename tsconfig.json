@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "moduleResolution": "node",
-    "target": "es2019",
-    "module": "CommonJS",
+    "moduleResolution": "bundler",
+    "target": "es2024",
+    "module": "ESNext",
     "outDir": "dist",
     "rootDir": ".",
     "noEmit": true,
@@ -24,6 +24,7 @@
     "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {
+      "testurio/internal": ["./packages/core/src/internal.ts"],
       "testurio": ["./packages/core/src"],
       "@testurio/protocol-grpc": ["./packages/protocol-grpc/src"],
       "@testurio/protocol-ws": ["./packages/protocol-ws/src"],
@@ -40,6 +41,6 @@
       "@testurio/cli/*": ["./packages/cli/src/*"]
     }
   },
-  "include": ["src/**/*", "tests/**/*", "packages/**/*"],
-  "exclude": ["node_modules", "dist", "examples"]
+  "include": ["packages/*/src/**/*", "tests/**/*", "vitest.config.ts"],
+  "exclude": ["node_modules", "dist"]
 }

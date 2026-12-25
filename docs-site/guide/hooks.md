@@ -1,52 +1,100 @@
 # Hooks & Mocking
 
-Hooks are Testurio's mechanism for intercepting, asserting on, transforming, and mocking messages flowing through components.
+Hooks intercept, check, change and answer the messages that flow through components.
+
+<!-- snippet
+import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, Subscriber, testCase } from 'testurio';
+import type { AsyncClientStepBuilder, AsyncServerStepBuilder, SubscriberStepBuilder, SyncClientStepBuilder, SyncServerStepBuilder } from 'testurio';
+import { WebSocketProtocol } from '@testurio/protocol-ws';
+
+declare const api: SyncClientStepBuilder<HttpProtocol<UserApi>>;
+declare const mock: SyncServerStepBuilder<HttpProtocol<UserApi>>;
+declare const proxy: SyncServerStepBuilder<HttpProtocol<UserApi>>;
+declare const ws: AsyncClientStepBuilder<WebSocketProtocol<EchoService>>;
+declare const wsMock: AsyncServerStepBuilder<WebSocketProtocol<EchoService>>;
+declare const sub: SubscriberStepBuilder<{ 'orders.created': { orderId: string } }>;
+
+interface User { id: number; name: string }
+interface UserApi {
+  getUser: {
+    request: { method: 'GET'; path: '/users/{id}'; headers?: Record<string, string | string[]> };
+    response: { code: 200; body: User };
+  };
+  createUser: {
+    request: { method: 'POST'; path: '/users'; body: { name: string } };
+    response: { code: 201; body: User };
+  };
+  deleteUser: {
+    request: { method: 'DELETE'; path: '/users/{id}' };
+    response: { code: 204 };
+  };
+}
+interface EchoService {
+  clientMessages: { ping: { seq: number } };
+  serverMessages: { pong: { seq: number; timestamp: number } };
+}
+-->
 
 ## How Hooks Work
 
-1. Inside `testCase()`, you call builder methods like `onRequest()`, `onResponse()`, or `onMessage()` to declare hooks
-2. During **Phase 1**, all hooks are registered on their components before any step executes
-3. When a matching message arrives at a component, the hook's handlers execute
-4. During **Phase 3**, all hooks are cleared
+1. Inside `testCase()` you call builder methods like `onRequest()`, `onResponse()` or `onMessage()` to declare hooks.
+2. Before the first step runs, all hooks are registered on their components.
+3. When a message arrives, its matching hooks run.
+4. At the end of the test case its hooks are removed.
 
-This ensures mock handlers are always in place before requests are sent.
+So a mock is always in place before the request is sent, wherever it stands in the test case.
 
 ## Hook vs Wait
 
-Testurio provides two patterns for handling messages:
-
 | Pattern | Methods | Blocking | Use Case |
 |---------|---------|----------|----------|
-| `onX` | `onRequest`, `onResponse`, `onMessage`, `onEvent` | No | Register handler, continue execution |
-| `waitX` | `waitRequest`, `waitResponse`, `waitMessage`, `waitEvent` | Yes | Block until message arrives or times out |
+| `onX` | `onRequest`, `onResponse`, `onMessage`, `onEvent` | No, except `onResponse` | Handle a message whenever it arrives |
+| `waitX` | `waitRequest`, `waitResponse`, `waitMessage`, `waitEvent` | Yes | Go on only after the message has arrived |
 
 ```typescript
-// Non-blocking: hook fires whenever the response arrives
-api.onResponse('getUser').assert((res) => res.code === 200);
+// Runs for every request of this route
+mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+  .mockResponse(() => ({ code: 200, body: { id: 1, name: 'Alice' } }));
 
-// Blocking: execution pauses until the response arrives
-api.waitResponse('getUser').assert((res) => res.code === 200);
+// The test case goes on when the request has arrived
+mock.waitRequest('getUser', { method: 'GET', path: '/users/{id}' })
+  .timeout(2000)
+  .assert((req) => req.params.id === '1');
 ```
 
-::: warning Strict ordering
-`waitX` steps enforce strict ordering. If a message arrives before the `waitX` step starts executing, a strict ordering violation error is thrown. Use `onX` if message timing isn't guaranteed.
-:::
+Which hook gets a message when several match, and when a wait step fails, is described in [Matching and Waiting](/guide/matching-and-waiting).
+
+## Routes of HTTP Hooks
+
+An HTTP request has no operation name. A hook of a `Server` therefore names the method and the path:
+
+```typescript
+mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' });   // every user
+mock.onRequest('getUser', { method: 'GET', path: '/users/99' });     // user 99 only
+mock.onRequest('createUser', {
+  method: 'POST',
+  path: '/users',
+  matcher: (req) => req.body.name === 'Alice',
+});
+```
+
+They may be left out only when the protocol has a [schema](/guide/schema-validation) that tells the route. Without one the call throws `ERR_UNKNOWN_OPERATION`.
 
 ## Handler Methods
 
-Hook builders provide a fluent API for chaining handlers:
+Handlers are chained and run in the order in which they are written.
 
 ### `.assert(fn)` / `.assert(description, fn)`
 
-Validate the payload. The predicate fails the test when it returns `false`. Returning `true` or `undefined` (or any truthy value) passes.
+Check the payload. The predicate fails the test case when it throws or returns `false`, `0`, `NaN`, `null`, `""` or `0n`. Returning nothing passes.
 
 ```typescript
 api.onResponse('getUser')
   .assert((res) => res.code === 200)
-  .assert('body should have name', (res) => res.body.name !== undefined);
+  .assert('user has a name', (res) => res.body.name !== '');
 ```
 
-For richer failure messages — Expected/Received, structured diffs, source links — use Testurio's native [`expect()`](/guide/expect) inside the predicate:
+Use [`expect()`](/guide/expect) inside the predicate for messages with the expected and the received value:
 
 ```typescript
 import { expect } from 'testurio';
@@ -57,28 +105,25 @@ api.onResponse('getUser').assert((res) => {
 });
 ```
 
-When an `expect()` matcher fails, it throws an `ExpectAssertionError` whose `.message` already contains the structured failure information — no `return true;` needed.
-
 ### `.mockResponse(fn)` / `.mockResponse(description, fn)`
 
-Return a mock response instead of forwarding to a real server. **Sync server only.**
+Answer the request. **`Server` only.** The function may be `async`.
 
 ```typescript
-mock.onRequest('getUser').mockResponse(() => ({
+mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).mockResponse((req) => ({
   code: 200,
-  body: { id: 1, name: 'Alice' },
+  body: { id: Number(req.params.id), name: 'Alice' },
 }));
 
-// With access to request data
-mock.onRequest('createUser').mockResponse((req) => ({
+mock.onRequest('createUser', { method: 'POST', path: '/users' }).mockResponse((req) => ({
   code: 201,
   body: { id: 2, name: req.body.name },
 }));
 ```
 
-### `.mockEvent(eventType, fn)` / `.mockEvent(description, eventType, fn)`
+### `.mockEvent(eventType, fn)` / `.mockEvent(eventType, description, fn)`
 
-Send an event back to the client in response to a message. **Async server only.**
+Send an event back to the client that sent the message. **`AsyncServer` only.**
 
 ```typescript
 wsMock.onMessage('ping').mockEvent('pong', (msg) => ({
@@ -87,139 +132,135 @@ wsMock.onMessage('ping').mockEvent('pong', (msg) => ({
 }));
 ```
 
-### `.transform(fn)`
+`mockResponse()`, `mockEvent()` and `drop()` end the chain. A handler after one of them would never run, so it throws `ERR_HANDLER_AFTER_ANSWER`.
 
-Transform the payload before it continues through the pipeline. Useful in proxy mode to modify messages in flight.
+### `.transform(fn)` / `.transform(description, fn)`
+
+Change the payload for the handlers after it. In a proxy the result is what the other side gets.
 
 ```typescript
-proxy.onMessage('Request').transform((msg) => ({
-  ...msg,
-  data: `[ENRICHED] ${msg.data}`,
+proxy.onRequest('createUser', { method: 'POST', path: '/users' }).transform((req) => ({
+  ...req,
+  body: { name: req.body.name.trim() },
 }));
 ```
 
 ### `.delay(ms)` / `.delay(description, ms)`
 
-Add a delay before processing the message. Useful for testing timeout behavior.
+Wait before the next handler, for example to test a timeout. `ms` may be a function that returns the number.
 
 ```typescript
-mock.onRequest('getUser')
-  .delay(500)  // 500ms delay
-  .mockResponse(() => ({ code: 200, body: {} }));
+mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+  .delay(500)
+  .mockResponse(() => ({ code: 200, body: { id: 1, name: 'Alice' } }));
 ```
 
 ### `.drop()`
 
-Drop the message entirely — don't process or forward it.
+Give no answer. An HTTP server closes the connection, a proxy does not forward the message.
 
 ```typescript
-proxy.onRequest('deleteUser').drop();
+proxy.onRequest('deleteUser', { method: 'DELETE', path: '/users/{id}' }).drop();
 ```
 
-### `.proxy(fn?)` / `.proxy(description, fn?)`
+### `.proxy(fn?)`
 
-Forward the message to the backend server. Used in proxy mode. Optionally transform the message before forwarding.
+Forward the message to the backend, changed by `fn` when there is one. It needs a component with a `targetAddress`. A proxy forwards by itself, so `.proxy()` without a function is needed only to override a mock of `init()`.
 
 ```typescript
-// Forward unchanged
-proxy.onRequest('getUser').proxy();
-
-// Forward with header injection
-proxy.onRequest('getUser').proxy((req) => ({
+proxy.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).proxy((req) => ({
   ...req,
-  headers: { ...req.headers, 'X-Trace-Id': '123' },
+  headers: { ...req.headers, 'x-trace-id': '123' },
 }));
 ```
 
 ### `.validate()` / `.validate(schema)`
 
-Validate the payload against the protocol-registered schema or an explicit schema.
+Validate the whole request, response or message against the schema of the protocol, or against your own. The handlers after it get the result of `schema.parse()`.
 
 ```typescript
-// Validate using the protocol's registered schema
-api.onResponse('getUser').validate();
+import { z } from 'zod';
 
-// Validate with a custom schema
-const UserSchema = z.object({ id: z.number(), name: z.string() });
-api.onResponse('getUser').validate(UserSchema);
+const UserResponse = z.object({
+  code: z.literal(200),
+  body: z.object({ id: z.number(), name: z.string() }),
+});
+
+api.onResponse('getUser').validate(UserResponse);
 ```
 
 ### `.timeout(ms)`
 
-Set a timeout for wait steps. If the message doesn't arrive within the timeout, the step fails.
+The limit of a step that waits. The default is 5000 ms.
 
 ```typescript
-api.waitResponse('getUser')
-  .timeout(5000)
-  .assert((res) => res.code === 200);
+ws.waitEvent('pong')
+  .timeout(10_000)
+  .assert((msg) => msg.seq === 1);
 ```
 
-> **See also:** For waiting until an endpoint *converges* to an expected state (rather than waiting for a single message within a budget), see the [Polling & Retry guide](/guide/polling-and-retry).
+To wait until an endpoint *converges* to an expected state, see [Polling & Retry](/guide/polling-and-retry).
 
-## Chaining Handlers
+## Handlers per Component
 
-Handlers can be chained together and execute in order:
+| Handler | `Client` | `Server` | `AsyncClient` | `AsyncServer` | `Subscriber` | `DataSource` |
+|---|---|---|---|---|---|---|
+| `assert` | yes | yes | yes | yes | yes | yes |
+| `validate` | yes | yes | yes | yes | yes | |
+| `transform` | yes | yes | yes | yes | yes | |
+| `timeout` | yes | wait steps | wait steps | wait steps | wait steps | yes |
+| `drop` | | yes | | yes | yes | |
+| `delay`, `proxy` | | yes | | yes | | |
+| `mockResponse` | | yes | | | | |
+| `mockEvent`, `link` | | | | yes | | |
+| `retry` | on `request()` | | | | | yes |
+
+Messages of a `Subscriber` have the content in `payload`:
 
 ```typescript
-mock.onRequest('createUser')
-  .assert('body should be valid', (req) => req.body.name !== undefined)
-  .delay(100)
-  .mockResponse((req) => ({
-    code: 201,
-    body: { id: 1, name: req.body.name },
-  }));
+sub.waitMessage('orders.created').assert('order 7', (msg) => msg.payload.orderId === '7');
 ```
 
-## Sync Protocol Hooks
+## Answers That Change
 
-For `Client` and `Server` (HTTP, gRPC Unary):
+A mock answers every request that it matches. For "500 first, then 200" count the calls in a variable outside of the test case:
 
 ```typescript
-// Server hooks
-mock.onRequest('operationId', matcher?)
-  .assert(fn)
-  .mockResponse(fn)
-  .delay(ms)
-  .proxy(fn?)
-  .drop();
+interface HealthApi {
+  health: {
+    request: { method: 'GET'; path: '/health' };
+    response: { code: 200; body: { ready: true } } | { code: 500; body: { error: string } };
+  };
+}
 
-// Client hooks
-api.onResponse('operationId')
-  .assert(fn)
-  .validate();
+const server = new Server('backend', {
+  protocol: new HttpProtocol<HealthApi>(),
+  listenAddress: { host: 'localhost', port: 3000 },
+});
+
+const client = new Client('api', {
+  protocol: new HttpProtocol<HealthApi>(),
+  targetAddress: { host: 'localhost', port: 3000 },
+});
+
+let calls = 0;
+
+const recovers = testCase('recovers after one failure', (test) => {
+  const api = test.use(client);
+
+  test
+    .use(server)
+    .onRequest('health', { method: 'GET', path: '/health' })
+    .mockResponse(() => {
+      calls++;
+      return calls === 1
+        ? { code: 500, body: { error: 'starting' } }
+        : { code: 200, body: { ready: true } };
+    });
+
+  api.request('health', { method: 'GET', path: '/health' }).retry((res) => res.code !== 200, { interval: 100 });
+  api.onResponse('health').assert('is ready', (res) => res.code === 200);
+});
 ```
 
-## Async Protocol Hooks
-
-For `AsyncClient` and `AsyncServer` (WebSocket, TCP, gRPC Stream):
-
-```typescript
-// Server hooks
-wsMock.onMessage('messageType')
-  .assert(fn)
-  .mockEvent('responseType', fn)
-  .transform(fn)
-  .delay(ms)
-  .proxy(fn?)
-  .drop();
-
-// Client hooks
-wsClient.onEvent('eventType')
-  .assert(fn)
-  .validate();
-```
-
-## MQ Hooks
-
-For `Subscriber`:
-
-```typescript
-sub.onMessage('topic')
-  .assert(fn)
-  .transform(fn)
-  .drop();
-
-sub.waitMessage('topic')
-  .assert(fn)
-  .timeout(5000);
-```
+A second mock for the same route would never be asked: the first one answers every call, and the test case gets the warning `WARN_UNREACHABLE_MOCK`. The counter keeps its value between runs of the test case; reset it in the test when a test case runs more than once.

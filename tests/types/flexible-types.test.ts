@@ -1,5 +1,4 @@
 // Disable for file
-// biome-ignore-all lint/correctness/noUnusedVariables: test of types
 
 /**
  * Type Tests for Flexible Protocol Types (Loose/Strict Mode)
@@ -17,7 +16,7 @@ import type {
 	IsSyncLooseMode,
 	ProtocolService,
 	SyncOperationId,
-} from "testurio";
+} from "testurio/internal";
 import type { HttpProtocol } from "../../packages/core/src";
 import type {
 	ExtractClientResponse,
@@ -36,14 +35,14 @@ type LooseReq = ExtractRequestData<LooseProtocol, "anyOperation">; // Should be 
 type LooseRes = ExtractClientResponse<LooseProtocol, "anyOperation">; // Should be HttpResponse
 
 // Type assertions - these compile only if the types are correct
-const _looseMode: LooseMode = true;
-const _looseOpId: LooseOpId = "anyStringIsValid";
+assertType<LooseMode>(true);
+assertType<LooseOpId>("anyStringIsValid");
 
 // Verify request type in loose mode accepts any method/path
-const _looseReqTest: LooseReq = { method: "POST", path: "/any/path", body: { anything: true } };
+assertType<LooseReq>({ method: "POST", path: "/any/path", body: { anything: true } });
 
 // Verify response type in loose mode has HttpResponse structure
-const _looseResTest: LooseRes = { code: 200, body: { anything: true } };
+assertType<LooseRes>({ code: 200, body: { anything: true } });
 
 // =============================================================================
 // Test 2: Strict mode - HttpProtocol with type parameter
@@ -66,13 +65,13 @@ type StrictMode = IsSyncLooseMode<StrictService>; // Should be false
 type StrictOpId = SyncOperationId<StrictProtocol>; // Should be "getUsers" | "createUser"
 
 // Type assertions - these compile only if the types are correct
-const _strictMode: StrictMode = false;
+assertType<StrictMode>(false);
 
 // StrictOpId should only accept defined operation IDs
-const _strictOpId1: StrictOpId = "getUsers";
-const _strictOpId2: StrictOpId = "createUser";
+assertType<StrictOpId>("getUsers");
+assertType<StrictOpId>("createUser");
 // @ts-expect-error - "invalidOp" is not a valid operation ID
-const _invalidOpId: StrictOpId = "invalidOp";
+assertType<StrictOpId>("invalidOp");
 
 // =============================================================================
 // Test 3: Async loose mode detection
@@ -85,9 +84,9 @@ type LooseWsMode = IsAsyncLooseMode<LooseWsMessages>; // Should be true
 type LooseWsClientMsgType = AsyncClientMessageType<LooseWsProtocol>; // Should be string
 type LooseWsServerMsgType = AsyncServerMessageType<LooseWsProtocol>; // Should be string
 
-const _looseWsMode: LooseWsMode = true;
-const _looseWsClientMsg: LooseWsClientMsgType = "anyMessageType";
-const _looseWsServerMsg: LooseWsServerMsgType = "anyEventType";
+assertType<LooseWsMode>(true);
+assertType<LooseWsClientMsgType>("anyMessageType");
+assertType<LooseWsServerMsgType>("anyEventType");
 
 // Strict mode - WebSocketProtocol with type parameter
 interface MyWsApi extends WsServiceDefinition {
@@ -107,11 +106,12 @@ type StrictWsMode = IsAsyncLooseMode<StrictWsMessages>; // Should be false
 type StrictWsClientMsgType = AsyncClientMessageType<StrictWsProtocol>; // Should be "ping" | "subscribe"
 type StrictWsServerMsgType = AsyncServerMessageType<StrictWsProtocol>; // Should be "pong" | "subscribed"
 
-const _strictWsMode: StrictWsMode = false;
-const _strictWsClientMsg1: StrictWsClientMsgType = "ping";
-const _strictWsClientMsg2: StrictWsClientMsgType = "subscribe";
+assertType<StrictWsMode>(false);
+assertType<StrictWsClientMsgType>("ping");
+assertType<StrictWsClientMsgType>("subscribe");
+assertType<StrictWsServerMsgType>("pong");
 // @ts-expect-error - "invalid" is not a valid client message type
-const _invalidWsClientMsg: StrictWsClientMsgType = "invalid";
+assertType<StrictWsClientMsgType>("invalid");
 
 // =============================================================================
 // Test 4: gRPC Unary - Loose mode (no type parameter)
@@ -124,11 +124,11 @@ type LooseGrpcUnaryOpId = SyncOperationId<LooseGrpcUnaryProtocol>; // Should be 
 type LooseGrpcUnaryReq = ExtractRequestData<LooseGrpcUnaryProtocol, "AnyMethod">; // Should be GrpcOperationRequest
 type LooseGrpcUnaryRes = ExtractClientResponse<LooseGrpcUnaryProtocol, "AnyMethod">; // Should be GrpcOperationResponse
 
-const _looseGrpcUnaryMode: LooseGrpcUnaryMode = true;
-const _looseGrpcUnaryOpId: LooseGrpcUnaryOpId = "AnyMethodNameIsValid";
+assertType<LooseGrpcUnaryMode>(true);
+assertType<LooseGrpcUnaryOpId>("AnyMethodNameIsValid");
 // Verify request/response types are the protocol's raw types
-const _looseGrpcReqTest: LooseGrpcUnaryReq = { payload: { any: "data" } };
-const _looseGrpcResTest: LooseGrpcUnaryRes = { payload: { any: "response" } };
+assertType<LooseGrpcUnaryReq>({ payload: { any: "data" } });
+assertType<LooseGrpcUnaryRes>({ payload: { any: "response" } });
 
 // =============================================================================
 // Test 5: gRPC Unary - Strict mode (with type parameter)
@@ -150,11 +150,11 @@ type StrictGrpcUnaryService = ProtocolService<StrictGrpcUnaryProtocol>;
 type StrictGrpcUnaryMode = IsSyncLooseMode<StrictGrpcUnaryService>; // Should be false
 type StrictGrpcUnaryOpId = SyncOperationId<StrictGrpcUnaryProtocol>; // Should be "SayHello" | "SayGoodbye"
 
-const _strictGrpcUnaryMode: StrictGrpcUnaryMode = false;
-const _strictGrpcUnaryOpId1: StrictGrpcUnaryOpId = "SayHello";
-const _strictGrpcUnaryOpId2: StrictGrpcUnaryOpId = "SayGoodbye";
+assertType<StrictGrpcUnaryMode>(false);
+assertType<StrictGrpcUnaryOpId>("SayHello");
+assertType<StrictGrpcUnaryOpId>("SayGoodbye");
 // @ts-expect-error - "InvalidMethod" is not a valid operation ID
-const _invalidGrpcUnaryOpId: StrictGrpcUnaryOpId = "InvalidMethod";
+assertType<StrictGrpcUnaryOpId>("InvalidMethod");
 
 // =============================================================================
 // Test 6: gRPC Stream - Loose mode (no type parameter)
@@ -166,9 +166,9 @@ type LooseGrpcStreamMode = IsAsyncLooseMode<LooseGrpcStreamMessages>; // Should 
 type LooseGrpcStreamClientMsgType = AsyncClientMessageType<LooseGrpcStreamProtocol>; // Should be string
 type LooseGrpcStreamServerMsgType = AsyncServerMessageType<LooseGrpcStreamProtocol>; // Should be string
 
-const _looseGrpcStreamMode: LooseGrpcStreamMode = true;
-const _looseGrpcStreamClientMsg: LooseGrpcStreamClientMsgType = "AnyClientMessage";
-const _looseGrpcStreamServerMsg: LooseGrpcStreamServerMsgType = "AnyServerMessage";
+assertType<LooseGrpcStreamMode>(true);
+assertType<LooseGrpcStreamClientMsgType>("AnyClientMessage");
+assertType<LooseGrpcStreamServerMsgType>("AnyServerMessage");
 
 // =============================================================================
 // Test 7: gRPC Stream - Strict mode (with type parameter)
@@ -191,13 +191,14 @@ type StrictGrpcStreamMode = IsAsyncLooseMode<StrictGrpcStreamMessages>; // Shoul
 type StrictGrpcStreamClientMsgType = AsyncClientMessageType<StrictGrpcStreamProtocol>; // Should be "ChatMessage" | "Ping"
 type StrictGrpcStreamServerMsgType = AsyncServerMessageType<StrictGrpcStreamProtocol>; // Should be "ChatResponse" | "Pong"
 
-const _strictGrpcStreamMode: StrictGrpcStreamMode = false;
-const _strictGrpcStreamClientMsg1: StrictGrpcStreamClientMsgType = "ChatMessage";
-const _strictGrpcStreamClientMsg2: StrictGrpcStreamClientMsgType = "Ping";
+assertType<StrictGrpcStreamMode>(false);
+assertType<StrictGrpcStreamClientMsgType>("ChatMessage");
+assertType<StrictGrpcStreamClientMsgType>("Ping");
+assertType<StrictGrpcStreamServerMsgType>("ChatResponse");
 // @ts-expect-error - "InvalidMessage" is not a valid client message type
-const _invalidGrpcStreamClientMsg: StrictGrpcStreamClientMsgType = "InvalidMessage";
+assertType<StrictGrpcStreamClientMsgType>("InvalidMessage");
 
-import { describe, expect, it } from "vitest";
+import { assertType, describe, expect, it } from "vitest";
 
 describe("Flexible Protocol Types", () => {
 	it("compiles without type errors (compile-time verification)", () => {

@@ -4,14 +4,25 @@
  * Main adapter implementing IMQAdapter for Redis using ioredis.
  */
 
-import Redis from "ioredis";
+import type { Redis } from "ioredis";
 import {
 	type Codec,
 	defaultJsonCodec,
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	type IMQSubscriberAdapter,
+	type QueueMessage,
 } from "testurio";
+import { checkBoolean, checkObject, checkOptions, createError } from "testurio/internal";
+import {
+	CONNECTION_RULES,
+	checkServerAddress,
+	closeClient,
+	connectClient,
+	connectionOptions,
+	createClient,
+	startError,
+} from "../connection";
 import { RedisPubSubPublisherAdapter } from "./pubsub.publisher.adapter";
 import { RedisPubSubSubscriberAdapter } from "./pubsub.subscriber.adapter";
 import type { RedisPubSubAdapterConfig } from "./pubsub.types";
@@ -36,100 +47,92 @@ import type { RedisPubSubAdapterConfig } from "./pubsub.types";
  * // For pattern subscriptions
  * const patternAdapter = new RedisPubSubAdapter({
  *   host: "localhost",
+ *   port: 6379,
  *   usePatterns: true,
  * });
  * const patternSub = new Subscriber("sub", { adapter: patternAdapter });
  * // Subscribe to patterns via patternSub.onMessage("events:*")
  * ```
  */
-export class RedisPubSubAdapter implements IMQAdapter {
+export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 	readonly type = "redis-pubsub";
 	private readonly config: RedisPubSubAdapterConfig;
-	private publisherRedis: Redis | null = null;
-	private subscriberRedisInstances: Redis[] = [];
-	private publishers: RedisPubSubPublisherAdapter[] = [];
-	private subscribers: RedisPubSubSubscriberAdapter[] = [];
+	/** Shared by all publishers */
+	private publisherClient?: Promise<Redis>;
+	/** All that have not ended, also those that still connect */
+	private readonly clients = new Set<Redis>();
+	private closing?: Promise<void>;
 
-	constructor(config: RedisPubSubAdapterConfig = {}) {
+	constructor(config: RedisPubSubAdapterConfig) {
+		const { connectTimeout, commandTimeout, maxRetriesPerRequest, ...rules } = CONNECTION_RULES;
+		checkServerAddress("RedisPubSubAdapter", config, config?.redisOptions);
+		checkOptions("RedisPubSubAdapter", config, {
+			...rules,
+			redisOptions: checkObject,
+			usePatterns: checkBoolean,
+		});
 		this.config = config;
 	}
 
-	/**
-	 * Create Redis connection options from config.
-	 */
-	private getRedisOptions() {
-		return {
-			host: this.config.host ?? "localhost",
-			port: this.config.port ?? 6379,
-			password: this.config.password,
-			db: this.config.db ?? 0,
-			name: this.config.name,
-			tls: this.config.tls ? {} : undefined,
-			...this.config.redisOptions,
-		};
+	/** A client that can be used. When that fails, nothing of it is left. */
+	private async connect(): Promise<Redis> {
+		const client = createClient(connectionOptions(this.config, this.config.redisOptions));
+		this.clients.add(client);
+		client.once("end", () => this.clients.delete(client));
+		await connectClient(client);
+		return client;
 	}
 
-	/**
-	 * Get or create Redis connection for publishing.
-	 */
-	private getPublisherRedis(): Redis {
-		if (!this.publisherRedis) {
-			this.publisherRedis = new Redis(this.getRedisOptions());
+	private async publisherConnection(): Promise<Redis> {
+		const known = await this.publisherClient?.catch(() => undefined);
+		if (known?.status === "end") this.publisherClient = undefined;
+		this.publisherClient ??= this.connect();
+		const connecting = this.publisherClient;
+		try {
+			return await connecting;
+		} catch (error) {
+			// The next one tries again
+			if (this.publisherClient === connecting) this.publisherClient = undefined;
+			throw error;
 		}
-		return this.publisherRedis;
-	}
-
-	/**
-	 * Create dedicated Redis connection for subscribing.
-	 * Each subscriber needs its own connection.
-	 */
-	private createSubscriberRedis(): Redis {
-		const redis = new Redis(this.getRedisOptions());
-		this.subscriberRedisInstances.push(redis);
-		return redis;
 	}
 
 	async createPublisher(codec: Codec = defaultJsonCodec): Promise<IMQPublisherAdapter> {
-		const redis = this.getPublisherRedis();
-		const adapter = new RedisPubSubPublisherAdapter(redis, codec);
+		let client: Redis;
+		try {
+			client = await this.publisherConnection();
+		} catch (cause) {
+			throw this.startError(cause);
+		}
+		const adapter = new RedisPubSubPublisherAdapter(client, codec);
 		await adapter.connect();
-		this.publishers.push(adapter);
 		return adapter;
 	}
 
-	async createSubscriber(codec: Codec = defaultJsonCodec): Promise<IMQSubscriberAdapter> {
-		// Create dedicated Redis connection for subscriber
-		const redis = this.createSubscriberRedis();
-
-		const adapter = new RedisPubSubSubscriberAdapter(redis, codec, this.config.usePatterns ?? false);
-
+	/** Each subscriber needs a connection of its own, which it closes itself */
+	async createSubscriber(codec: Codec = defaultJsonCodec): Promise<IMQSubscriberAdapter<QueueMessage>> {
+		let client: Redis;
+		try {
+			client = await this.connect();
+		} catch (cause) {
+			const { address, reason } = this.startError(cause).details;
+			throw createError("ERR_SUBSCRIBE", { reason: `no connection to ${address}: ${reason}` }, { cause });
+		}
+		const adapter = new RedisPubSubSubscriberAdapter(client, codec, this.config.usePatterns ?? false);
 		await adapter.connect();
-		this.subscribers.push(adapter);
 		return adapter;
 	}
 
-	async dispose(): Promise<void> {
-		// Close all publishers
-		for (const publisher of this.publishers) {
-			await publisher.close();
-		}
-		this.publishers = [];
+	private startError(cause: unknown) {
+		return startError(connectionOptions(this.config, this.config.redisOptions), cause);
+	}
 
-		// Close all subscribers
-		for (const subscriber of this.subscribers) {
-			await subscriber.close();
-		}
-		this.subscribers = [];
-
-		// Close Redis connections
-		if (this.publisherRedis) {
-			await this.publisherRedis.quit();
-			this.publisherRedis = null;
-		}
-
-		for (const redis of this.subscriberRedisInstances) {
-			await redis.quit();
-		}
-		this.subscriberRedisInstances = [];
+	/** End all connections, also those that are still being made. The adapter can be used again afterwards. */
+	dispose(): Promise<void> {
+		const clients = [...this.clients];
+		this.clients.clear();
+		this.publisherClient = undefined;
+		this.closing = Promise.all([this.closing, ...clients.map(closeClient)]).then(() => {});
+		return this.closing;
 	}
 }

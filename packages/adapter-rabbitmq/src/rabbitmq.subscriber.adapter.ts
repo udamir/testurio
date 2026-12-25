@@ -7,23 +7,32 @@
 
 import type { Channel, ChannelModel, ConsumeMessage, Options } from "amqplib";
 import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import type { RabbitMQMessageMetadata } from "./rabbitmq.types";
+import { createError, withLimit } from "testurio/internal";
+import { CLOSE_LIMIT, endOf } from "./rabbitmq.connection";
+import { KEY_HEADER, type RabbitMQMessageMetadata } from "./rabbitmq.types";
+
+const EXCHANGE_HINT = "set exchange in the options of RabbitMQAdapter.";
 
 /**
  * RabbitMQ subscriber adapter implementation.
  *
  * Wraps amqplib Channel to implement the IMQSubscriberAdapter interface.
- * Topics are bound dynamically via subscribe()/unsubscribe().
+ * With an exchange the subscriber has a queue of its own, and topics are bound to it via
+ * subscribe()/unsubscribe(). Without one a topic is the name of a queue that it consumes.
  */
 export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage> {
 	readonly id: string;
 	private _isConnected = false;
 	private channel: Channel | null = null;
-	private messageHandler?: (topic: string, message: QueueMessage) => void;
+	private isClosing = false;
+	private messageHandler?: (topic: string, message: QueueMessage) => unknown;
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
-	private consumerTag?: string;
+	/** Consumers by their queue */
+	private readonly consumers = new Map<string, string>();
 	private queueName: string;
+	/** Messages whose hooks have not ended */
+	private readonly deliveries = new Set<Promise<void>>();
 	private subscribedTopics: Set<string> = new Set();
 
 	constructor(
@@ -34,7 +43,9 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 		private readonly durable: boolean = true,
 		private readonly prefetch: number = 1,
 		private readonly autoAck: boolean = true,
-		private readonly queueOptions?: Options.AssertQueue
+		private readonly queueOptions?: Options.AssertQueue,
+		/** Queues that subscribers of the same adapter consume without an exchange */
+		private readonly usedQueues: Set<string> = new Set()
 	) {
 		this.id = `rabbitmq-sub-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 		this.queueName = `testurio-${this.id}`;
@@ -48,74 +59,121 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 	 * Create channel, declare exchange/queue, and start consuming.
 	 */
 	async connect(): Promise<void> {
-		this.channel = await this.connection.createChannel();
-		await this.channel.prefetch(this.prefetch);
+		const channel = await this.connection.createChannel();
+		this.channel = channel;
+		channel.on("error", (error: Error) => {
+			if (!this.isClosing) this.errorHandler?.(error);
+		});
+		channel.on("close", () => {
+			this._isConnected = false;
+			this.channel = null;
+			this.releaseQueues();
+			if (!this.isClosing) this.disconnectHandler?.();
+		});
+		await channel.prefetch(this.prefetch);
 
-		// Declare exchange if not using default
 		if (this.exchange) {
-			await this.channel.assertExchange(this.exchange, this.exchangeType, {
+			await channel.assertExchange(this.exchange, this.exchangeType, {
 				durable: this.durable,
 			});
+			await channel.assertQueue(this.queueName, {
+				exclusive: true,
+				autoDelete: true,
+				...this.queueOptions,
+			});
+			await this.consume(channel, this.queueName);
 		}
-
-		// Create a queue for this subscriber
-		await this.channel.assertQueue(this.queueName, {
-			exclusive: true,
-			autoDelete: true,
-			...this.queueOptions,
-		});
-
-		// Start consuming
-		const { consumerTag } = await this.channel.consume(
-			this.queueName,
-			(msg) => {
-				if (msg) {
-					void this.handleMessage(msg);
-				}
-			},
-			{ noAck: this.autoAck }
-		);
-
-		this.consumerTag = consumerTag;
 		this._isConnected = true;
+	}
 
-		// Handle channel errors
-		this.channel.on("error", (err) => {
-			this.errorHandler?.(err);
-		});
-
-		this.channel.on("close", () => {
-			this._isConnected = false;
-			this.disconnectHandler?.();
-		});
+	private async consume(channel: Channel, queue: string): Promise<void> {
+		const onMessage = (message: ConsumeMessage | null) => {
+			if (message) this.receive(channel, message, this.exchange ? undefined : queue);
+			// The broker has ended the consumer, usually because somebody has deleted the queue
+			else this.errorHandler?.(new Error(`the queue "${queue}" was deleted`));
+		};
+		const { consumerTag } = await channel.consume(queue, onMessage, { noAck: this.autoAck });
+		this.consumers.set(queue, consumerTag);
 	}
 
 	/**
-	 * Subscribe to a topic or batch of topics (routing keys) dynamically.
-	 * Consumer is already running (started in `connect()`) — no separate
-	 * activation needed (no `startConsuming` to fold in).
+	 * Subscribe to a topic or batch of topics (routing keys, or queues without an exchange) dynamically.
 	 */
 	async subscribe(topic: string | string[]): Promise<void> {
 		const inputTopics = Array.isArray(topic) ? topic : [topic];
-		if (!this.channel) {
-			throw new Error("Channel not connected");
-		}
 		for (const t of inputTopics) {
 			if (this.subscribedTopics.has(t)) continue;
-			await this.channel.bindQueue(this.queueName, this.exchange, t);
+			const { channel } = this;
+			if (!channel) throw createError("ERR_SUBSCRIBE", { topics: [t], reason: "the connection was lost" });
+			// Known before the first message
 			this.subscribedTopics.add(t);
+			try {
+				if (this.exchange) await channel.bindQueue(this.queueName, this.exchange, t);
+				else await this.consumeTopic(channel, t);
+			} catch (error) {
+				this.subscribedTopics.delete(t);
+				throw error;
+			}
 		}
 	}
 
+	private async consumeTopic(channel: Channel, topic: string): Promise<void> {
+		const refuse = (reason: string) => createError("ERR_SUBSCRIBE", { topics: [topic], reason, hint: EXCHANGE_HINT });
+		if (topic.split(".").some((word) => word === "*" || word === "#")) {
+			throw refuse("a pattern needs an exchange, without one a topic is the name of a queue");
+		}
+		const taken = "another consumer has its queue, which gives each message to one of them only";
+		if (this.usedQueues.has(topic)) throw refuse(taken);
+		this.usedQueues.add(topic);
+		try {
+			const consumers = await this.countConsumers(topic);
+			if (consumers) throw refuse(taken);
+			if (consumers === undefined) {
+				await channel.assertQueue(topic, { durable: false, autoDelete: true, ...this.queueOptions });
+			}
+			await this.consume(channel, topic);
+		} catch (error) {
+			this.usedQueues.delete(topic);
+			throw error;
+		}
+	}
+
+	/** undefined when there is no such queue. The broker closes the channel then, so it needs its own. */
+	private async countConsumers(queue: string): Promise<number | undefined> {
+		const channel = await this.connection.createChannel();
+		let isOpen = true;
+		channel.on("error", () => {});
+		channel.on("close", () => {
+			isOpen = false;
+		});
+		try {
+			return (await channel.checkQueue(queue)).consumerCount;
+		} catch (error) {
+			if (Object(error).code === 404) return undefined;
+			throw error;
+		} finally {
+			if (isOpen) await endOf(channel);
+		}
+	}
+
+	private releaseQueues(): void {
+		if (!this.exchange) for (const queue of this.consumers.keys()) this.usedQueues.delete(queue);
+		this.consumers.clear();
+	}
+
 	/**
-	 * Unsubscribe from a topic or batch (routing keys).
+	 * Unsubscribe from a topic or batch (routing keys, or queues without an exchange).
 	 */
 	async unsubscribe(topic: string | string[]): Promise<void> {
 		const inputTopics = Array.isArray(topic) ? topic : [topic];
 		for (const t of inputTopics) {
 			if (!this.subscribedTopics.has(t)) continue;
-			if (this.channel) {
-				await this.channel.unbindQueue(this.queueName, this.exchange, t);
+			if (this.exchange) await this.channel?.unbindQueue(this.queueName, this.exchange, t);
+			else {
+				const consumerTag = this.consumers.get(t);
+				if (consumerTag) await this.channel?.cancel(consumerTag);
+				this.consumers.delete(t);
+				this.usedQueues.delete(t);
 			}
 			this.subscribedTopics.delete(t);
 		}
@@ -141,21 +199,38 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 		return msg.fields.routingKey;
 	}
 
-	private async handleMessage(msg: ConsumeMessage): Promise<void> {
-		if (!this.messageHandler) {
-			return;
+	/** @param queue - The queue it came from, when there is no exchange */
+	private receive(channel: Channel, msg: ConsumeMessage, queue?: string): void {
+		// Nobody waits for it any more. With autoAck: false the broker keeps it for the next consumer.
+		if (this.isClosing) return;
+		const delivery = this.handle(channel, msg, queue).finally(() => this.deliveries.delete(delivery));
+		this.deliveries.add(delivery);
+	}
+
+	private async handle(channel: Channel, msg: ConsumeMessage, queue: string | undefined): Promise<void> {
+		const isAccepted = await this.deliver(msg, queue);
+		if (this.autoAck) return;
+		try {
+			if (isAccepted) channel.ack(msg);
+			else channel.nack(msg, false, false);
+		} catch {
+			// The channel has ended, and with it the delivery
 		}
+	}
+
+	/** Tells whether the message could be read and its hooks have run without an error */
+	private async deliver(msg: ConsumeMessage, queue: string | undefined): Promise<boolean> {
+		if (!this.messageHandler) return true;
 
 		try {
 			// Decode headers
 			const headers: Record<string, string> = {};
-			if (msg.properties.headers) {
-				for (const [key, value] of Object.entries(msg.properties.headers)) {
-					if (value !== undefined && value !== null) {
-						headers[key] = Buffer.isBuffer(value) ? value.toString() : String(value);
-					}
+			for (const [key, value] of Object.entries(msg.properties.headers ?? {})) {
+				if (value !== undefined && value !== null) {
+					headers[key] = Buffer.isBuffer(value) ? value.toString() : String(value);
 				}
 			}
+			const { [KEY_HEADER]: key, ...userHeaders } = headers;
 
 			// Decode payload — pass raw Buffer to the codec; wire-format normalization
 			// (text vs binary) is the codec's responsibility, not the adapter's.
@@ -165,7 +240,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 
 			// Find which subscription pattern matched this routing key
 			const routingKey = msg.fields.routingKey;
-			const matchedPattern = this.findMatchingPattern(routingKey) ?? routingKey;
+			const matchedPattern = queue ?? this.findMatchingPattern(routingKey) ?? routingKey;
 
 			// Build RabbitMQ-specific metadata
 			const metadata: RabbitMQMessageMetadata = {
@@ -194,15 +269,17 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 			const queueMessage: QueueMessage = {
 				topic: matchedPattern,
 				payload: decodedPayload,
-				headers: Object.keys(headers).length > 0 ? headers : undefined,
+				key,
+				headers: Object.keys(userHeaders).length > 0 ? userHeaders : undefined,
 				timestamp: msg.properties.timestamp,
 				metadata,
 			};
 
 			// Pass matched pattern as topic for Subscriber hook matching
-			this.messageHandler(matchedPattern, queueMessage);
+			return (await this.messageHandler(matchedPattern, queueMessage)) !== false;
 		} catch (error) {
 			this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
+			return false;
 		}
 	}
 
@@ -290,7 +367,8 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 		return false;
 	}
 
-	onMessage(handler: (topic: string, message: QueueMessage) => void): void {
+	/** With `autoAck: false` a message is rejected when the handler returns false or a promise of it */
+	onMessage(handler: (topic: string, message: QueueMessage) => unknown): void {
 		this.messageHandler = handler;
 	}
 
@@ -303,22 +381,15 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 	}
 
 	async close(): Promise<void> {
-		if (this.channel) {
-			// Cancel consumer
-			if (this.consumerTag) {
-				try {
-					await this.channel.cancel(this.consumerTag);
-				} catch {
-					// Ignore errors during cleanup
-				}
-				this.consumerTag = undefined;
-			}
-
-			await this.channel.close();
-			this.channel = null;
-		}
+		this.isClosing = true;
 		this._isConnected = false;
 		this.subscribedTopics.clear();
-		this.disconnectHandler?.();
+		const { channel } = this;
+		if (!channel) return;
+		// Messages that have been handled are acknowledged first
+		await withLimit(Promise.all(this.deliveries), CLOSE_LIMIT, () => new Error("still handled")).catch(() => {});
+		if (this.channel) await endOf(channel);
+		this.channel = null;
+		this.releaseQueues();
 	}
 }

@@ -38,8 +38,7 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ Pub/Sub Integration", () => {
 				pub.publish("notifications", { event: "user_created", userId: 123 });
 
 				sub.waitMessage("notifications").assert((msg) => {
-					expect(msg).toHaveProperty("payload");
-					expect(msg.payload).toEqual({ event: "user_created", userId: 123 });
+					expect(msg).toHaveProperty("payload", { event: "user_created", userId: 123 });
 					return true;
 				});
 			});
@@ -370,9 +369,9 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ Pub/Sub Integration", () => {
 				sub.waitMessage("metadata-test").assert((msg) => {
 					expect(msg).toHaveProperty("metadata");
 					// RabbitMQ-specific metadata fields
-					expect(msg.metadata).toHaveProperty("routingKey");
-					expect(msg.metadata).toHaveProperty("exchange");
-					expect(msg.metadata).toHaveProperty("consumerTag");
+					expect(msg).toHaveProperty("metadata.routingKey");
+					expect(msg).toHaveProperty("metadata.exchange");
+					expect(msg).toHaveProperty("metadata.consumerTag");
 					return true;
 				});
 			});

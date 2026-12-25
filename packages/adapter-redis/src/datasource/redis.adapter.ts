@@ -5,8 +5,21 @@
  * Provides connection lifecycle management and native client access.
  */
 
-import Redis from "ioredis";
+import type { Redis } from "ioredis";
 import type { DataSourceAdapter, DataSourceAdapterEvents, Unsubscribe } from "testurio";
+import { checkObject, checkOptions, createError } from "testurio/internal";
+import {
+	CONNECTION_RULES,
+	checkServerAddress,
+	closeClient,
+	connectClient,
+	connectionFailure,
+	connectionOptions,
+	createClient,
+	isClosing,
+	startError,
+	withoutSecrets,
+} from "../connection";
 import type { RedisAdapterConfig } from "./redis.types";
 
 /**
@@ -37,100 +50,68 @@ export class RedisAdapter implements DataSourceAdapter<Redis, RedisAdapterConfig
 	readonly config: RedisAdapterConfig;
 
 	private client: Redis | null = null;
+	private closing?: Promise<void>;
 	private connected = false;
 	private eventHandlers = new Map<keyof DataSourceAdapterEvents, Set<(data: unknown) => void>>();
 
 	constructor(config: RedisAdapterConfig) {
+		checkServerAddress("RedisAdapter", config, config?.options);
+		checkOptions("RedisAdapter", config, { ...CONNECTION_RULES, options: checkObject });
 		this.config = config;
 	}
 
 	/**
-	 * Initialize the adapter and connect to Redis
+	 * Initialize the adapter and connect to Redis. It fails after `connectTimeout`, and leaves nothing open then.
 	 */
 	async init(): Promise<void> {
-		if (this.client) {
-			throw new Error("RedisAdapter: already initialized");
-		}
+		const options = connectionOptions(this.config, this.config.options);
+		if (this.client) throw startError(options, new Error("RedisAdapter is already initialized"));
 
-		const redisOptions = {
-			host: this.config.host ?? "localhost",
-			port: this.config.port ?? 6379,
-			password: this.config.password,
-			db: this.config.db ?? 0,
-			name: this.config.name,
-			connectTimeout: this.config.connectTimeout ?? 10000,
-			commandTimeout: this.config.commandTimeout,
-			maxRetriesPerRequest: this.config.maxRetriesPerRequest ?? 3,
-			lazyConnect: true, // We'll connect explicitly
-			...this.config.options,
-		};
-
-		// Add TLS if enabled
-		if (this.config.tls) {
-			Object.assign(redisOptions, { tls: {} });
-		}
-
-		this.client = new Redis(redisOptions);
-
-		// Setup event handlers
-		// Use 'ready' event which fires after Redis handshake is complete,
-		// not just 'connect' which only indicates TCP connection
-		this.client.on("ready", () => {
-			this.connected = true;
-			this.emit("connected", undefined);
+		const client = createClient(options);
+		this.client = client;
+		client.on("ready", () => this.setConnected(true));
+		client.on("close", () => this.setConnected(false));
+		client.on("error", (error: Error) => {
+			if (!isClosing(client)) this.emit("error", withoutSecrets(client, error));
 		});
-
-		this.client.on("close", () => {
-			this.connected = false;
-			this.emit("disconnected", undefined);
-		});
-
-		this.client.on("error", (error: Error) => {
-			this.emit("error", error);
-		});
-
-		// Connect to Redis and wait for ready state
 		try {
-			await this.client.connect();
-			// Wait for the 'ready' event if not already ready
-			if (this.client.status !== "ready") {
-				await new Promise<void>((resolve, reject) => {
-					this.client?.once("ready", resolve);
-					this.client?.once("error", reject);
-				});
-			}
-		} catch (error) {
-			this.client = null;
-			throw error;
+			await connectClient(client);
+		} catch (cause) {
+			if (this.client === client) this.client = null;
+			throw startError(options, cause);
 		}
 	}
 
 	/**
-	 * Dispose of the adapter and disconnect from Redis
+	 * Dispose of the adapter and disconnect from Redis, also while it still connects
 	 */
 	async dispose(): Promise<void> {
-		if (!this.client) {
-			return;
-		}
-
-		try {
-			await this.client.quit();
-		} catch {
-			// Force disconnect if quit fails
-			this.client.disconnect();
-		} finally {
+		if (this.client) {
+			this.closing = closeClient(this.client);
 			this.client = null;
-			this.connected = false;
+			this.setConnected(false);
 		}
+		await this.closing;
+	}
+
+	private setConnected(connected: boolean): void {
+		if (this.connected === connected) return;
+		this.connected = connected;
+		this.emit(connected ? "connected" : "disconnected", undefined);
 	}
 
 	/**
 	 * Get the native ioredis client
 	 */
 	getClient(): Redis {
-		if (!this.client || !this.connected) {
-			throw new Error("RedisAdapter: not connected. Call init() first.");
+		if (!this.client) {
+			throw createError("ERR_NOT_STARTED", {
+				componentType: "RedisAdapter",
+				state: "not connected",
+				method: "getClient",
+			});
 		}
+		if (!this.connected) throw new Error(connectionFailure(this.client));
 		return this.client;
 	}
 

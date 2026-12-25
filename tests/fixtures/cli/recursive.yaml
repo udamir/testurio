@@ -1,0 +1,33 @@
+openapi: 3.0.3
+info: { title: Node, version: "1" }
+paths:
+  /tree:
+    post:
+      operationId: saveTree
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "404": { description: no, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Person" } } } } }
+  /category:
+    get:
+      operationId: getCategory
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Category" } } } }
+components:
+  schemas:
+    Node:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        Node: { type: string }
+        children: { type: array, items: { $ref: "#/components/schemas/Node" } }
+    Person:
+      type: object
+      required: [name]
+      properties: { name: { type: string }, manager: { $ref: "#/components/schemas/Person" } }
+    Named: { type: object, required: [title], properties: { title: { type: string } } }
+    Category:
+      allOf:
+        - { $ref: "#/components/schemas/Named" }
+        - { type: object, properties: { parent: { $ref: "#/components/schemas/Category" } } }

@@ -45,6 +45,21 @@ describe.skipIf(!isMongoDBAvailable())("MongoDB DataSource Integration", () => {
 			expect(db.isStopped()).toBe(true);
 		});
 
+		it.each([
+			["the URI", undefined, "in_uri"],
+			["the option, which wins over the URI", "in_option", "in_option"],
+		])("uses the database of %s", async (_, database, expected) => {
+			const uri = new URL(getMongoDBConfig().uri);
+			uri.pathname = "/in_uri";
+			const adapter = new MongoAdapter({ uri: uri.href, database });
+			await adapter.init();
+			try {
+				expect(adapter.getClient().databaseName).toBe(expected);
+			} finally {
+				await adapter.dispose();
+			}
+		});
+
 		it("should connect using host and port", async () => {
 			const mongodb = getMongoDBConfig();
 			const adapter = new MongoAdapter({
@@ -324,8 +339,8 @@ describe.skipIf(!isMongoDBAvailable())("MongoDB DataSource Integration", () => {
 						return results;
 					})
 					.assert("aggregation results correct", (results) => {
-						const clothing = results.find((r: { _id: string }) => r._id === "clothing");
-						const electronics = results.find((r: { _id: string }) => r._id === "electronics");
+						const clothing = results.find((r) => r._id === "clothing");
+						const electronics = results.find((r) => r._id === "electronics");
 						return (
 							clothing?.totalPrice === 125 &&
 							clothing?.count === 2 &&

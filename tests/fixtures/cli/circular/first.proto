@@ -1,0 +1,5 @@
+syntax = "proto3";
+package circular;
+import "second.proto";
+message First { string name = 1; Second second = 2; }
+service Links { rpc Get (First) returns (Second); }

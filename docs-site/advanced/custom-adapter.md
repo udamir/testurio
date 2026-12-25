@@ -1,191 +1,229 @@
 # Custom Adapter
 
-How to create custom adapters for Testurio — either MQ adapters for message queue systems or DataSource adapters for databases/caches.
-
-## MQ Adapter
-
-MQ adapters provide `Publisher` and `Subscriber` integration.
-
-### Interface
-
-```typescript
-interface IMQAdapter<TMessage, TOptions, TBatchMessage, P = unknown> {
-  readonly type: string;
-  createPublisher(codec: Codec): Promise<IMQPublisherAdapter<TOptions, TBatchMessage>>;
-  createSubscriber(codec?: Codec): Promise<IMQSubscriberAdapter<TMessage, P>>;
-  dispose(): Promise<void>;
-}
-```
-
-The fourth generic `P` (`unknown` by default) types the **per-call subscribe params** the adapter accepts (e.g. `KafkaSubscribeParams { groupId?, fromBeginning? }`). Existing adapters that don't need per-call params can leave it as `unknown`.
-
-`Subscriber` calls `createSubscriber()` **once per test case** under per-TC isolation. Adapter-wide subscribe-time defaults should live on the adapter's own config (e.g. `KafkaAdapterConfig.defaultSubscribeParams`) and be read at materialization time.
-
-### Publisher Adapter
-
-```typescript
-interface IMQPublisherAdapter<TOptions, TBatchMessage> {
-  readonly isConnected: boolean;
-  publish(topic: string, payload: unknown, options?: TOptions): Promise<void>;
-  publishBatch(topic: string, messages: TBatchMessage[]): Promise<void>;
-  close(): Promise<void>;
-}
-```
-
-### Subscriber Adapter
-
-```typescript
-interface IMQSubscriberAdapter<TMessage, P = unknown> {
-  readonly id: string;
-  readonly isConnected: boolean;
-  subscribe(topic: string | string[], params?: Partial<P>): Promise<void>;
-  unsubscribe(topic: string | string[]): Promise<void>;
-  getSubscribedTopics(): string[];
-  onMessage(handler: (topic: string, message: TMessage) => void): void;
-  onError(handler: (error: Error) => void): void;
-  onDisconnect(handler: () => void): void;
-  close(): Promise<void>;
-}
-```
-
-**Subscribe contract (v0.6.5 BREAKING):**
-
-- `subscribe` and `unsubscribe` accept `string` OR `string[]` (batch).
-- The **first** `subscribe` call activates the delivery loop. The old `startConsuming?()` is removed — fold any consume-loop activation into the first `subscribe` call's path.
-- Adapters that need a broker restart to add topics after the consume loop is running (Kafka) MUST do so transparently inside `subscribe` and MUST NOT return until newly-published messages on the new topics will be delivered.
-- `params` is `Partial<P>` (per-call overrides only). Adapter-wide defaults are read from the adapter's own config at construction time.
-- Per-TC `Subscriber` binds per-TC closures on `onMessage` / `onError` / `onDisconnect` at materialization time, so handlers must be replaceable across calls (the latest handler wins) OR the adapter must guarantee `onMessage` etc. are called exactly once.
-- `close()` releases every resource the adapter owns (broker connections, dedicated clients, queues). Under per-TC materialization there is no "managed externally" — the adapter owns teardown end-to-end.
-
-### Implementation Example
-
-```typescript
-import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } from 'testurio';
-
-class MyMQAdapter implements IMQAdapter<MyMessage, MyOptions, MyBatchMessage, MyParams> {
-  readonly type = 'my-mq';
-
-  constructor(private config: MyMQConfig) {}
-
-  async createPublisher(codec: Codec): Promise<IMQPublisherAdapter<MyOptions, MyBatchMessage>> {
-    return new MyPublisherAdapter(this.config, codec);
-  }
-
-  // v0.6.5: createSubscriber is called once per test case. Adapter-wide
-  // defaults live on `this.config` (e.g. `defaultSubscribeParams`).
-  async createSubscriber(codec?: Codec): Promise<IMQSubscriberAdapter<MyMessage, MyParams>> {
-    return new MySubscriberAdapter(this.config, codec);
-  }
-
-  async dispose(): Promise<void> {
-    // Sweep adapter-level resources here (e.g. auto-generated groupIds, shared
-    // admin clients, transitive publishers). Per-TC subscriber adapters are
-    // closed by `Subscriber.clearHooks` / `Subscriber.doStop` — this is a
-    // defensive fallback.
-  }
-}
-```
-
-### Usage
-
-```typescript
-import { Publisher, Subscriber, TestScenario } from 'testurio';
-import { MyMQAdapter } from 'my-mq-adapter';
-
-const pub = new Publisher<MyTopics>('pub', {
-  adapter: new MyMQAdapter({ url: 'my-mq://localhost:5555' }),
-});
-
-const sub = new Subscriber<MyTopics>('sub', {
-  adapter: new MyMQAdapter({ url: 'my-mq://localhost:5555' }),
-});
-```
+An adapter connects a `DataSource` to a database, or a `Publisher` and a `Subscriber` to a message queue. The examples of this page keep their data in memory; your own code calls a driver there.
 
 ## DataSource Adapter
 
-DataSource adapters provide direct SDK access to databases and caches.
-
-### Interface
+`DataSourceAdapter<TClient, TConfig>` gives the client of a driver to `exec()`:
 
 ```typescript
-interface IDataSourceAdapter<TClient> {
-  readonly type: string;
-  connect(): Promise<void>;
-  getClient(): TClient;
-  disconnect(): Promise<void>;
-}
-```
+import type { DataSourceAdapter, DataSourceAdapterEvents } from 'testurio';
 
-### Implementation Example
-
-```typescript
-import type { IDataSourceAdapter } from 'testurio';
-
-interface MyDBConfig {
-  host: string;
-  port: number;
-  database: string;
+interface MemoryConfig {
+  /** Data that is there after the start */
+  seed?: Record<string, string>;
 }
 
-class MyDBAdapter implements IDataSourceAdapter<MyDBClient> {
-  readonly type = 'my-db';
-  private client: MyDBClient | null = null;
+export class MemoryAdapter implements DataSourceAdapter<Map<string, string>, MemoryConfig> {
+  readonly type = 'memory';
+  private client?: Map<string, string>;
+  private readonly handlers = new Map<string, Set<(data: never) => void>>();
 
-  constructor(private config: MyDBConfig) {}
+  constructor(readonly config: MemoryConfig = {}) {}
 
-  async connect(): Promise<void> {
-    this.client = await MyDBClient.connect(this.config);
+  async init() {
+    this.client = new Map(Object.entries(this.config.seed ?? {}));
   }
 
-  getClient(): MyDBClient {
-    if (!this.client) throw new Error('Not connected');
+  async dispose() {
+    this.client = undefined;
+  }
+
+  getClient() {
+    if (!this.client) throw new Error('not connected');
     return this.client;
   }
 
-  async disconnect(): Promise<void> {
-    await this.client?.close();
-    this.client = null;
+  isConnected() {
+    return this.client !== undefined;
+  }
+
+  on<K extends keyof DataSourceAdapterEvents>(event: K, handler: (data: DataSourceAdapterEvents[K]) => void) {
+    const handlers = this.handlers.get(event) ?? new Set();
+    this.handlers.set(event, handlers.add(handler));
+    return () => {
+      handlers.delete(handler);
+    };
   }
 }
 ```
 
-### Usage
-
 ```typescript
 import { DataSource, TestScenario, testCase } from 'testurio';
-import { MyDBAdapter } from 'my-db-adapter';
 
-const db = new DataSource('my-db', {
-  adapter: new MyDBAdapter({
-    host: 'localhost',
-    port: 5555,
-    database: 'testdb',
-  }),
-});
+const store = new DataSource('store', { adapter: new MemoryAdapter({ seed: { 'user:1': 'Alice' } }) });
 
-const tc = testCase('Database test', (test) => {
-  const store = test.use(db);
+const storeScenario = new TestScenario({ name: 'Store', components: [store] });
 
-  store.exec('insert', async (client) => {
-    await client.insert('users', { name: 'Alice' });
-  });
-
-  store
-    .exec('query', async (client) => client.findOne('users', { name: 'Alice' }))
-    .assert('user exists', (result) => result !== null);
+const readUser = testCase('reads a user', (test) => {
+  test.use(store)
+    .exec('get user 1', async (client) => client.get('user:1'))
+    .assert('is Alice', (name) => name === 'Alice');
 });
 ```
 
-## Packaging
+- `init()` resolves when the connection works. If it rejects, nothing may stay open.
+- `dispose()` closes everything, also after a failed `init()`. `init()` has to work again after it, because a scenario can run more than once.
+- `on()` registers handlers for the events `connected`, `disconnected` and `error`. It returns a function that removes the handler. Emit `error` for an error that belongs to no call of the client, such as a lost connection.
 
-Package as `@testurio/adapter-*` or `testurio-adapter-*`:
+## Message Queue Adapter
+
+`IMQAdapter` creates a connection for each publisher, and one for each test case with a subscriber:
+
+```typescript
+import { randomUUID } from 'node:crypto';
+import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } from 'testurio';
+
+/** The "broker": receivers by their topic */
+type Broker = Map<string, Set<(wire: string | Uint8Array) => void>>;
+
+interface MemoryMessage {
+  topic: string;
+  payload: unknown;
+}
+
+class MemoryPublisher implements IMQPublisherAdapter<undefined, unknown> {
+  readonly isConnected = true;
+
+  constructor(private readonly broker: Broker, private readonly codec: Codec) {}
+
+  async publish(topic: string, payload: unknown) {
+    const wire = await this.codec.encode(payload, topic);
+    const receivers = this.broker.get(topic) ?? new Set();
+    for (const receive of receivers) receive(wire);
+    return { receivers: receivers.size };
+  }
+
+  async publishBatch(topic: string, messages: unknown[]) {
+    let receivers = 0;
+    for (const payload of messages) receivers += (await this.publish(topic, payload)).receivers;
+    return { receivers };
+  }
+
+  async close() {}
+}
+
+class MemorySubscriber implements IMQSubscriberAdapter<MemoryMessage> {
+  readonly id = randomUUID();
+  isConnected = true;
+  private readonly topics = new Map<string, (wire: string | Uint8Array) => void>();
+  private messageHandler?: (topic: string, message: MemoryMessage) => Promise<boolean>;
+  private errorHandler?: (error: Error) => void;
+
+  constructor(private readonly broker: Broker, private readonly codec?: Codec) {}
+
+  async subscribe(topic: string | string[]) {
+    for (const name of [topic].flat()) {
+      if (this.topics.has(name)) continue;
+      const receive = (wire: string | Uint8Array) => void this.receive(name, wire);
+      this.topics.set(name, receive);
+      this.broker.set(name, (this.broker.get(name) ?? new Set()).add(receive));
+    }
+  }
+
+  async unsubscribe(topic: string | string[]) {
+    for (const name of [topic].flat()) {
+      const receive = this.topics.get(name);
+      if (receive) this.broker.get(name)?.delete(receive);
+      this.topics.delete(name);
+    }
+  }
+
+  getSubscribedTopics() {
+    return [...this.topics.keys()];
+  }
+
+  onMessage(handler: (topic: string, message: MemoryMessage) => Promise<boolean>) {
+    this.messageHandler = handler;
+  }
+
+  onError(handler: (error: Error) => void) {
+    this.errorHandler = handler;
+  }
+
+  // The memory cannot be disconnected
+  onDisconnect() {}
+
+  async close() {
+    await this.unsubscribe(this.getSubscribedTopics());
+    this.isConnected = false;
+  }
+
+  private async receive(topic: string, wire: string | Uint8Array) {
+    try {
+      const payload = this.codec ? await this.codec.decode(wire, topic) : wire;
+      await this.messageHandler?.(topic, { topic, payload });
+    } catch (error) {
+      this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+}
+
+export class MemoryQueueAdapter implements IMQAdapter<MemoryMessage, undefined, unknown> {
+  readonly type = 'memory-queue';
+  private readonly broker: Broker = new Map();
+
+  async createPublisher(codec: Codec) {
+    return new MemoryPublisher(this.broker, codec);
+  }
+
+  async createSubscriber(codec?: Codec) {
+    return new MemorySubscriber(this.broker, codec);
+  }
+
+  async dispose() {
+    this.broker.clear();
+  }
+}
+```
+
+```typescript
+import { Publisher, Subscriber } from 'testurio';
+
+interface OrderTopics {
+  'order-created': { orderId: string };
+}
+
+const queue = new MemoryQueueAdapter();
+const publisher = new Publisher<OrderTopics>('pub', { adapter: queue });
+const subscriber = new Subscriber<OrderTopics>('sub', { adapter: queue });
+
+const queueScenario = new TestScenario({ name: 'Orders', components: [publisher, subscriber] });
+
+const orderCreated = testCase('order is published', (test) => {
+  test.use(publisher).publish('order-created', { orderId: 'ORD-1' });
+  test.use(subscriber).waitMessage('order-created').assert((message) => message.payload.orderId === 'ORD-1');
+});
+```
+
+### Rules for the Publisher
+
+- `publish()` resolves when the broker has the message, and rejects when it does not take it.
+- Call `codec.encode(payload, topic)` with the topic, because [codecs may depend on it](/advanced/custom-codec#codecs-that-depend-on-the-topic).
+- Return `{ receivers }` if the broker tells how many got the message. With `0` the test case gets a warning.
+- `onError(handler)` is optional and for errors that belong to no call of `publish()`, for example a lost connection.
+
+### Rules for the Subscriber
+
+- `subscribe()` resolves only when every message that is published from now on will arrive. Then `isConnected` is `true`.
+- `subscribe()` for a topic that is subscribed already does nothing.
+- Decode with the real topic of the message, not with a pattern.
+- The handler of `onMessage()` returns a promise. It resolves with `false` when the message is invalid or a hook failed. An adapter that acknowledges messages waits for it.
+- The handler of `onError()` fails the test case. The one of `onDisconnect()` is for a lost connection, not for `close()` or a reconnect of your own.
+- `close()` runs at the end of each test case and releases everything that belongs to this subscriber.
+
+`dispose()` runs at the end of a run. The adapter has to work again after it.
+
+The second argument of `subscribe()` has the parameters that a test gives to `subscribe(topic, params)`. Their type is the fourth type argument of `IMQAdapter`. Default parameters belong in the options of your adapter.
+
+## Package
+
+Name it `testurio-adapter-*` and let the user install `testurio`:
 
 ```json
 {
   "peerDependencies": {
-    "testurio": "^0.x"
+    "testurio": "^0.9.0"
   }
 }
 ```
-
-The underlying database/MQ client library should be listed as a `peerDependency` so users control which version they install.

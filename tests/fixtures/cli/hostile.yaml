@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info:
+  title: "*/ globalThis.injected = 'title'; /* ${globalThis.injected = 1}"
+  version: "1 */ globalThis.injected = 'version'; /*"
+  description: "*/ globalThis.injected = 'description'; /*"
+paths:
+  "/a'); globalThis.injected = 'path'; ('\\":
+    get:
+      operationId: "a'); globalThis.injected = 'id'; ('"
+      summary: "*/ globalThis.injected = 'summary'; /*"
+      description: "*/ globalThis.injected = 'text'; /* `${globalThis.injected = 1}`"
+      parameters:
+        - name: "x'); globalThis.injected = 'header'; ('"
+          in: header
+          required: true
+          description: "'); globalThis.injected = 'parameter'; ('\n*/"
+          schema: { type: string }
+        - name: "q\"); globalThis.injected = 'query'; (\""
+          in: query
+          schema: { type: string, pattern: "^'\\); globalThis.injected = 'pattern'; \\('$" }
+      responses:
+        "200":
+          description: "*/ globalThis.injected = 'response'; /*"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [value, "k'\"]: 1, [globalThis.injected = 'key']: [\""]
+                properties:
+                  value: { type: string, enum: ["v'); globalThis.injected = 'enum'; ('", "`${globalThis.injected = 1}`", "zod.string()", "back\\slash"] }
+                  "k'\"]: 1, [globalThis.injected = 'key']: [\"": { type: string, default: "d'); globalThis.injected = 'default'; ('" }
+        x-hidden); globalThis.injected = 'status'; (: { description: none }
+  /constructor:
+    get:
+      operationId: __proto__
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: string } } } } }

@@ -7,9 +7,24 @@
 
 import type { Step } from "../components/base/step.types";
 import { generateId } from "../utils";
-import type { Severity, TestCaseMetadata, TestCaseResult, TestStepResult } from "./execution.types";
-import { executeSteps, splitMetadataAssertions, summarizeStepResults } from "./step-executor";
+import {
+	callDeclaration,
+	checkDeclaration,
+	checkMetadata,
+	checkSeverity,
+	checkTestCaseName,
+	checkText,
+	type StepDeclaration,
+} from "./argument-checks";
+import type { Severity, TestCaseMetadata, TestCaseResult } from "./execution.types";
 import type { TestCaseBuilder } from "./test-case-builder";
+import { TestCaseRun, type TestCaseRunOptions } from "./test-case-run";
+
+/** What a function that declares steps threw */
+export interface DeclarationError {
+	method: "before" | "testCase" | "after";
+	error: unknown;
+}
 
 /**
  * TestCase - represents a single test case
@@ -17,26 +32,28 @@ import type { TestCaseBuilder } from "./test-case-builder";
 export class TestCase {
 	readonly name: string;
 
-	/**
-	 * Unique identifier for this test case instance.
-	 * Used for hook isolation when test cases run in parallel.
-	 */
-	readonly testCaseId: string;
-
-	private testBuilder?: (test: TestCaseBuilder) => void;
-	private beforeBuilder?: (test: TestCaseBuilder) => void;
-	private afterBuilder?: (test: TestCaseBuilder) => void;
+	private currentId = generateId("tc_");
+	private readonly testBuilder: StepDeclaration;
+	private readonly beforeBuilders: StepDeclaration[] = [];
+	private readonly afterBuilders: StepDeclaration[] = [];
 	private _metadata: TestCaseMetadata = {};
-	/** Index of the first after() step in the built steps */
-	private cleanupFrom = 0;
 
-	constructor(name: string, builder: (test: TestCaseBuilder) => void, metadata?: TestCaseMetadata) {
+	constructor(name: string, builder: StepDeclaration, metadata?: TestCaseMetadata) {
+		checkTestCaseName(name);
 		this.name = name;
-		this.testCaseId = generateId("tc_");
+		checkDeclaration({ method: "testCase", owner: this.owner }, name, builder);
+		checkMetadata(this.owner, metadata);
 		this.testBuilder = builder;
 		if (metadata) {
 			this._metadata = { ...metadata };
 		}
+	}
+
+	/**
+	 * Identifier of the last execution, which isolates its hooks from those of other test cases.
+	 */
+	get testCaseId(): string {
+		return this.currentId;
 	}
 
 	// =========================================================================
@@ -47,6 +64,7 @@ export class TestCase {
 	 * Set test case ID (maps to Allure TestOps ID)
 	 */
 	id(value: string): this {
+		this.checkText("id", value);
 		this._metadata.id = value;
 		return this;
 	}
@@ -55,6 +73,7 @@ export class TestCase {
 	 * Set epic for BDD hierarchy
 	 */
 	epic(value: string): this {
+		this.checkText("epic", value);
 		this._metadata.epic = value;
 		return this;
 	}
@@ -63,6 +82,7 @@ export class TestCase {
 	 * Set feature for BDD hierarchy
 	 */
 	feature(value: string): this {
+		this.checkText("feature", value);
 		this._metadata.feature = value;
 		return this;
 	}
@@ -71,6 +91,7 @@ export class TestCase {
 	 * Set story for BDD hierarchy
 	 */
 	story(value: string): this {
+		this.checkText("story", value);
 		this._metadata.story = value;
 		return this;
 	}
@@ -79,6 +100,7 @@ export class TestCase {
 	 * Set severity level
 	 */
 	severity(value: Severity): this {
+		checkSeverity("severity", this.owner, value);
 		this._metadata.severity = value;
 		return this;
 	}
@@ -87,6 +109,7 @@ export class TestCase {
 	 * Add multiple tags
 	 */
 	tags(...values: string[]): this {
+		for (const value of values) this.checkText("tags", value);
 		this._metadata.tags = [...(this._metadata.tags ?? []), ...values];
 		return this;
 	}
@@ -102,6 +125,7 @@ export class TestCase {
 	 * Add an issue/bug tracker ID
 	 */
 	issue(id: string): this {
+		this.checkText("issue", id, "id");
 		this._metadata.issues = [...(this._metadata.issues ?? []), id];
 		return this;
 	}
@@ -110,6 +134,7 @@ export class TestCase {
 	 * Set description in markdown format
 	 */
 	description(text: string): this {
+		this.checkText("description", text, "text");
 		this._metadata.description = text;
 		return this;
 	}
@@ -118,6 +143,8 @@ export class TestCase {
 	 * Add a custom label
 	 */
 	label(name: string, value: string): this {
+		this.checkText("label", name, "name");
+		this.checkText("label", value);
 		this._metadata.labels = { ...this._metadata.labels, [name]: value };
 		return this;
 	}
@@ -130,18 +157,20 @@ export class TestCase {
 	}
 
 	/**
-	 * Define before hook (setup)
+	 * Define before hook (setup). Each call adds one.
 	 */
-	before(handler: (test: TestCaseBuilder) => void): this {
-		this.beforeBuilder = handler;
+	before(handler: StepDeclaration): this {
+		checkDeclaration({ method: "before", owner: this.owner }, this.name, handler);
+		this.beforeBuilders.push(handler);
 		return this;
 	}
 
 	/**
-	 * Define after hook (cleanup). Its steps run also when an earlier step failed.
+	 * Define after hook (cleanup). Its steps run also when an earlier step failed. Each call adds one.
 	 */
-	after(handler: (test: TestCaseBuilder) => void): this {
-		this.afterBuilder = handler;
+	after(handler: StepDeclaration): this {
+		checkDeclaration({ method: "after", owner: this.owner }, this.name, handler);
+		this.afterBuilders.push(handler);
 		return this;
 	}
 
@@ -149,145 +178,57 @@ export class TestCase {
 	 * Build all steps using the provided builder
 	 */
 	buildSteps(builder: TestCaseBuilder): Step[] {
-		// Build before steps
-		if (this.beforeBuilder) {
-			builder.setPhase("before");
-			this.beforeBuilder(builder);
-		}
-
-		// Build test steps
-		if (this.testBuilder) {
-			builder.setPhase("test");
-			this.testBuilder(builder);
-		}
-
-		// Build after steps
-		this.cleanupFrom = builder.getSteps().length;
-		if (this.afterBuilder) {
-			builder.setPhase("after");
-			this.afterBuilder(builder);
-		}
-
-		// Get all steps (pure data, no action functions)
+		const [failed] = this.declareSteps(builder);
+		if (failed) throw failed.error;
 		return builder.getSteps();
+	}
+
+	/**
+	 * Call the functions that declare the steps. Those of after() are called also when an earlier one throws,
+	 * so that what they clean up is not left behind.
+	 * @internal
+	 * @returns What they threw
+	 */
+	declareSteps(builder: TestCaseBuilder): DeclarationError[] {
+		const failed: DeclarationError[] = [];
+		const declare = (method: DeclarationError["method"], handler: StepDeclaration) => {
+			try {
+				callDeclaration(method, this.name, handler, builder);
+			} catch (error) {
+				failed.push({ method, error });
+			}
+		};
+
+		builder.setPhase("before");
+		for (const handler of this.beforeBuilders) {
+			if (failed.length === 0) declare("before", handler);
+		}
+		builder.setPhase("test");
+		if (failed.length === 0) declare("testCase", this.testBuilder);
+		builder.setPhase("after");
+		for (const handler of this.afterBuilders) declare("after", handler);
+		return failed;
+	}
+
+	/** Every execution has its own id, because the same test case may run more than once at a time. @internal */
+	renewId(): string {
+		this.currentId = generateId("tc_");
+		return this.currentId;
 	}
 
 	/**
 	 * Execute the test case using three-phase execution
 	 */
-	async execute(
-		builder: TestCaseBuilder,
-		options?: {
-			failFast?: boolean;
-			abortSignal?: AbortSignal;
-			onStepComplete?: (result: TestStepResult, index: number) => void;
-			/** Called after steps are built but before execution, allows processing pending components */
-			onBeforeExecute?: () => Promise<void>;
-		}
-	): Promise<TestCaseResult> {
-		const startTime = Date.now();
-
-		try {
-			// Set test case context for hook isolation
-			builder.setTestCaseId(this.testCaseId);
-
-			// Build all steps (pure data)
-			const allSteps = this.buildSteps(builder);
-
-			// Allow caller to process pending components before execution
-			if (options?.onBeforeExecute) {
-				await options.onBeforeExecute();
-			}
-
-			// Execute steps using three-phase model
-			const stepResults = await executeSteps(allSteps, this.testCaseId, {
-				failFast: options?.failFast ?? true,
-				cleanupFrom: this.cleanupFrom,
-				abortSignal: options?.abortSignal,
-				onStepComplete: options?.onStepComplete
-					? (result, index) => {
-							options.onStepComplete?.(this.toStepResult(result, index), index);
-						}
-					: undefined,
-			});
-
-			const endTime = Date.now();
-			const summary = summarizeStepResults(stepResults);
-
-			// Find first error
-			const firstError = stepResults.find((r) => !r.passed)?.error;
-
-			return {
-				name: this.name,
-				passed: summary.allPassed,
-				duration: endTime - startTime,
-				startTime,
-				endTime,
-				steps: stepResults.map((r, i) => this.toStepResult(r, i)),
-				passedSteps: summary.passed,
-				failedSteps: summary.failed,
-				totalSteps: summary.total,
-				error: firstError?.message,
-				stackTrace: firstError?.stack,
-				testCaseMetadata: this.getMetadata(),
-			};
-		} catch (error) {
-			const endTime = Date.now();
-			const err = error instanceof Error ? error : new Error(String(error));
-
-			return {
-				name: this.name,
-				passed: false,
-				duration: endTime - startTime,
-				startTime,
-				endTime,
-				steps: [],
-				passedSteps: 0,
-				failedSteps: 1,
-				totalSteps: 0,
-				error: err.message,
-				stackTrace: err.stack,
-				testCaseMetadata: this.getMetadata(),
-			};
-		}
+	async execute(builder: TestCaseBuilder, options?: TestCaseRunOptions): Promise<TestCaseResult> {
+		return new TestCaseRun(this, builder, options).run();
 	}
 
-	/**
-	 * Convert step execution result to step result
-	 */
-	private toStepResult(
-		result: {
-			step: {
-				type: string;
-				componentName?: string;
-				messageType?: string;
-				description?: string;
-				metadata?: Record<string, unknown>;
-			};
-			passed: boolean;
-			duration: number;
-			startTime: number;
-			endTime: number;
-			error?: Error;
-		},
-		index: number
-	): TestStepResult {
-		const { metadata, assertions } = splitMetadataAssertions(result.step.metadata);
-		return {
-			stepNumber: index + 1,
-			type: result.step.type,
-			description: result.step.description || result.step.type,
-			componentName: result.step.componentName,
-			messageType: result.step.messageType,
-			passed: result.passed,
-			duration: result.duration,
-			startTime: result.startTime,
-			endTime: result.endTime,
-			error: result.error?.message,
-			stackTrace: result.error?.stack,
-			metadata,
-			assertions,
-		};
+	private get owner(): string {
+		return `test case "${this.name}"`;
+	}
+
+	private checkText(method: string, value: unknown, argument = "value"): void {
+		checkText(method, this.owner, argument, value);
 	}
 }
 
@@ -320,10 +261,6 @@ export class TestCase {
  *   .tags("api", "smoke")
  *   .severity("critical");
  */
-export function testCase(
-	name: string,
-	builder: (test: TestCaseBuilder) => void,
-	metadata?: TestCaseMetadata
-): TestCase {
+export function testCase(name: string, builder: StepDeclaration, metadata?: TestCaseMetadata): TestCase {
 	return new TestCase(name, builder, metadata);
 }

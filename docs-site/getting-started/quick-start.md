@@ -29,7 +29,7 @@ interface UserApi {
 ```
 
 ::: tip
-You can skip type definitions and use Testurio in **loose mode** — just omit the generic parameter: `new HttpProtocol()`. Any string will be accepted as an operation ID.
+You can skip type definitions and use Testurio in **loose mode** — just omit the generic parameter: `new HttpProtocol()`. Any string is then accepted as an operation ID, and bodies have the type `unknown`.
 :::
 
 ## Step 3: Create Components
@@ -72,7 +72,7 @@ const getUserTest = testCase('Get user by ID', (test) => {
   api.request('getUser', { method: 'GET', path: '/users/1' });
 
   // 2. Server mock handles the request and returns a response
-  backend.onRequest('getUser', { method: 'GET', path: '/users/1' })
+  backend.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
     .mockResponse(() => ({
       code: 200,
       body: { id: 1, name: 'Alice', email: 'alice@example.com' },
@@ -129,7 +129,7 @@ const getUserTest = testCase('Get user by ID', (test) => {
 
   api.request('getUser', { method: 'GET', path: '/users/1' });
 
-  backend.onRequest('getUser', { method: 'GET', path: '/users/1' })
+  backend.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
     .mockResponse(() => ({
       code: 200,
       body: { id: 1, name: 'Alice', email: 'alice@example.com' },
@@ -140,26 +140,24 @@ const getUserTest = testCase('Get user by ID', (test) => {
   });
 });
 
-async function main() {
-  const result = await scenario.run(getUserTest);
-  console.log(`Test: ${result.passed ? 'PASSED' : 'FAILED'}`);
-}
-
-main();
+const result = await scenario.run(getUserTest);
+console.log(`Test: ${result.passed ? 'PASSED' : 'FAILED'}`);
 ```
 
 ## Adding Payload Validation
 
-You can validate payloads against schemas using the `.validate()` method. When schemas are registered on the protocol, validation happens automatically — or you can call `.validate()` explicitly on any hook:
+Check a payload against a schema with `.validate(schema)`. It validates the whole request or response, so the schema describes the status code as well as the body. Any object with a `parse()` method works, for example a [Zod](https://zod.dev) schema:
 
 ```typescript
 import { z } from 'zod';
 
-// Define Zod schemas
-const UserSchema = z.object({
-  id: z.number(),
-  name: z.string(),
-  email: z.string().email(),
+const UserResponse = z.object({
+  code: z.literal(200),
+  body: z.object({
+    id: z.number(),
+    name: z.string(),
+    email: z.email(),
+  }),
 });
 
 const validateTest = testCase('Validate response payload', (test) => {
@@ -168,18 +166,14 @@ const validateTest = testCase('Validate response payload', (test) => {
 
   api.request('getUser', { method: 'GET', path: '/users/1' });
 
-  // Mock validates the incoming request
-  backend.onRequest('getUser')
-    .assert((req) => req.path === '/users/1')
+  backend.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+    .assert('user 1 is asked for', (req) => req.params.id === '1')
     .mockResponse(() => ({
       code: 200,
       body: { id: 1, name: 'Alice', email: 'alice@example.com' },
     }));
 
-  // Client validates the response body against the Zod schema
-  api.onResponse('getUser')
-    .validate(UserSchema)
-    .assert((res) => res.code === 200);
+  api.onResponse('getUser').validate(UserResponse);
 });
 ```
 
@@ -220,13 +214,13 @@ const proxyTest = testCase('Inspect traffic through proxy', (test) => {
   const be = test.use(backend);
 
   // Backend handles the request
-  be.onRequest('getUser').mockResponse(() => ({
+  be.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).mockResponse(() => ({
     code: 200,
     body: { id: 1, name: 'Alice', email: 'alice@example.com' },
   }));
 
   // Proxy inspects the request as it passes through
-  px.onRequest('getUser').assert((req) => req.path === '/users/1');
+  px.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).assert((req) => req.path === '/users/1');
 
   // Client sends request (flows through proxy to backend)
   api.request('getUser', { method: 'GET', path: '/users/1' });
@@ -234,7 +228,7 @@ const proxyTest = testCase('Inspect traffic through proxy', (test) => {
 });
 ```
 
-The proxy can also **transform** messages, **add headers**, **mock selectively**, or **drop** requests. See the [Proxy Mode guide](/guide/proxy-mode) for all patterns.
+A hook that only looks at a request does not hold it up: it goes on to the backend. The proxy can also **transform** messages, **add headers**, **mock selectively**, or **drop** requests. See the [Proxy Mode guide](/guide/proxy-mode) for all patterns.
 
 ## What's Next?
 

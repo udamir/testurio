@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "cp ../CHANGELOG.md ./changelog.md && vitepress dev",
-    "build": "cp ../CHANGELOG.md ./changelog.md && vitepress build",
+    "dev": "vitepress dev",
+    "build": "vitepress build",
     "preview": "vitepress preview"
   },
   "devDependencies": {
     "github-buttons": "2.33.1",
-    "vitepress": "^1.6.3"
+    "vitepress": "^1.6.4"
   }
 }

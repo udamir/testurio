@@ -2,8 +2,10 @@
 
 ## Prerequisites
 
-- **Node.js** 18.0.0 or higher
+- **Node.js** 24.0.0 or higher
 - **npm**, **pnpm**, or **yarn** package manager
+
+All packages work in ES module and in CommonJS projects.
 
 ## Install the Core Package
 
@@ -38,7 +40,7 @@ Install additional protocol packages based on the protocols you need to test:
 
 ## Adapter Packages
 
-For message queues and data sources, install the corresponding adapter packages:
+For message queues and data sources, install the corresponding adapter packages. Each one brings its driver, such as `kafkajs` or `pg`, so there is nothing else to install.
 
 ### Message Queues
 
@@ -47,14 +49,16 @@ For message queues and data sources, install the corresponding adapter packages:
 | `@testurio/adapter-kafka` | Apache Kafka | `npm install @testurio/adapter-kafka` |
 | `@testurio/adapter-rabbitmq` | RabbitMQ | `npm install @testurio/adapter-rabbitmq` |
 | `@testurio/adapter-redis` | Redis Pub/Sub | `npm install @testurio/adapter-redis` |
+| `@testurio/codec-protobuf` | Protobuf messages for the adapters above | `npm install @testurio/codec-protobuf` |
 
 ### Data Sources
 
-| Package | Service | Peer Dependency | Install |
-|---------|---------|-----------------|---------|
-| `@testurio/adapter-redis` | Redis | `ioredis` | `npm install @testurio/adapter-redis ioredis` |
-| `@testurio/adapter-pg` | PostgreSQL | `pg` | `npm install @testurio/adapter-pg pg` |
-| `@testurio/adapter-mongo` | MongoDB | `mongodb` | `npm install @testurio/adapter-mongo mongodb` |
+| Package | Service | Install |
+|---------|---------|---------|
+| `@testurio/adapter-redis` | Redis | `npm install @testurio/adapter-redis` |
+| `@testurio/adapter-pg` | PostgreSQL | `npm install @testurio/adapter-pg` |
+| `@testurio/adapter-mongo` | MongoDB | `npm install @testurio/adapter-mongo` |
+| `@testurio/adapter-clickhouse` | ClickHouse | `npm install @testurio/adapter-clickhouse` |
 
 ## CLI (Schema Generator)
 
@@ -63,6 +67,8 @@ The CLI generates type-safe Zod schemas and service interfaces from OpenAPI spec
 ```bash
 npm install @testurio/cli --save-dev
 ```
+
+If your project has `@biomejs/biome`, the CLI uses it to format the generated OpenAPI schemas.
 
 ## Reporter
 
@@ -86,14 +92,21 @@ Example with Vitest:
 import { describe, it, expect } from 'vitest';
 import { TestScenario, testCase, Client, Server, HttpProtocol } from 'testurio';
 
+interface UserService {
+  getUsers: {
+    request: { method: 'GET'; path: '/users' };
+    response: { code: 200; body: { id: number; name: string }[] };
+  };
+}
+
 describe('User API', () => {
   const client = new Client('api', {
-    protocol: new HttpProtocol(),
+    protocol: new HttpProtocol<UserService>(),
     targetAddress: { host: 'localhost', port: 3000 },
   });
 
   const server = new Server('mock', {
-    protocol: new HttpProtocol(),
+    protocol: new HttpProtocol<UserService>(),
     listenAddress: { host: 'localhost', port: 3000 },
   });
 
@@ -108,7 +121,7 @@ describe('User API', () => {
       const mock = test.use(server);
 
       api.request('getUsers', { method: 'GET', path: '/users' });
-      mock.onRequest('getUsers').mockResponse(() => ({
+      mock.onRequest('getUsers', { method: 'GET', path: '/users' }).mockResponse(() => ({
         code: 200,
         body: [{ id: 1, name: 'Alice' }],
       }));

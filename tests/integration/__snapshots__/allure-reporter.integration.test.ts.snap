@@ -16,7 +16,7 @@ exports[`Allure Reporter Integration Tests > Complex Multi-Step Workflow > shoul
 {
   "attachments": [],
   "description": "Tests the complete user lifecycle including health check, listing, and creating multiple users",
-  "fullName": "Complete user lifecycle",
+  "fullName": "E-Commerce User Workflow: Complete user lifecycle",
   "historyId": "<HISTORYID>",
   "labels": [
     {
@@ -260,7 +260,7 @@ exports[`Allure Reporter Integration Tests > Complex Multi-Step Workflow > shoul
 exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate report with broken status for unexpected error > broken-test-result 1`] = `
 {
   "attachments": [],
-  "fullName": "Should break on runtime error",
+  "fullName": "Broken Test: Should break on runtime error",
   "historyId": "<HISTORYID>",
   "labels": [
     {
@@ -279,18 +279,13 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "start": "<TIMESTAMP>",
   "status": "broken",
   "statusDetails": {
-    "message": "Cannot read properties of null (reading 'prop')",
-    "trace": "TypeError: Cannot read properties of null (reading 'prop')
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+    "message": "Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9",
+    "trace": "TesturioError: Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9
+    at <STACK_FRAMES>",
   },
   "steps": [
     {
@@ -338,18 +333,13 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "start": "<TIMESTAMP>",
       "status": "broken",
       "statusDetails": {
-        "message": "Cannot read properties of null (reading 'prop')",
-        "trace": "TypeError: Cannot read properties of null (reading 'prop')
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+        "message": "Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9",
+        "trace": "TesturioError: Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9
+    at <STACK_FRAMES>",
       },
       "steps": [
         {
@@ -357,9 +347,10 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
           "name": "Assertion 1",
           "parameters": [],
           "stage": "finished",
-          "status": "failed",
+          "status": "broken",
           "statusDetails": {
-            "message": "Cannot read properties of null (reading 'prop')",
+            "message": "Cannot read properties of null (reading 'prop')
+  Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)",
           },
           "steps": [],
         },
@@ -376,7 +367,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
 exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate report with failed status for assertion error > failed-test-result 1`] = `
 {
   "attachments": [],
-  "fullName": "Should fail on wrong status",
+  "fullName": "Failure Test: Should fail on wrong status",
   "historyId": "<HISTORYID>",
   "labels": [
     {
@@ -395,18 +386,11 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "start": "<TIMESTAMP>",
   "status": "failed",
   "statusDetails": {
-    "message": "expected +0 to be 5 // Object.is equality",
+    "message": "expected +0 to be 5 // Object.is equality
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9",
     "trace": "AssertionError: expected +0 to be 5 // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9
+    at <STACK_FRAMES>",
   },
   "steps": [
     {
@@ -454,18 +438,11 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "start": "<TIMESTAMP>",
       "status": "failed",
       "statusDetails": {
-        "message": "expected +0 to be 5 // Object.is equality",
+        "message": "expected +0 to be 5 // Object.is equality
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9",
         "trace": "AssertionError: expected +0 to be 5 // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9
+    at <STACK_FRAMES>",
       },
       "steps": [
         {
@@ -493,7 +470,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
 [
   {
     "attachments": [],
-    "fullName": "Failing test",
+    "fullName": "Mixed Results Test: Failing test",
     "historyId": "<HISTORYID>",
     "labels": [
       {
@@ -512,18 +489,11 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
     "start": "<TIMESTAMP>",
     "status": "failed",
     "statusDetails": {
-      "message": "expected 'degraded' to be 'healthy' // Object.is equality",
+      "message": "expected 'degraded' to be 'healthy' // Object.is equality
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9",
       "trace": "AssertionError: expected 'degraded' to be 'healthy' // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9
+    at <STACK_FRAMES>",
     },
     "steps": [
       {
@@ -571,18 +541,11 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
         "start": "<TIMESTAMP>",
         "status": "failed",
         "statusDetails": {
-          "message": "expected 'degraded' to be 'healthy' // Object.is equality",
+          "message": "expected 'degraded' to be 'healthy' // Object.is equality
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9",
           "trace": "AssertionError: expected 'degraded' to be 'healthy' // Object.is equality
-    at <STACK_FRAME>
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)
-    at <STACK_FRAME>)",
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9
+    at <STACK_FRAMES>",
         },
         "steps": [
           {
@@ -606,7 +569,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   },
   {
     "attachments": [],
-    "fullName": "Passing test",
+    "fullName": "Mixed Results Test: Passing test",
     "historyId": "<HISTORYID>",
     "labels": [
       {
@@ -695,7 +658,7 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
 exports[`Allure Reporter Integration Tests > Multi-Component Chain Scenario > should generate report for client → proxy → mock chain > proxy-chain-result 1`] = `
 {
   "attachments": [],
-  "fullName": "Get users through proxy",
+  "fullName": "API Chain Test: Get users through proxy",
   "historyId": "<HISTORYID>",
   "labels": [
     {
@@ -808,7 +771,7 @@ exports[`Allure Reporter Integration Tests > Multi-Component Chain Scenario > sh
 {
   "attachments": [],
   "description": "Tests multiple API operations in sequence",
-  "fullName": "Multiple API operations",
+  "fullName": "Multi-Request Test: Multiple API operations",
   "historyId": "<HISTORYID>",
   "labels": [
     {
@@ -863,7 +826,18 @@ exports[`Allure Reporter Integration Tests > Multi-Component Chain Scenario > sh
       "stop": "<TIMESTAMP>",
     },
     {
-      "attachments": [],
+      "attachments": [
+        {
+          "name": "request",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+        {
+          "name": "response",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+      ],
       "name": "Step 2: onRequest - Handle request getUsers",
       "parameters": [
         {
@@ -933,7 +907,18 @@ exports[`Allure Reporter Integration Tests > Multi-Component Chain Scenario > sh
       "stop": "<TIMESTAMP>",
     },
     {
-      "attachments": [],
+      "attachments": [
+        {
+          "name": "request",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+        {
+          "name": "response",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+      ],
       "name": "Step 5: onRequest - Handle request createUser",
       "parameters": [
         {
@@ -1003,7 +988,18 @@ exports[`Allure Reporter Integration Tests > Multi-Component Chain Scenario > sh
       "stop": "<TIMESTAMP>",
     },
     {
-      "attachments": [],
+      "attachments": [
+        {
+          "name": "request",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+        {
+          "name": "response",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+      ],
       "name": "Step 8: onRequest - Handle request getHealth",
       "parameters": [
         {
@@ -1075,7 +1071,7 @@ exports[`Allure Reporter Integration Tests > Multiple Test Cases > should genera
 [
   {
     "attachments": [],
-    "fullName": "TC-001: List users",
+    "fullName": "Multi Test Case Scenario: TC-001: List users",
     "historyId": "<HISTORYID>",
     "labels": [
       {
@@ -1182,7 +1178,7 @@ exports[`Allure Reporter Integration Tests > Multiple Test Cases > should genera
   },
   {
     "attachments": [],
-    "fullName": "TC-002: Create user",
+    "fullName": "Multi Test Case Scenario: TC-002: Create user",
     "historyId": "<HISTORYID>",
     "labels": [
       {
@@ -1294,7 +1290,7 @@ exports[`Allure Reporter Integration Tests > Multiple Test Cases > should genera
   },
   {
     "attachments": [],
-    "fullName": "TC-003: Health check",
+    "fullName": "Multi Test Case Scenario: TC-003: Health check",
     "historyId": "<HISTORYID>",
     "labels": [
       {
@@ -1405,7 +1401,7 @@ exports[`Allure Reporter Integration Tests > Multiple Test Cases > should genera
 exports[`Allure Reporter Integration Tests > Payload Capture Configuration > should generate report with payload configuration enabled > payload-capture-result 1`] = `
 {
   "attachments": [],
-  "fullName": "Create user with payload capture",
+  "fullName": "Payload Test: Create user with payload capture",
   "historyId": "<HISTORYID>",
   "labels": [
     {
@@ -1448,7 +1444,18 @@ exports[`Allure Reporter Integration Tests > Payload Capture Configuration > sho
       "stop": "<TIMESTAMP>",
     },
     {
-      "attachments": [],
+      "attachments": [
+        {
+          "name": "request",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+        {
+          "name": "response",
+          "source": "<ATTACHMENT_FILE>",
+          "type": "application/json",
+        },
+      ],
       "name": "Step 2: onRequest - Handle request createUser",
       "parameters": [
         {
@@ -1517,7 +1524,7 @@ exports[`Allure Reporter Integration Tests > Single Component Scenario > should 
 exports[`Allure Reporter Integration Tests > Single Component Scenario > should generate report for client-mock scenario with single test case > single-test-case-result 1`] = `
 {
   "attachments": [],
-  "fullName": "Get all users",
+  "fullName": "Simple API Test: Get all users",
   "historyId": "<HISTORYID>",
   "labels": [
     {

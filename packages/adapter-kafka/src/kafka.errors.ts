@@ -2,26 +2,32 @@
  * Kafka adapter errors.
  */
 
+import { TimeoutError } from "testurio";
+import { createError } from "testurio/internal";
+
+export interface ConsumerJoinTimeoutDetails {
+	groupId: string;
+	topics: string[];
+	/** Limit in milliseconds that was exceeded */
+	timeout: number;
+	/** The group was joined, but the consumer did not ask for messages */
+	isJoined?: boolean;
+}
+
 /**
- * Thrown when the Kafka consumer fails to join its consumer group within
- * the configured `groupJoinTimeoutMs` window.
- *
- * Indicates that `KafkaSubscriberAdapter.startConsuming()` could not confirm
- * a `consumer.events.GROUP_JOIN` event before the timeout elapsed — typically
- * a misconfigured broker address, an unreachable cluster, or a stuck rebalance.
+ * The consumer did not get ready in time: the limit is `groupJoinTimeoutMs` for joining its group,
+ * and 2 seconds after that for the first request for messages.
  */
-export class ConsumerJoinTimeoutError extends Error {
-	/**
-	 * Timeout window (in milliseconds) that was exceeded.
-	 */
+export class ConsumerJoinTimeoutError extends TimeoutError {
 	readonly timeoutMs: number;
 
-	constructor(timeoutMs: number) {
-		super(
-			`Kafka consumer did not emit GROUP_JOIN within ${timeoutMs}ms. ` +
-				"Check broker reachability, groupId configuration, and rebalance state."
-		);
+	constructor({ groupId, topics, timeout, isJoined }: ConsumerJoinTimeoutDetails) {
+		const details = { groupId, topics, timeout };
+		const text = isJoined
+			? `Consumer group "${groupId}" for ${topics.join(", ")}: no fetch within ${timeout} ms after the join.`
+			: createError("ERR_JOIN_TIMEOUT", details).message;
+		super(text, { code: "ERR_JOIN_TIMEOUT", details });
 		this.name = "ConsumerJoinTimeoutError";
-		this.timeoutMs = timeoutMs;
+		this.timeoutMs = timeout;
 	}
 }

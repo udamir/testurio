@@ -16,7 +16,7 @@ import { MongoAdapter } from '@testurio/adapter-mongo';
 
 const db = new DataSource('database', {
   adapter: new MongoAdapter({
-    url: 'mongodb://localhost:27017',
+    uri: 'mongodb://localhost:27017',
     database: 'testdb',
   }),
 });
@@ -50,8 +50,11 @@ const tc = testCase('should query documents', (test) => {
 
 ```typescript
 const adapter = new MongoAdapter({
-  url: 'mongodb://localhost:27017',
+  uri: 'mongodb://localhost:27017', // Or host and port
   database: 'mydb',
+  username: 'user',
+  password: 'secret',
+  serverSelectionTimeoutMS: 5000,   // How long to look for a server at the start
 });
 ```
 

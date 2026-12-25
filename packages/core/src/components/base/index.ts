@@ -23,6 +23,7 @@ export * from "./base.component";
 export * from "./base.types";
 // Utilities
 export * from "./base.utils";
+export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./dispatch.types";
 // Native expect API
 export * from "./expect";
 // Expect

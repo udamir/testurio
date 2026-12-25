@@ -5,7 +5,12 @@
  */
 
 import type { Redis } from "ioredis";
-import type { Codec, IMQPublisherAdapter, PublishOptions } from "testurio";
+import type { Codec, IMQPublisherAdapter, PublishOptions, PublishResult } from "testurio";
+import { createError, withLimit } from "testurio/internal";
+import { commandFailure, isClosing, withoutSecrets } from "../connection";
+
+/** How long the server may take to answer (ms), unless the user has set commandTimeout */
+const ANSWER_LIMIT = 10_000;
 
 /**
  * Redis Pub/Sub publisher adapter implementation.
@@ -16,7 +21,8 @@ import type { Codec, IMQPublisherAdapter, PublishOptions } from "testurio";
  * These are encoded into the message payload.
  */
 export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
-	private _isConnected = false;
+	private isClosed = false;
+	private errorHandler?: (error: Error) => void;
 
 	constructor(
 		private readonly redis: Redis,
@@ -24,46 +30,35 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 	) {}
 
 	get isConnected(): boolean {
-		return this._isConnected;
+		return !this.isClosed && this.redis.status === "ready";
 	}
 
-	/**
-	 * Mark as connected (Redis connection is already established).
-	 */
+	/** Listen to the connection, which is ready already */
 	async connect(): Promise<void> {
-		// Redis is already connected when passed in
-		this._isConnected = this.redis.status === "ready";
-
-		if (!this._isConnected) {
-			await new Promise<void>((resolve, reject) => {
-				this.redis.once("ready", () => {
-					this._isConnected = true;
-					resolve();
-				});
-				this.redis.once("error", reject);
-			});
-		}
+		// One report for each loss, not one for every attempt to connect again
+		let isReported = false;
+		this.redis.on("ready", () => {
+			isReported = false;
+		});
+		this.redis.on("error", (error: Error) => {
+			if (this.isClosed || isClosing(this.redis) || isReported) return;
+			isReported = true;
+			this.errorHandler?.(withoutSecrets(this.redis, error));
+		});
 	}
 
-	async publish<T = unknown>(topic: string, payload: T, options?: PublishOptions): Promise<void> {
-		if (!this._isConnected) {
-			throw new Error("Publisher is not connected");
+	onError(handler: (error: Error) => void): void {
+		this.errorHandler = handler;
+	}
+
+	async publish<T = unknown>(topic: string, payload: T, options?: PublishOptions): Promise<PublishResult> {
+		const wire = await this.encode(topic, payload, options);
+		this.checkOpen(topic);
+		try {
+			return { receivers: await this.inTime(this.redis.publish(topic, wire)) };
+		} catch (cause) {
+			throw this.publishError(topic, cause);
 		}
-
-		// Wrap payload with optional metadata (key, headers)
-		const envelope = {
-			payload,
-			key: options?.key,
-			headers: options?.headers,
-			timestamp: Date.now(),
-		};
-
-		const encoded = await this.codec.encode(envelope, topic);
-		// Pass raw bytes (Buffer) directly when the codec is binary; only string
-		// payloads stay as strings. ioredis.publish accepts both natively.
-		const wire: string | Buffer = typeof encoded === "string" ? encoded : Buffer.from(encoded);
-
-		await this.redis.publish(topic, wire);
 	}
 
 	async publishBatch<T = unknown>(
@@ -73,34 +68,55 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 			key?: string;
 			headers?: Record<string, string>;
 		}>
-	): Promise<void> {
-		if (!this._isConnected) {
-			throw new Error("Publisher is not connected");
-		}
-
-		// Use pipeline for batch publishing
+	): Promise<PublishResult> {
 		const pipeline = this.redis.pipeline();
-
-		for (const msg of messages) {
-			const envelope = {
-				payload: msg.payload,
-				key: msg.key,
-				headers: msg.headers,
-				timestamp: Date.now(),
-			};
-
-			const encoded = await this.codec.encode(envelope, topic);
-			// Pass raw bytes (Buffer) directly when the codec is binary; only string
-			// payloads stay as strings. ioredis.publish accepts both natively.
-			const wire: string | Buffer = typeof encoded === "string" ? encoded : Buffer.from(encoded);
-			pipeline.publish(topic, wire);
+		for (const { payload, key, headers } of messages) {
+			pipeline.publish(topic, await this.encode(topic, payload, { key, headers }));
 		}
+		this.checkOpen(topic);
 
-		await pipeline.exec();
+		let results: Awaited<ReturnType<typeof pipeline.exec>>;
+		try {
+			results = await this.inTime(pipeline.exec());
+		} catch (cause) {
+			throw this.publishError(topic, cause);
+		}
+		if (!results) throw this.publishError(topic, new Error("Redis gave no result"));
+
+		const failed = [...results.entries()].filter(([, [error]]) => error);
+		if (failed.length > 0) {
+			const [[, [cause]]] = failed;
+			const numbers = new Intl.ListFormat("en").format(failed.map(([index]) => String(index + 1)));
+			const word = failed.length === 1 ? "entry" : "entries";
+			throw this.publishError(topic, cause, ` (${word} ${numbers} of ${messages.length})`);
+		}
+		return { receivers: results.reduce((sum, [, receivers]) => sum + Number(receivers), 0) };
+	}
+
+	/** Redis knows neither keys nor headers, so they travel together with the payload */
+	private async encode(topic: string, payload: unknown, options?: PublishOptions): Promise<string | Buffer> {
+		const envelope = { payload, key: options?.key, headers: options?.headers, timestamp: Date.now() };
+		const encoded = await this.codec.encode(envelope, topic);
+		// Bytes of a binary codec go out as they are
+		return typeof encoded === "string" ? encoded : Buffer.from(encoded);
+	}
+
+	private checkOpen(topic: string): void {
+		if (this.isClosed) throw createError("ERR_PUBLISH", { topic, reason: "the publisher is closed" });
+	}
+
+	private inTime<T>(work: Promise<T>): Promise<T> {
+		// ioredis itself applies commandTimeout
+		const limit = this.redis.options.commandTimeout === undefined ? ANSWER_LIMIT : 0;
+		return withLimit(work, limit, () => new Error(`the server did not answer within ${limit} ms`));
+	}
+
+	private publishError(topic: string, cause: unknown, entries?: string): Error {
+		return createError("ERR_PUBLISH", { topic, reason: commandFailure(this.redis, cause), entries }, { cause });
 	}
 
 	async close(): Promise<void> {
-		// Don't close the Redis connection as it's shared
-		this._isConnected = false;
+		// Other publishers use the connection as well, the adapter ends it
+		this.isClosed = true;
 	}
 }

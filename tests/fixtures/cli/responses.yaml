@@ -1,0 +1,42 @@
+openapi: 3.0.3
+info: { title: Responses, version: "1" }
+paths:
+  /default:
+    get:
+      operationId: onlyDefault
+      responses:
+        default: { description: any, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /ranges:
+    get:
+      operationId: ranges
+      responses:
+        "2XX": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "4XX": { description: client error, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /mixed:
+    get:
+      operationId: mixed
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "2XX": { description: other success, content: { application/json: { schema: { type: string } } } }
+        default: { description: any, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: X-Tenant, in: header, required: true, schema: { type: string } }
+    get:
+      operationId: getUser
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: invalid
+          content:
+            application/json:
+              schema: { type: object, required: [fields], properties: { fields: { type: array, items: { type: string } } } }
+        "500": { description: no content }
+components:
+  responses:
+    NotFound: { description: not found, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  schemas:
+    User: { type: object, required: [id], properties: { id: { type: string } } }
+    Problem: { type: object, required: [message], properties: { message: { type: string } } }

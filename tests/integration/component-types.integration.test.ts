@@ -8,6 +8,7 @@
 import { WebSocketProtocol, type WsServiceDefinition } from "@testurio/protocol-ws";
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // HTTP service type definitions for strict typing
 interface User {
@@ -37,14 +38,15 @@ interface HttpTestService {
 describe("Component Types Integration", () => {
 	describe("7.1 HTTP Client/Server with typed handlers", () => {
 		it("should provide typed step builders via test.use()", async () => {
+			const port = await getFreePort();
 			const httpClient = Client.create("api", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				targetAddress: { host: "localhost", port: 3100 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const httpServer = Server.create("backend", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				listenAddress: { host: "localhost", port: 3100 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -81,15 +83,16 @@ describe("Component Types Integration", () => {
 		});
 
 		it("should work with Server.create() factory method", async () => {
+			const port = await getFreePort();
 			// Test that Server.create() and Client.create() work with use()
 			const httpClient = Client.create("factory-api", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				targetAddress: { host: "localhost", port: 3150 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const httpServer = Server.create("factory-backend", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				listenAddress: { host: "localhost", port: 3150 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -139,15 +142,16 @@ describe("Component Types Integration", () => {
 
 	describe("7.3 WebSocket Client/Server with typed messages", () => {
 		it("should provide typed async step builders via test.use()", async () => {
+			const port = await getFreePort();
 			const wsServer = AsyncServer.create("ws-backend", {
 				protocol: new WebSocketProtocol<WsTestMessages>(),
-				listenAddress: { host: "127.0.0.1", port: 8100 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const wsClient = AsyncClient.create("ws-client", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsTestMessages>(),
-				targetAddress: { host: "127.0.0.1", port: 8100 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -184,25 +188,27 @@ describe("Component Types Integration", () => {
 
 	describe("7.5 Mixed protocol scenario", () => {
 		it("should handle multiple protocols with typed components", async () => {
+			const httpPort = await getFreePort();
+			const wsPort = await getFreePort();
 			const httpClient = Client.create("http-api", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				targetAddress: { host: "localhost", port: 3102 },
+				targetAddress: { host: "localhost", port: httpPort },
 			});
 
 			const httpServer = Server.create("http-backend", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				listenAddress: { host: "localhost", port: 3102 },
+				listenAddress: { host: "localhost", port: httpPort },
 			});
 
 			const wsServer = AsyncServer.create("ws-events", {
 				protocol: new WebSocketProtocol<WsTestMessages>(),
-				listenAddress: { host: "127.0.0.1", port: 8101 },
+				listenAddress: { host: "127.0.0.1", port: wsPort },
 			});
 
 			const wsClient = AsyncClient.create("ws-subscriber", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsTestMessages>(),
-				targetAddress: { host: "127.0.0.1", port: 8101 },
+				targetAddress: { host: "127.0.0.1", port: wsPort },
 			});
 
 			const scenario = new TestScenario({
@@ -258,14 +264,15 @@ describe("Component Types Integration", () => {
 
 	describe("7.6 Component by name access", () => {
 		it("should work with component() method for name-based access", async () => {
+			const port = await getFreePort();
 			const httpClient = Client.create("named-api", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				targetAddress: { host: "localhost", port: 3103 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const httpServer = Server.create("named-backend", {
 				protocol: new HttpProtocol<HttpTestService>(),
-				listenAddress: { host: "localhost", port: 3103 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({

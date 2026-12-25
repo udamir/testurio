@@ -4,12 +4,11 @@
  * Verifies that when multiple test cases run in parallel against the SAME shared
  * `Client` + `Server`, each test case's request-driven response hooks
  * (`onResponse`) resolve only against its own response — not another test case's.
- *
- * Port range: 37xxx (first new test to use this range).
  */
 
-import { Client, HttpProtocol, type HttpResponse, Server, TestScenario, testCase } from "testurio";
+import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // HTTP Service Definition
@@ -26,12 +25,6 @@ interface ServiceOperations {
 	};
 }
 
-// Port counter for this test file (37xxx range — first new test to use this range)
-let portCounter = 37000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 const createMockServer = (name: string, port: number) =>
 	new Server(name, {
 		protocol: new HttpProtocol<ServiceOperations>(),
@@ -46,7 +39,7 @@ const createClient = (name: string, port: number) =>
 
 describe("Parallel Execution Isolation", () => {
 	it("resolves each parallel test case's onResponse only against its own response", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 		const server = createMockServer("mock", port);
 		const client = createClient("api", port);
 
@@ -66,12 +59,13 @@ describe("Parallel Execution Isolation", () => {
 				api.request("echo", { method: "POST", path: "/echo", body: { marker: tag } });
 
 				// Identical shared-mock behavior: echo the request marker back.
-				mock.onRequest("echo", { method: "POST", path: "/echo" }).mockResponse((req) => ({
+				const matcher = (req: { body: { marker: string } }) => req.body.marker === tag;
+				mock.onRequest("echo", { method: "POST", path: "/echo", matcher }).mockResponse((req) => ({
 					code: 200,
 					body: { marker: req.body.marker },
 				}));
 
-				api.onResponse("echo").assert((res: HttpResponse<EchoBody>) => {
+				api.onResponse("echo").assert((res) => {
 					seen[tag].push(res.body.marker);
 					return res.body.marker === tag;
 				});
@@ -87,7 +81,7 @@ describe("Parallel Execution Isolation", () => {
 	});
 
 	it("keeps sequential execution correct (no regression)", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 		const server = createMockServer("mock", port);
 		const client = createClient("api", port);
 
@@ -108,7 +102,7 @@ describe("Parallel Execution Isolation", () => {
 					code: 200,
 					body: { marker: req.body.marker },
 				}));
-				api.onResponse("echo").assert((res: HttpResponse<EchoBody>) => {
+				api.onResponse("echo").assert((res) => {
 					seen[tag].push(res.body.marker);
 					return res.body.marker === tag;
 				});
@@ -123,7 +117,7 @@ describe("Parallel Execution Isolation", () => {
 	});
 
 	it("keeps a persistent (init) mock visible to every parallel test case", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 		const server = createMockServer("mock", port);
 		const client = createClient("api", port);
 
@@ -146,7 +140,7 @@ describe("Parallel Execution Isolation", () => {
 			testCase(`echo ${tag}`, (test) => {
 				const api = test.use(client);
 				api.request("echo", { method: "POST", path: "/echo", body: { marker: tag } });
-				api.onResponse("echo").assert((res: HttpResponse<EchoBody>) => {
+				api.onResponse("echo").assert((res) => {
 					seen[tag].push(res.body.marker);
 					return res.body.marker === tag;
 				});

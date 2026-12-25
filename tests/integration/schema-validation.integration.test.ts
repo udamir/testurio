@@ -21,6 +21,7 @@
  * matches the schema key.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import {
 	AsyncClient,
@@ -35,16 +36,12 @@ import {
 } from "testurio";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { getFreePort } from "../helpers/free-port";
 import { createFakeMQAdapter, createInMemoryBroker } from "../mocks/fakeMQAdapter";
 
 // ============================================================================
 // Port Management
 // ============================================================================
-
-let portCounter = 24000;
-function getNextPort(): number {
-	return portCounter++;
-}
 
 // ============================================================================
 // Zod Schemas for Testing
@@ -113,7 +110,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.1 Schema-inferred types on async protocol", () => {
 		it("should infer message types from async protocol schema", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const wsSchema = {
 				clientMessages: {
@@ -165,7 +162,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.2 Schema-inferred types on sync protocol", () => {
 		it("should infer request/response types from sync protocol schema", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			// Schema matches full HttpResponse shape
 			const httpSchema = {
@@ -215,7 +212,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.3 Backward compat: explicit generic", () => {
 		it("should work with explicit generic and no schema", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			interface MyOperations {
 				getItems: {
@@ -265,7 +262,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.4 Loose mode", () => {
 		it("should work with no generic and no schema", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
@@ -294,7 +291,7 @@ describe("Schema Validation", () => {
 				}));
 
 				api.onResponse("anyOperation").assert((res) => {
-					return res.body.ok === true;
+					return isDeepStrictEqual(res.body, { ok: true });
 				});
 			});
 
@@ -308,7 +305,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.5 .validate() with explicit schema", () => {
 		it("should validate response with explicit schema and pass", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
@@ -357,7 +354,7 @@ describe("Schema Validation", () => {
 		});
 
 		it("should fail when explicit schema validation fails", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
@@ -413,7 +410,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.6 .validate() with no args", () => {
 		it("should look up and use protocol-level schema", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const httpSchema = {
 				getUser: {
@@ -470,7 +467,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.7 Auto-validation of outgoing request", () => {
 		it("should fail when outgoing request is invalid", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const httpSchema = {
 				createUser: {
@@ -515,6 +512,7 @@ describe("Schema Validation", () => {
 			expect(result.testCases[0].error).toBeDefined();
 			expect(result.testCases[0].error).toContain("Auto-validation failed");
 			expect(result.testCases[0].error).toContain("client");
+			expect(result.testCases[0].error).toContain("body.email");
 		});
 	});
 
@@ -523,7 +521,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.8 Auto-validation of incoming message on AsyncServer", () => {
 		it("should track error when incoming client message fails auto-validation", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const wsSchema = {
 				clientMessages: {
@@ -575,7 +573,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.9 Auto-validation of outgoing event on AsyncServer", () => {
 		it("should track error when outgoing event fails auto-validation", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const wsSchema = {
 				clientMessages: {
@@ -630,7 +628,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.10 Validation flags disable auto-validation", () => {
 		it("should skip all validation when both flags are false", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const httpSchema = {
 				createUser: {
@@ -680,7 +678,7 @@ describe("Schema Validation", () => {
 		});
 
 		it("should skip request validation when validateRequests is false", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const httpSchema = {
 				createUser: {
@@ -735,7 +733,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.11 .validate() with no schema throws error", () => {
 		it("should throw with operation info when no schema registered", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock-server", {
 				protocol: new HttpProtocol(),
@@ -780,7 +778,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.12 ValidationError structure", () => {
 		it("should include component name, operation, and direction in error message", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol(),
@@ -835,7 +833,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.13 .validate() on async protocol", () => {
 		it("should validate incoming event with explicit schema on WebSocket", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol(),
@@ -882,7 +880,7 @@ describe("Schema Validation", () => {
 		});
 
 		it("should fail when async event fails explicit validation", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol(),
@@ -1099,11 +1097,6 @@ describe("Schema Validation", () => {
 	// 6.18 protoPath rename backward compatibility
 	// ============================================================
 	describe("6.18 protoPath rename", () => {
-		it("should accept protoPath option on HTTP protocol", () => {
-			const protocol = new HttpProtocol({ protoPath: "/path/to/openapi.yaml" });
-			expect(protocol.getOptions().protoPath).toBe("/path/to/openapi.yaml");
-		});
-
 		it("should accept WebSocket protocol without protoPath", () => {
 			const protocol = new WebSocketProtocol();
 			expect(protocol.type).toBe("websocket");
@@ -1115,7 +1108,7 @@ describe("Schema Validation", () => {
 	// ============================================================
 	describe("6.19 Auto-validation on async components", () => {
 		it("should auto-validate outgoing messages on AsyncClient", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const wsSchema = {
 				clientMessages: {
@@ -1156,7 +1149,7 @@ describe("Schema Validation", () => {
 		});
 
 		it("should auto-validate valid outgoing messages on AsyncClient", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const wsSchema = {
 				clientMessages: {
@@ -1190,7 +1183,7 @@ describe("Schema Validation", () => {
 				api.sendMessage("sendChat", { text: "hello", roomId: "room-1" });
 
 				mock.onMessage("sendChat").mockEvent("chatResponse", (payload) => ({
-					text: payload.text,
+					text: ChatMessageSchema.parse(payload).text,
 					userId: "user-1",
 					timestamp: Date.now(),
 				}));
@@ -1203,7 +1196,7 @@ describe("Schema Validation", () => {
 		});
 
 		it("should detect invalid outgoing events from AsyncServer via unhandled error", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const wsSchema = {
 				clientMessages: {

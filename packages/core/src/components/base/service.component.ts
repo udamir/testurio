@@ -2,11 +2,12 @@
  * Service Component - Base class for protocol-based components.
  */
 
-import type { IBaseProtocol } from "../../protocols/base";
+import { createWarning, type TestWarning } from "../../errors/create-error";
+import { TesturioError } from "../../errors/testurio-error";
+import type { IBaseProtocol, MessageDirection } from "../../protocols/base";
 import { BaseComponent } from "./base.component";
 import type { PayloadMatcher } from "./base.types";
 import { createMessageMatcher } from "./base.utils";
-import type { Hook } from "./hook.types";
 import type { Step } from "./step.types";
 
 export abstract class ServiceComponent<
@@ -14,6 +15,8 @@ export abstract class ServiceComponent<
 	TStepBuilder = unknown,
 > extends BaseComponent<TStepBuilder> {
 	readonly protocol: P;
+	/** Warnings about messages of each test case, by their text */
+	private readonly messageWarnings = new Map<string, Map<string, TestWarning>>();
 
 	constructor(name: string, protocol: P) {
 		super(name);
@@ -21,31 +24,35 @@ export abstract class ServiceComponent<
 	}
 
 	// =========================================================================
-	// Hook Utilities
+	// Outgoing Messages
 	// =========================================================================
 
-	/**
-	 * Find all hooks matching `message`.
-	 *
-	 * @param testCaseId - When provided, only hooks owned by this test case
-	 *   (or persistent scenario-level hooks) are considered. Omit for
-	 *   inbound-driven dispatch where the originating test case is unknown.
-	 */
-	protected findAllMatchingHooks(message: unknown, testCaseId?: string): Hook[] {
-		const matching: Hook[] = [];
-		for (const hook of this.hooks) {
-			if (testCaseId !== undefined && !hook.persistent && hook.testCaseId !== testCaseId) {
-				continue;
+	/** Let the protocol check a message of the user. One of init() concerns all test cases that run now. */
+	protected checkOutgoing(
+		testCaseId: string | undefined,
+		{ operation, direction, message }: { operation: string; direction: MessageDirection; message: unknown }
+	): void {
+		try {
+			const unknown = this.protocol.checkMessage?.(operation, direction, message);
+			if (!unknown) return;
+			const warning = createWarning("WARN_UNKNOWN_FIELD", { ...this.place(), operation, ...unknown });
+			for (const id of testCaseId === undefined ? this.runningTestCases : [testCaseId]) {
+				const known = this.messageWarnings.get(id) ?? new Map<string, TestWarning>();
+				this.messageWarnings.set(id, known.set(warning.message, warning));
 			}
-			try {
-				if (hook.isMatch(message)) {
-					matching.push(hook);
-				}
-			} catch {
-				// Matcher error = no match
-			}
+		} catch (error) {
+			throw error instanceof TesturioError ? error.withPlace(this.place()) : error;
 		}
-		return matching;
+	}
+
+	getWarnings(testCaseId: string): readonly TestWarning[] {
+		return [...(this.messageWarnings.get(testCaseId)?.values() ?? [])];
+	}
+
+	clearHooks(testCaseId?: string): void | Promise<void> {
+		if (testCaseId) this.messageWarnings.delete(testCaseId);
+		else this.messageWarnings.clear();
+		return super.clearHooks(testCaseId);
 	}
 
 	// =========================================================================

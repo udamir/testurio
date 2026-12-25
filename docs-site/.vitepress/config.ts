@@ -41,6 +41,8 @@ export default defineConfig({
             { text: 'Protocols', link: '/guide/protocols' },
             { text: 'Type Safety', link: '/guide/type-safety' },
             { text: 'Hooks & Mocking', link: '/guide/hooks' },
+            { text: 'Matching and Waiting', link: '/guide/matching-and-waiting' },
+            { text: 'Errors and Warnings', link: '/guide/errors-and-warnings' },
             { text: 'Native expect()', link: '/guide/expect' },
             { text: 'Polling & Retry', link: '/guide/polling-and-retry' },
             { text: 'Proxy Mode', link: '/guide/proxy-mode' },
@@ -48,6 +50,26 @@ export default defineConfig({
             { text: 'Test Lifecycle', link: '/guide/test-lifecycle' },
             { text: 'CLI', link: '/guide/cli' },
             { text: 'Reporting', link: '/guide/reporting' },
+            { text: 'Kafka Broker for Tests', link: '/guides/kafka-test-broker' },
+            { text: 'Limits', link: '/guide/limits' },
+          ]
+        }
+      ],
+      '/guides/': [
+        {
+          text: 'Guide',
+          items: [
+            { text: 'Kafka Broker for Tests', link: '/guides/kafka-test-broker' },
+          ]
+        }
+      ],
+      '/migration/': [
+        {
+          text: 'Migration',
+          items: [
+            { text: 'To 0.9', link: '/migration/0.9' },
+            { text: 'gRPC Message Shape', link: '/migration/grpc-message-shape' },
+            { text: 'Subscriber per Test Case', link: '/migration/subscriber-per-test-case' },
           ]
         }
       ],
@@ -56,6 +78,7 @@ export default defineConfig({
           text: 'Core',
           items: [
             { text: 'testurio', link: '/api/core' },
+            { text: 'Errors and Warnings', link: '/api/errors' },
           ]
         },
         {

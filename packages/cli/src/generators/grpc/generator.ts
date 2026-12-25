@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { GrpcSource } from "../../config/schema.js";
+import { inputError } from "../../errors.js";
 import type { GeneratedFile, Generator, GeneratorContext } from "../types.js";
 import { emitGrpcSchema } from "./emitter.js";
 import { parseProtoFile } from "./proto-parser.js";
@@ -20,7 +21,7 @@ export class GrpcGenerator implements Generator<GrpcSource> {
 		for (const input of inputs) {
 			const inputPath = path.resolve(context.rootDir, input);
 			if (!existsSync(inputPath)) {
-				throw new Error(`Proto file not found: ${inputPath}\n  Check the 'input' path in your config.`);
+				throw inputError(input, "file not found");
 			}
 		}
 

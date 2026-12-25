@@ -14,12 +14,12 @@
  * and is explicitly deferred (see design.md → "Surfacing teardown rejections
  * as failures"). The follow-up task 038-sync-client-request-response-pairing
  * will revisit the broader contract.
- *
- * Port range: 36xxx (matches task index 036, per CLAUDE.md port allocation).
  */
 
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import type { Component } from "testurio/internal";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // =============================================================================
 // Type Definitions
@@ -32,19 +32,18 @@ interface OrphanService {
 	};
 }
 
-// Port counter for this test file (36xxx range — see CLAUDE.md).
-let portCounter = 36000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // =============================================================================
 // Tests
 // =============================================================================
 
+/** Test cases to which the errors outside of the steps belong */
+function errorOwners(client: Pick<Component, "getUnhandledErrorEntries">): Array<string | undefined> {
+	return [...new Set(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId))];
+}
+
 describe("Sync Client — orphan request rejection (task 036)", () => {
 	it("Test A: fire-and-forget request whose rejection arrives during scenario teardown is surfaced via getUnhandledErrors", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<OrphanService>(),
@@ -84,11 +83,12 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		// Node `unhandledRejection` instead.
 		const errors = client.getUnhandledErrors();
 		expect(errors.length).toBeGreaterThanOrEqual(1);
-		expect(errors[0]).toBeInstanceOf(Error);
+		expect(errors[0]).toMatchObject({ code: "ERR_REQUEST_FAILED" });
+		expect(errorOwners(client)).toEqual([tc.testCaseId]);
 	}, 15_000);
 
 	it("Test B: fire-and-forget happy-path request preserves result.passed === true", async () => {
-		const port = getNextPort();
+		const port = await getFreePort();
 
 		const server = new Server("mock", {
 			protocol: new HttpProtocol<OrphanService>(),
@@ -119,15 +119,9 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 
 		const result = await scenario.run(tc);
 
-		// Sanity: the fallback .catch must not change happy-path observable
-		// semantics. Note: `getUnhandledErrors().length === 0` is NOT asserted
-		// because the fire-and-forget fetch is still mid-flight (response body
-		// parsing / socket close) when the scenario tears down the server, so
-		// the fallback .catch correctly captures that orphan rejection. This is
-		// the same race that the original failing test exhibits — by design,
-		// surfacing teardown rejections as test failures is deferred (see
-		// design.md → "Surfacing teardown rejections as failures").
 		expect(result.passed, result.error).toBe(true);
+		// The test case waits for its request before the components stop
+		expect(client.getUnhandledErrors()).toEqual([]);
 	}, 15_000);
 
 	it("Test C: request WITH onResponse — when the request rejects, the step failure surfaces via rejectHook (no duplicate failure from the fallback .catch)", async () => {
@@ -138,7 +132,7 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		// drain in `TestScenario.executeTestCase` does not double-fail an
 		// already-failing test (`result.passed && unhandledErrors.length > 0`
 		// gate).
-		const port = getNextPort(); // unused — nothing listens here
+		const port = await getFreePort(); // unused — nothing listens here
 
 		const client = new Client("api", {
 			protocol: new HttpProtocol<OrphanService>(),
@@ -165,5 +159,7 @@ describe("Sync Client — orphan request rejection (task 036)", () => {
 		// `.catch` observe the same rejection.
 		expect(result.testCases).toHaveLength(1);
 		expect(result.testCases[0].failedSteps).toBe(1);
+		expect(result.testCases[0].failure?.code).toBe("ERR_REQUEST_FAILED");
+		for (const owner of errorOwners(client)) expect(owner).toBe(tc.testCaseId);
 	}, 15_000);
 });

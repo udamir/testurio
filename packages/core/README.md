@@ -19,6 +19,7 @@ A declarative E2E/integration testing framework for distributed systems with mul
 - **Flow Testing** - Test complete request flows through your distributed system
 - **Expected Disconnects** - State why a server ends a connection, for example the gRPC status of a stream
 - **Flexible Mocking** - Mock responses, add delays, drop messages, or proxy through
+- **Clear Failures** - Every error has a [code](https://udamir.github.io/testurio/api/errors) and says what arrived instead; warnings name mocks that were never used
 - **Schema Generation CLI** - Auto-generate Zod schemas and service interfaces from OpenAPI and `.proto` files
 
 ## Installation
@@ -30,48 +31,49 @@ npm install testurio --save-dev
 ## Quick Start
 
 ```typescript
-import { TestScenario, testCase, Client, Server, HttpProtocol, expect } from 'testurio';
+import { Client, expect, HttpProtocol, Server, TestScenario, testCase } from 'testurio';
 
-// Define components with protocol
-const httpClient = new Client('client', {
-  protocol: new HttpProtocol(),
-  targetAddress: { host: 'localhost', port: 3000 },
-});
+// Describe the API once: requests, responses and mocks are checked against it
+interface UserApi {
+  getUser: {
+    request: { method: 'GET'; path: '/users/{id}' };
+    response: { code: 200; body: { id: number; name: string } };
+  };
+}
 
-const httpServer = new Server('mock', {
-  protocol: new HttpProtocol(),
+const server = new Server('backend', {
+  protocol: new HttpProtocol<UserApi>(),
   listenAddress: { host: 'localhost', port: 3000 },
 });
 
-// Create scenario
-const scenario = new TestScenario({ name: 'User API Test' });
-
-// Write test cases
-const tc = testCase('Get user by ID', (test) => {
-  const client = test.use(httpClient);
-  const mock = test.use(httpServer);
-
-  client.request('getUsers', { method: 'GET', path: '/users' });
-
-  mock
-    .onRequest('getUsers', { method: 'GET', path: '/users' })
-    .mockResponse(() => ({
-      code: 200,
-      body: [{ id: 1, name: 'Alice', email: 'alice@example.com' }],
-    }));
-
-  client
-    .onResponse('getUsers')
-    .assert((res) => {
-      // Testurio-native `expect()` — zero dependency on vitest/jest/chai.
-      // Predicate returning `undefined` passes (no `return true;` needed).
-      expect(res.code).toBe(200);
-      expect(res.body).toMatchObject([{ id: 1, name: 'Alice' }]);
-    });
+const client = new Client('api', {
+  protocol: new HttpProtocol<UserApi>(),
+  targetAddress: { host: 'localhost', port: 3000 },
 });
 
-// Run the test
-const result = await scenario.run(tc);
+const scenario = new TestScenario({
+  name: 'User API',
+  components: [server, client],
+});
+
+// Steps are written in the order of the message flow
+const getUser = testCase('Get user by ID', (test) => {
+  const api = test.use(client);
+  const mock = test.use(server);
+
+  api.request('getUser', { method: 'GET', path: '/users/1' });
+
+  mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).mockResponse((req) => ({
+    code: 200,
+    body: { id: Number(req.params.id), name: 'Alice' },
+  }));
+
+  api.onResponse('getUser').assert('Alice is returned', (res) => {
+    expect(res.body).toEqual({ id: 1, name: 'Alice' });
+  });
+});
+
+const result = await scenario.run(getUser);
 console.log(result.passed); // true
 ```
 
@@ -90,6 +92,7 @@ console.log(result.passed); // true
 | [`@testurio/adapter-mongo`](https://www.npmjs.com/package/@testurio/adapter-mongo)           | MongoDB adapter                      |
 | [`@testurio/adapter-clickhouse`](https://www.npmjs.com/package/@testurio/adapter-clickhouse) | ClickHouse adapter (HTTP)            |
 | [`@testurio/reporter-allure`](https://www.npmjs.com/package/@testurio/reporter-allure)       | Allure reporter                      |
+| [`@testurio/codec-protobuf`](https://www.npmjs.com/package/@testurio/codec-protobuf)         | Protobuf codec for message queues    |
 | [`@testurio/cli`](https://www.npmjs.com/package/@testurio/cli)                               | CLI for schema generation            |
 
 ## Roadmap

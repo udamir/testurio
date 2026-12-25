@@ -4,8 +4,9 @@
  * Tests for the new three-phase execution model TestScenario.
  */
 
-import type { Component, ITestCaseContext, Step, TestScenarioConfig } from "testurio";
+import type { TestScenarioConfig } from "testurio";
 import { scenario, TestScenario, testCase } from "testurio";
+import type { Component, ITestCaseContext, Step } from "testurio/internal";
 import { describe, expect, it, vi } from "vitest";
 
 /**
@@ -113,17 +114,6 @@ describe("TestScenario", () => {
 	describe("constructor", () => {
 		it("should create a scenario with config", () => {
 			const testScenario = new TestScenario(createConfig());
-
-			expect(testScenario).toBeInstanceOf(TestScenario);
-		});
-
-		it("should accept config with recording option", () => {
-			const configWithRecording = {
-				...createConfig(),
-				recording: true,
-			};
-
-			const testScenario = new TestScenario(configWithRecording);
 
 			expect(testScenario).toBeInstanceOf(TestScenario);
 		});

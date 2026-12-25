@@ -1,27 +1,10 @@
+import { commentText, propertyKey, quote } from "../../utils/code.js";
+import { GrpcNames, isUnary, type StreamDirection } from "./names.js";
 import type { ParsedEnum, ParsedField, ParsedMessage, ParsedMethod, ParsedService } from "./proto-parser.js";
 
-/** Well-known Google protobuf types → Zod schema code */
-const WELL_KNOWN_TYPES: Record<string, string> = {
-	"google.protobuf.Timestamp": "z.string().datetime()",
-	"google.protobuf.Duration": "z.string()",
-	"google.protobuf.StringValue": "z.string().optional()",
-	"google.protobuf.Int32Value": "z.number().int().optional()",
-	"google.protobuf.UInt32Value": "z.number().int().nonnegative().optional()",
-	"google.protobuf.Int64Value": "z.number().optional()",
-	"google.protobuf.UInt64Value": "z.number().optional()",
-	"google.protobuf.FloatValue": "z.number().optional()",
-	"google.protobuf.DoubleValue": "z.number().optional()",
-	"google.protobuf.BoolValue": "z.boolean().optional()",
-	"google.protobuf.BytesValue": "z.instanceof(Uint8Array).optional()",
-	"google.protobuf.Empty": "z.object({})",
-	"google.protobuf.Struct": "z.record(z.unknown())",
-	"google.protobuf.Value": "z.unknown()",
-	"google.protobuf.ListValue": "z.array(z.unknown())",
-	"google.protobuf.Any": "z.object({ typeUrl: z.string(), value: z.instanceof(Uint8Array) })",
-};
-
 /**
- * Map proto scalar type to Zod schema string.
+ * Map proto scalar type to Zod schema string. The types are what `@grpc/proto-loader` delivers with
+ * the options of the gRPC protocols: 64-bit integers are strings, bytes are a Buffer.
  */
 function scalarToZod(type: string): string {
 	switch (type) {
@@ -40,55 +23,25 @@ function scalarToZod(type: string): string {
 		case "sfixed64":
 		case "uint64":
 		case "fixed64":
-			return "z.number()";
+			return "z.string()";
 		case "bool":
 			return "z.boolean()";
 		case "string":
 			return "z.string()";
 		case "bytes":
-			return "z.instanceof(Uint8Array)";
+			return "z.instanceof(Buffer)";
 		default:
 			return "z.unknown()";
 	}
 }
 
-const SCALAR_TYPES = new Set([
-	"double",
-	"float",
-	"int32",
-	"int64",
-	"uint32",
-	"uint64",
-	"sint32",
-	"sint64",
-	"fixed32",
-	"fixed64",
-	"sfixed32",
-	"sfixed64",
-	"bool",
-	"string",
-	"bytes",
-]);
-
-function isScalar(type: string): boolean {
-	return SCALAR_TYPES.has(type);
-}
-
-function toCamelCase(name: string): string {
-	return name.charAt(0).toLowerCase() + name.slice(1);
-}
-
-function toSchemaName(messageName: string): string {
-	// Extract just the type name (no package)
-	const parts = messageName.split(".");
-	const simpleName = parts[parts.length - 1];
-	return `${toCamelCase(simpleName)}Schema`;
-}
-
-function toEnumSchemaName(enumName: string): string {
-	const parts = enumName.split(".");
-	const simpleName = parts[parts.length - 1];
-	return `${toCamelCase(simpleName)}Schema`;
+/** What the functions below need to turn a type of a field into a schema */
+interface EmitContext {
+	names: GrpcNames;
+	messages: Map<string, ParsedMessage>;
+	enums: Map<string, ParsedEnum>;
+	/** Messages whose constant is declared already. The others are referenced in a getter. */
+	declared: Set<string>;
 }
 
 export interface EmitResult {
@@ -117,35 +70,25 @@ export function emitGrpcSchema(
 	enums: Map<string, ParsedEnum>,
 	protoSource: string
 ): EmitResult {
-	const emittedSchema = new Set<string>();
+	const names = new GrpcNames(services, messages, enums, protoSource);
+	const context: EmitContext = { names, messages, enums, declared: new Set() };
+	const protoPath = commentText(quote(protoSource));
 	const schemaLines: string[] = [];
 	const enumLines: string[] = [];
 
 	// Emit enums
-	for (const [, enumDef] of enums) {
-		const schemaName = toEnumSchemaName(enumDef.fullName);
-		if (emittedSchema.has(schemaName)) continue;
-		emittedSchema.add(schemaName);
-
-		const values = enumDef.values.map((v) => `'${v}'`).join(", ");
-		enumLines.push(`export const ${schemaName} = z.enum([${values}]);`);
-		enumLines.push(`export type ${enumDef.name} = z.infer<typeof ${schemaName}>;`);
+	for (const { fullName, values } of enums.values()) {
+		const schemaName = names.schema(fullName);
+		enumLines.push(`export const ${schemaName} = z.enum([${values.map(quote).join(", ")}]);`);
+		enumLines.push(`export type ${names.enumType(fullName)} = z.infer<typeof ${schemaName}>;`);
 		enumLines.push("");
 	}
 
 	// Emit message schemas in dependency order
-	const emitOrder = resolveDependencyOrder(messages, enums);
-	for (const msgName of emitOrder) {
-		const msg = messages.get(msgName);
-		if (!msg) continue;
-
-		const schemaName = toSchemaName(msg.fullName);
-		if (emittedSchema.has(schemaName)) continue;
-		emittedSchema.add(schemaName);
-
-		const code = emitMessageSchema(msg, messages, enums);
-		schemaLines.push(`export const ${schemaName} = ${code};`);
+	for (const msg of resolveDependencyOrder(messages)) {
+		schemaLines.push(`export const ${names.schema(msg.fullName)} = ${emitMessageSchema(msg, context)};`);
 		schemaLines.push("");
+		context.declared.add(msg.fullName);
 	}
 
 	// Emit metadata schemas
@@ -153,8 +96,8 @@ export function emitGrpcSchema(
 	for (const svc of services) {
 		for (const method of svc.methods) {
 			if (method.requiredHeaders.length > 0) {
-				const schemaName = `${toCamelCase(method.name)}MetadataSchema`;
-				const fields = method.requiredHeaders.map((h) => `  '${h}': z.string(),`).join("\n");
+				const schemaName = names.metadataSchema(svc, method);
+				const fields = method.requiredHeaders.map((h) => `  ${quote(h)}: z.string(),`).join("\n");
 				metadataLines.push(`export const ${schemaName} = z.object({\n${fields}\n});`);
 				metadataLines.push("");
 			}
@@ -163,35 +106,16 @@ export function emitGrpcSchema(
 
 	// Emit streaming envelope+variant schemas
 	const streamLines: string[] = [];
-	const streamMethodData: Array<{
-		service: ParsedService;
-		method: ParsedMethod;
-		clientEntries: Array<{ key: string; schemaName: string }>;
-		serverEntries: Array<{ key: string; schemaName: string }>;
-	}> = [];
+	const variants = new StreamVariants(context, streamLines);
+	const streamEntries = new Map<ParsedMethod, StreamEntries>();
 
 	for (const svc of services) {
 		for (const method of svc.methods) {
-			if (!method.requestStreaming && !method.responseStreaming) continue;
-
-			const clientEntries: Array<{ key: string; schemaName: string }> = [];
-			const serverEntries: Array<{ key: string; schemaName: string }> = [];
-
-			if (method.requestStreaming) {
-				const reqMsg = messages.get(method.requestType);
-				if (reqMsg) {
-					emitStreamVariantSchema(reqMsg, "Client", messages, enums, streamLines, clientEntries);
-				}
-			}
-
-			if (method.responseStreaming) {
-				const resMsg = messages.get(method.responseType);
-				if (resMsg) {
-					emitStreamVariantSchema(resMsg, "Server", messages, enums, streamLines, serverEntries);
-				}
-			}
-
-			streamMethodData.push({ service: svc, method, clientEntries, serverEntries });
+			if (isUnary(method)) continue;
+			streamEntries.set(method, {
+				client: method.requestStreaming ? variants.entriesOf(method.requestType, "Client") : [],
+				server: method.responseStreaming ? variants.entriesOf(method.responseType, "Server") : [],
+			});
 		}
 	}
 
@@ -200,19 +124,19 @@ export function emitGrpcSchema(
 	const typeHelperLines: string[] = [];
 
 	for (const svc of services) {
-		const unaryMethods = svc.methods.filter((m) => !m.requestStreaming && !m.responseStreaming);
-		const streamMethods = svc.methods.filter((m) => m.requestStreaming || m.responseStreaming);
+		const unaryMethods = svc.methods.filter(isUnary);
+		const streamMethods = svc.methods.filter((m) => !isUnary(m));
 
 		// Unary service interface
 		if (unaryMethods.length > 0) {
+			const { schema: unarySchemaRef, type: unaryType, methodType } = names.service(svc, "unary");
 			const entries: string[] = [];
 			for (const method of unaryMethods) {
-				const reqSchema = toSchemaName(method.requestType);
-				const resSchema = toSchemaName(method.responseType);
-				const metadataSchema =
-					method.requiredHeaders.length > 0 ? `${toCamelCase(method.name)}MetadataSchema` : undefined;
+				const reqSchema = names.schema(method.requestType);
+				const resSchema = names.schema(method.responseType);
+				const metadataSchema = method.requiredHeaders.length > 0 ? names.metadataSchema(svc, method) : undefined;
 
-				let entry = `  ${method.name}: {\n    request: z.infer<typeof ${reqSchema}>;\n    response: z.infer<typeof ${resSchema}>;`;
+				let entry = `  ${propertyKey(method.name)}: {\n    request: { payload: z.infer<typeof ${reqSchema}> };\n    response: { payload: z.infer<typeof ${resSchema}> };`;
 				if (metadataSchema) {
 					entry += `\n    metadata: z.infer<typeof ${metadataSchema}>;`;
 				}
@@ -220,14 +144,13 @@ export function emitGrpcSchema(
 				entries.push(entry);
 			}
 
-			const unarySchemaRef = `${toCamelCase(svc.name)}Schema`;
 			interfaceLines.push(`/**`);
 			interfaceLines.push(` * Schema-first (recommended, requires runtime validation support):`);
-			interfaceLines.push(` *   new GrpcUnaryProtocol({ protoPath: '${protoSource}', schema: ${unarySchemaRef} })`);
+			interfaceLines.push(` *   new GrpcUnaryProtocol({ protoPath: ${protoPath}, schema: ${unarySchemaRef} })`);
 			interfaceLines.push(` *`);
 			interfaceLines.push(` * Current usage (explicit generic, no runtime validation):`);
 			interfaceLines.push(
-				` *   new GrpcUnaryProtocol<${svc.name}>({ protoPath: '${protoSource}', serviceName: '${svc.fullName}' })`
+				` *   new GrpcUnaryProtocol<${unaryType}>({ protoPath: ${protoPath}, serviceName: '${svc.fullName}' })`
 			);
 			if (unaryMethods.some((m) => m.requiredHeaders.length > 0)) {
 				interfaceLines.push(` *`);
@@ -235,31 +158,31 @@ export function emitGrpcSchema(
 				interfaceLines.push(` * and provides type hints for runtime metadata usage.`);
 			}
 			interfaceLines.push(` */`);
-			interfaceLines.push(`export interface ${svc.name} {`);
+			interfaceLines.push(`export interface ${unaryType} {`);
 			interfaceLines.push(entries.join("\n"));
 			interfaceLines.push("}");
 			interfaceLines.push("");
 
-			typeHelperLines.push(`export type ${svc.name}Method = keyof ${svc.name};`);
+			typeHelperLines.push(`export type ${methodType} = keyof ${unaryType};`);
 		}
 
 		// Stream service interface
 		if (streamMethods.length > 0) {
-			const streamSvcName = unaryMethods.length > 0 ? `${svc.name}Streams` : svc.name;
+			const { schema: streamSchemaRef, type: streamSvcName, methodType } = names.service(svc, "streams");
 
 			const entries: string[] = [];
 			for (const method of streamMethods) {
-				const data = streamMethodData.find((d) => d.service.name === svc.name && d.method.name === method.name);
+				const data = streamEntries.get(method);
 				if (!data) continue;
 
-				const clientFields = data.clientEntries
-					.map((e) => `      ${e.key}: z.infer<typeof ${e.schemaName}>;`)
+				const clientFields = data.client
+					.map((e) => `      ${propertyKey(e.key)}: z.infer<typeof ${e.schemaName}>;`)
 					.join("\n");
-				const serverFields = data.serverEntries
-					.map((e) => `      ${e.key}: z.infer<typeof ${e.schemaName}>;`)
+				const serverFields = data.server
+					.map((e) => `      ${propertyKey(e.key)}: z.infer<typeof ${e.schemaName}>;`)
 					.join("\n");
 
-				entries.push(`  ${method.name}: {`);
+				entries.push(`  ${propertyKey(method.name)}: {`);
 				if (clientFields) {
 					entries.push(`    clientMessages: {\n${clientFields}\n    };`);
 				}
@@ -269,12 +192,10 @@ export function emitGrpcSchema(
 				entries.push(`  };`);
 			}
 
-			const streamSchemaRef =
-				unaryMethods.length > 0 ? `${toCamelCase(svc.name)}StreamsSchema` : `${toCamelCase(svc.name)}Schema`;
 			interfaceLines.push(`/**`);
 			interfaceLines.push(` * Schema-first (recommended, requires runtime validation support):`);
 			interfaceLines.push(` *   new GrpcStreamProtocol({`);
-			interfaceLines.push(` *     protoPath: '${protoSource}',`);
+			interfaceLines.push(` *     protoPath: ${protoPath},`);
 			interfaceLines.push(` *     schema: ${streamSchemaRef}.MethodName,`);
 			interfaceLines.push(` *     serviceName: '${svc.fullName}',`);
 			interfaceLines.push(` *     methodName: 'MethodName',`);
@@ -282,7 +203,7 @@ export function emitGrpcSchema(
 			interfaceLines.push(` *`);
 			interfaceLines.push(` * Current usage (explicit generic, no runtime validation):`);
 			interfaceLines.push(` *   new GrpcStreamProtocol<${streamSvcName}['MethodName']>({`);
-			interfaceLines.push(` *     protoPath: '${protoSource}',`);
+			interfaceLines.push(` *     protoPath: ${protoPath},`);
 			interfaceLines.push(` *     serviceName: '${svc.fullName}',`);
 			interfaceLines.push(` *     methodName: 'MethodName',`);
 			interfaceLines.push(` *   })`);
@@ -292,7 +213,7 @@ export function emitGrpcSchema(
 			interfaceLines.push("}");
 			interfaceLines.push("");
 
-			typeHelperLines.push(`export type ${streamSvcName}Method = keyof ${streamSvcName};`);
+			typeHelperLines.push(`export type ${methodType} = keyof ${streamSvcName};`);
 		}
 	}
 
@@ -300,31 +221,28 @@ export function emitGrpcSchema(
 	const protocolSchemaLines: string[] = [];
 
 	for (const svc of services) {
-		const unaryMethods = svc.methods.filter((m) => !m.requestStreaming && !m.responseStreaming);
-		const streamMethods = svc.methods.filter((m) => m.requestStreaming || m.responseStreaming);
-
-		const svcVarBase = toCamelCase(svc.name);
+		const unaryMethods = svc.methods.filter(isUnary);
+		const streamMethods = svc.methods.filter((m) => !isUnary(m));
 
 		// Unary protocol schema
 		// TODO(task-3): add 'satisfies SyncSchemaInput' and import from 'testurio'
 		if (unaryMethods.length > 0) {
-			const unarySchemaName = `${svcVarBase}Schema`;
+			const { schema: unarySchemaName, type: unaryType } = names.service(svc, "unary");
 			const unaryEntries: string[] = [];
 
 			for (const method of unaryMethods) {
-				const reqSchema = toSchemaName(method.requestType);
-				const metaSchemaName =
-					method.requiredHeaders.length > 0 ? `${toCamelCase(method.name)}MetadataSchema` : undefined;
+				const reqSchema = names.schema(method.requestType);
+				const metaSchemaName = method.requiredHeaders.length > 0 ? names.metadataSchema(svc, method) : undefined;
 
 				const reqFields: string[] = [`      payload: ${reqSchema},`];
 				if (metaSchemaName) {
 					reqFields.push(`      metadata: ${metaSchemaName}.optional(),`);
 				}
 
-				const resSchema = toSchemaName(method.responseType);
+				const resSchema = names.schema(method.responseType);
 
 				unaryEntries.push(
-					`  ${method.name}: {\n    request: z.object({\n${reqFields.join("\n")}\n    }),\n    response: z.object({\n      payload: ${resSchema},\n    }),\n  }`
+					`  ${propertyKey(method.name)}: {\n    request: z.object({\n${reqFields.join("\n")}\n    }),\n    response: z.object({\n      payload: ${resSchema},\n    }),\n  }`
 				);
 			}
 
@@ -332,13 +250,11 @@ export function emitGrpcSchema(
 			protocolSchemaLines.push(` * Protocol schema bridge for schema-first usage.`);
 			protocolSchemaLines.push(` *`);
 			protocolSchemaLines.push(` * Schema-first (recommended, requires runtime validation support):`);
-			protocolSchemaLines.push(
-				` *   new GrpcUnaryProtocol({ protoPath: '${protoSource}', schema: ${unarySchemaName} })`
-			);
+			protocolSchemaLines.push(` *   new GrpcUnaryProtocol({ protoPath: ${protoPath}, schema: ${unarySchemaName} })`);
 			protocolSchemaLines.push(` *`);
 			protocolSchemaLines.push(` * Current usage (explicit generic, no runtime validation):`);
 			protocolSchemaLines.push(
-				` *   new GrpcUnaryProtocol<${svc.name}>({ protoPath: '${protoSource}', serviceName: '${svc.fullName}' })`
+				` *   new GrpcUnaryProtocol<${unaryType}>({ protoPath: ${protoPath}, serviceName: '${svc.fullName}' })`
 			);
 			protocolSchemaLines.push(` */`);
 			protocolSchemaLines.push(`export const ${unarySchemaName} = {\n${unaryEntries.join(",\n")},\n};`);
@@ -348,27 +264,27 @@ export function emitGrpcSchema(
 		// Streaming protocol schema
 		// TODO(task-3): add 'satisfies AsyncSchemaInput' and import from 'testurio'
 		if (streamMethods.length > 0) {
-			const streamSchemaName = unaryMethods.length > 0 ? `${svcVarBase}StreamsSchema` : `${svcVarBase}Schema`;
+			const { schema: streamSchemaName, type: streamSvcTypeName } = names.service(svc, "streams");
 
-			const streamEntries: string[] = [];
+			const methodEntries: string[] = [];
 
 			for (const method of streamMethods) {
-				const data = streamMethodData.find((d) => d.service.name === svc.name && d.method.name === method.name);
+				const data = streamEntries.get(method);
 				if (!data) continue;
 
 				const methodParts: string[] = [];
 
-				if (data.clientEntries.length > 0) {
-					const clientFields = data.clientEntries.map((e) => `      ${e.key}: ${e.schemaName},`).join("\n");
+				if (data.client.length > 0) {
+					const clientFields = data.client.map((e) => `      ${propertyKey(e.key)}: ${e.schemaName},`).join("\n");
 					methodParts.push(`    clientMessages: {\n${clientFields}\n    },`);
 				}
 
-				if (data.serverEntries.length > 0) {
-					const serverFields = data.serverEntries.map((e) => `      ${e.key}: ${e.schemaName},`).join("\n");
+				if (data.server.length > 0) {
+					const serverFields = data.server.map((e) => `      ${propertyKey(e.key)}: ${e.schemaName},`).join("\n");
 					methodParts.push(`    serverMessages: {\n${serverFields}\n    },`);
 				}
 
-				streamEntries.push(`  ${method.name}: {\n${methodParts.join("\n")}\n  }`);
+				methodEntries.push(`  ${propertyKey(method.name)}: {\n${methodParts.join("\n")}\n  }`);
 			}
 
 			protocolSchemaLines.push(`/**`);
@@ -376,21 +292,20 @@ export function emitGrpcSchema(
 			protocolSchemaLines.push(` *`);
 			protocolSchemaLines.push(` * Schema-first (recommended, requires runtime validation support):`);
 			protocolSchemaLines.push(` *   new GrpcStreamProtocol({`);
-			protocolSchemaLines.push(` *     protoPath: '${protoSource}',`);
+			protocolSchemaLines.push(` *     protoPath: ${protoPath},`);
 			protocolSchemaLines.push(` *     schema: ${streamSchemaName}.MethodName,`);
 			protocolSchemaLines.push(` *     serviceName: '${svc.fullName}',`);
 			protocolSchemaLines.push(` *     methodName: 'MethodName',`);
 			protocolSchemaLines.push(` *   })`);
 			protocolSchemaLines.push(` *`);
-			const streamSvcTypeName = unaryMethods.length > 0 ? `${svc.name}Streams` : svc.name;
 			protocolSchemaLines.push(` * Current usage (explicit generic, no runtime validation):`);
 			protocolSchemaLines.push(` *   new GrpcStreamProtocol<${streamSvcTypeName}['MethodName']>({`);
-			protocolSchemaLines.push(` *     protoPath: '${protoSource}',`);
+			protocolSchemaLines.push(` *     protoPath: ${protoPath},`);
 			protocolSchemaLines.push(` *     serviceName: '${svc.fullName}',`);
 			protocolSchemaLines.push(` *     methodName: 'MethodName',`);
 			protocolSchemaLines.push(` *   })`);
 			protocolSchemaLines.push(` */`);
-			protocolSchemaLines.push(`export const ${streamSchemaName} = {\n${streamEntries.join(",\n")},\n};`);
+			protocolSchemaLines.push(`export const ${streamSchemaName} = {\n${methodEntries.join(",\n")},\n};`);
 			protocolSchemaLines.push("");
 		}
 	}
@@ -406,191 +321,133 @@ export function emitGrpcSchema(
 	};
 }
 
-/**
- * Emit Zod schema for a message type.
- */
-function emitMessageSchema(
-	msg: ParsedMessage,
-	messages: Map<string, ParsedMessage>,
-	enums: Map<string, ParsedEnum>
-): string {
-	const fieldEntries: string[] = [];
-
-	// Collect oneof field names
-	const oneofFieldNames = new Set<string>();
-	for (const oneof of msg.oneofs) {
-		for (const name of oneof.fields) {
-			oneofFieldNames.add(name);
-		}
-	}
-
-	// Emit regular fields (non-oneof)
-	for (const field of msg.fields) {
-		if (oneofFieldNames.has(field.name)) continue;
-
-		const zodType = fieldToZod(field, messages, enums);
-		const optional = field.optional ? ".optional()" : "";
-		fieldEntries.push(`  ${field.name}: ${zodType}${optional},`);
-	}
-
-	// Emit oneof as union
-	for (const oneof of msg.oneofs) {
-		const variants: string[] = [];
-		for (const fieldName of oneof.fields) {
-			const field = msg.fields.find((f) => f.name === fieldName);
-			if (!field) continue;
-			const zodType = fieldToZod(field, messages, enums);
-			variants.push(`z.object({ ${fieldName}: ${zodType} })`);
-		}
-
-		if (variants.length === 1) {
-			// Single variant — just add the field directly
-			const fieldName = oneof.fields[0];
-			const field = msg.fields.find((f) => f.name === fieldName);
-			if (field) {
-				const zodType = fieldToZod(field, messages, enums);
-				fieldEntries.push(`  ${fieldName}: ${zodType}.optional(),`);
-			}
-		} else if (variants.length > 1) {
-			// Multiple variants — use z.union with partial schemas
-			// In proto3, oneof fields are optional — only one can be set
-			for (const fieldName of oneof.fields) {
-				const field = msg.fields.find((f) => f.name === fieldName);
-				if (!field) continue;
-				const zodType = fieldToZod(field, messages, enums);
-				fieldEntries.push(`  ${fieldName}: ${zodType}.optional(),`);
-			}
-		}
-	}
-
-	return `z.object({\n${fieldEntries.join("\n")}\n})`;
-}
-
-function fieldToZod(field: ParsedField, messages: Map<string, ParsedMessage>, enums: Map<string, ParsedEnum>): string {
-	if (field.map) {
-		const keyZod = scalarToZod(field.mapKeyType ?? "string");
-		const valueZod = typeRefToZod(field.type, messages, enums);
-		return `z.record(${keyZod}, ${valueZod})`;
-	}
-
-	const baseType = typeRefToZod(field.type, messages, enums);
-
-	if (field.repeated) {
-		return `z.array(${baseType})`;
-	}
-
-	return baseType;
-}
-
-function typeRefToZod(type: string, messages: Map<string, ParsedMessage>, enums: Map<string, ParsedEnum>): string {
-	// Check well-known types
-	if (WELL_KNOWN_TYPES[type]) {
-		return WELL_KNOWN_TYPES[type];
-	}
-
-	// Check scalar
-	if (isScalar(type)) {
-		return scalarToZod(type);
-	}
-
-	// Check enum
-	if (enums.has(type)) {
-		return toEnumSchemaName(type);
-	}
-
-	// Check message reference
-	if (messages.has(type)) {
-		return toSchemaName(type);
-	}
-
-	return "z.unknown()";
+interface FieldSchema {
+	/** Zod schema code */
+	code: string;
+	/** Its type, for a getter that refers to a message of a cycle */
+	type: string;
 }
 
 /**
- * Emit streaming envelope+variant schemas for a stream message.
+ * Emit Zod schema for a message type. The fields of a oneof are optional: the runtime delivers only
+ * the one that is set.
  */
-function emitStreamVariantSchema(
-	msg: ParsedMessage,
-	direction: "Client" | "Server",
-	messages: Map<string, ParsedMessage>,
-	enums: Map<string, ParsedEnum>,
-	lines: string[],
-	entries: Array<{ key: string; schemaName: string }>
-): void {
-	if (msg.oneofs.length === 0) {
-		// No oneof — single message type, use message type name as key
-		const schemaName = toSchemaName(msg.fullName);
-		entries.push({ key: msg.name, schemaName });
-		return;
+function emitMessageSchema(msg: ParsedMessage, context: EmitContext): string {
+	const oneofFields = new Set(msg.oneofs.flatMap((oneof) => oneof.fields));
+	const regular = msg.fields.filter((field) => !oneofFields.has(field.name));
+	const fields = [
+		...regular.map((field) => emitField(field, fieldToZod(field, context), context)),
+		...msg.fields
+			.filter((field) => oneofFields.has(field.name))
+			.map((field) => emitField(field, optional(valueToZod(field, context)), context)),
+	];
+	return `z.object({\n${fields.join("\n")}\n})`;
+}
+
+function emitField(field: ParsedField, { code, type }: FieldSchema, { messages, declared }: EmitContext): string {
+	const key = propertyKey(field.name);
+	const isForwardReference = messages.has(field.type) && !declared.has(field.type);
+	// Zod reads a getter when the schema is used, and TypeScript needs the type to follow a cycle
+	return isForwardReference ? `  get ${key}(): ${type} {\n    return ${code};\n  },` : `  ${key}: ${code},`;
+}
+
+function optional({ code, type }: FieldSchema): FieldSchema {
+	return { code: `${code}.optional()`, type: `z.ZodOptional<${type}>` };
+}
+
+function fieldToZod(field: ParsedField, context: EmitContext): FieldSchema {
+	const value = valueToZod(field, context);
+	if (field.optional) return optional(value);
+
+	const isMessage = context.messages.has(field.type) && !field.map && !field.repeated && field.rule !== "required";
+	// A message that is not set can be left out when it is sent and arrives as null
+	return isMessage ? { code: `${value.code}.nullish()`, type: `z.ZodOptional<z.ZodNullable<${value.type}>>` } : value;
+}
+
+function valueToZod(field: ParsedField, context: EmitContext): FieldSchema {
+	const { code, type } = typeRefToZod(field.type, context);
+	// The keys of an object are strings, whatever the key type of the map is
+	if (field.map) return { code: `z.record(z.string(), ${code})`, type: `z.ZodRecord<z.ZodString, ${type}>` };
+	if (field.repeated) return { code: `z.array(${code})`, type: `z.ZodArray<${type}>` };
+	return { code, type };
+}
+
+function typeRefToZod(type: string, { names, messages, enums }: EmitContext): FieldSchema {
+	const code = messages.has(type) || enums.has(type) ? names.schema(type) : scalarToZod(type);
+	return { code, type: `typeof ${code}` };
+}
+
+interface StreamEntry {
+	/** Message type of the protocol */
+	key: string;
+	schemaName: string;
+}
+
+interface StreamEntries {
+	client: StreamEntry[];
+	server: StreamEntry[];
+}
+
+/**
+ * Emits envelope+variant schemas of stream messages. Methods with the same message share them.
+ */
+class StreamVariants {
+	private readonly entries = new Map<string, StreamEntry[]>();
+
+	constructor(
+		private readonly context: EmitContext,
+		private readonly lines: string[]
+	) {}
+
+	entriesOf(messageType: string, direction: StreamDirection): StreamEntry[] {
+		const msg = this.context.messages.get(messageType);
+		if (!msg) return [];
+
+		const key = `${direction} ${messageType}`;
+		const entries = this.entries.get(key) ?? this.emit(msg, direction);
+		this.entries.set(key, entries);
+		return entries;
 	}
 
-	// Get envelope fields (non-oneof)
-	const oneofFieldNames = new Set<string>();
-	for (const oneof of msg.oneofs) {
-		for (const name of oneof.fields) {
-			oneofFieldNames.add(name);
+	private emit(msg: ParsedMessage, direction: StreamDirection): StreamEntry[] {
+		const { context } = this;
+		if (msg.oneofs.length === 0) {
+			// No oneof — single message type, use message type name as key
+			return [{ key: msg.name, schemaName: context.names.schema(msg.fullName) }];
 		}
-	}
 
-	const envelopeFields = msg.fields.filter((f) => !oneofFieldNames.has(f.name));
+		const oneofFields = new Set(msg.oneofs.flatMap((oneof) => oneof.fields));
+		const envelope = msg.fields
+			.filter((field) => !oneofFields.has(field.name))
+			.map((field) => emitField(field, fieldToZod(field, context), context));
 
-	// For each oneof variant, generate envelope + variant schema
-	for (const oneof of msg.oneofs) {
-		for (const fieldName of oneof.fields) {
-			const field = msg.fields.find((f) => f.name === fieldName);
-			if (!field) continue;
-
-			const variantSchemaName = `${fieldName}${direction}MessageSchema`;
-
-			const fieldEntries: string[] = [];
-
-			// Add envelope fields
-			for (const ef of envelopeFields) {
-				const zodType = fieldToZod(ef, messages, enums);
-				fieldEntries.push(`  ${ef.name}: ${zodType},`);
-			}
-
-			// Add the active variant field
-			const variantZod = typeRefToZod(field.type, messages, enums);
-			fieldEntries.push(`  ${fieldName}: ${variantZod},`);
-
-			lines.push(`export const ${variantSchemaName} = z.object({\n${fieldEntries.join("\n")}\n});`);
-			lines.push("");
-
-			entries.push({ key: fieldName, schemaName: variantSchemaName });
-		}
+		// For each oneof variant, generate envelope + variant schema
+		return msg.fields
+			.filter((field) => oneofFields.has(field.name))
+			.map((field) => {
+				const schemaName = context.names.variantSchema(msg, field, direction);
+				const fields = [...envelope, emitField(field, valueToZod(field, context), context)];
+				this.lines.push(`export const ${schemaName} = z.object({\n${fields.join("\n")}\n});`);
+				this.lines.push("");
+				return { key: field.name, schemaName };
+			});
 	}
 }
 
 /**
  * Resolve dependency order for messages (topological sort).
  */
-function resolveDependencyOrder(messages: Map<string, ParsedMessage>, enums: Map<string, ParsedEnum>): string[] {
-	const visited = new Set<string>();
-	const order: string[] = [];
+function resolveDependencyOrder(messages: Map<string, ParsedMessage>): ParsedMessage[] {
+	const order = new Set<ParsedMessage>();
+	const visited = new Set<ParsedMessage>();
 
-	function visit(name: string): void {
-		if (visited.has(name)) return;
-		visited.add(name);
-
-		const msg = messages.get(name);
-		if (!msg) return;
-
-		// Visit dependencies first
-		for (const field of msg.fields) {
-			if (!isScalar(field.type) && !enums.has(field.type) && !WELL_KNOWN_TYPES[field.type]) {
-				if (messages.has(field.type) && field.type !== name) {
-					visit(field.type);
-				}
-			}
-		}
-
-		order.push(name);
+	function visit(msg: ParsedMessage | undefined): void {
+		if (!msg || visited.has(msg)) return;
+		visited.add(msg);
+		for (const field of msg.fields) visit(messages.get(field.type));
+		order.add(msg);
 	}
 
-	for (const name of messages.keys()) {
-		visit(name);
-	}
-
-	return order;
+	for (const msg of messages.values()) visit(msg);
+	return [...order];
 }

@@ -8,8 +8,6 @@
  * - Reconnection flow (connect → disconnect → connect)
  * - Error on sendMessage before connect
  * - Reason that the disconnect hooks receive
- *
- * Port allocation: WS 16500-16599, TCP 16600-16699, gRPC 16700-16799
  */
 
 import { GrpcStreamProtocol } from "@testurio/protocol-grpc";
@@ -18,6 +16,7 @@ import { WebSocketProtocol } from "@testurio/protocol-ws";
 import type { DisconnectReason } from "testurio";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -56,20 +55,21 @@ const STREAM_SERVICE = "test.v1.StreamTestService";
 const STREAM_METHOD = "DeliveryMessage";
 
 // ============================================================================
-// WebSocket Tests (ports 16500-16599)
+// WebSocket Tests
 // ============================================================================
 
 describe("AsyncClient Connection Control", () => {
 	describe("WebSocket", () => {
 		it("WS-1: explicit connection (autoConnect: false default)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16500 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16500 },
+				targetAddress: { host: "127.0.0.1", port },
 				// autoConnect defaults to false
 			});
 
@@ -102,15 +102,16 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-2: auto-connect opt-in (autoConnect: true)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16510 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16510 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -142,14 +143,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-3: dynamic connect params via factory function", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16520 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16520 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -191,14 +193,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-4: reconnection flow (connect → disconnect → connect)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16530 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16530 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -248,14 +251,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-6: auto-connect with object connect params (headers)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16550 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16550 },
+				targetAddress: { host: "127.0.0.1", port },
 				autoConnect: {
 					headers: { "X-Token": "test-token" },
 				},
@@ -290,14 +294,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-5: error on sendMessage before connect", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16540 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16540 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -318,14 +323,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-7: disconnect hooks receive an empty reason", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16560 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				targetAddress: { host: "127.0.0.1", port: 16560 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -362,9 +368,10 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("WS-8: an error that does not end the connection fails in spite of a disconnect hook", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("ws-server", {
 				protocol: new WebSocketProtocol<SimpleWsService>(),
-				listenAddress: { host: "127.0.0.1", port: 16570 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("ws-client", {
@@ -378,7 +385,7 @@ describe("AsyncClient Connection Control", () => {
 						},
 					},
 				}),
-				targetAddress: { host: "127.0.0.1", port: 16570 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -407,19 +414,20 @@ describe("AsyncClient Connection Control", () => {
 	});
 
 	// ============================================================================
-	// TCP Tests (ports 16600-16699)
+	// TCP Tests
 	// ============================================================================
 
 	describe("TCP", () => {
 		it("TCP-1: explicit connection (autoConnect: false default)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("tcp-server", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				listenAddress: { host: "localhost", port: 16600 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("tcp-client", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				targetAddress: { host: "localhost", port: 16600 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -451,15 +459,16 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("TCP-2: auto-connect opt-in (autoConnect: true)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("tcp-server", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				listenAddress: { host: "localhost", port: 16610 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("tcp-client", {
 				autoConnect: true,
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				targetAddress: { host: "localhost", port: 16610 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -490,14 +499,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("TCP-3: reconnection flow (connect → disconnect → connect)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("tcp-server", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				listenAddress: { host: "localhost", port: 16620 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("tcp-client", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				targetAddress: { host: "localhost", port: 16620 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -544,14 +554,15 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("TCP-4: connect with no params", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("tcp-server", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				listenAddress: { host: "localhost", port: 16630 },
+				listenAddress: { host: "localhost", port },
 			});
 
 			const client = new AsyncClient("tcp-client", {
 				protocol: new TcpProtocol<SimpleTcpService>(),
-				targetAddress: { host: "localhost", port: 16630 },
+				targetAddress: { host: "localhost", port },
 			});
 
 			const scenario = new TestScenario({
@@ -584,14 +595,15 @@ describe("AsyncClient Connection Control", () => {
 	});
 
 	// ============================================================================
-	// gRPC Stream Tests (ports 16700-16799)
+	// gRPC Stream Tests
 	// ============================================================================
 
 	describe("gRPC Stream", () => {
 		it("gRPC-1: explicit connection (autoConnect: false default)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("grpc-server", {
 				protocol: new GrpcStreamProtocol<SimpleGrpcStreamService>({ protoPath: TEST_PROTO }),
-				listenAddress: { host: "127.0.0.1", port: 16700 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("grpc-client", {
@@ -600,7 +612,7 @@ describe("AsyncClient Connection Control", () => {
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				targetAddress: { host: "127.0.0.1", port: 16700 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -635,9 +647,10 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("gRPC-2: auto-connect opt-in (autoConnect: true)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("grpc-server", {
 				protocol: new GrpcStreamProtocol<SimpleGrpcStreamService>({ protoPath: TEST_PROTO }),
-				listenAddress: { host: "127.0.0.1", port: 16710 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("grpc-client", {
@@ -647,7 +660,7 @@ describe("AsyncClient Connection Control", () => {
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				targetAddress: { host: "127.0.0.1", port: 16710 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -681,9 +694,10 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("gRPC-3: dynamic connect params with metadata", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("grpc-server", {
 				protocol: new GrpcStreamProtocol<SimpleGrpcStreamService>({ protoPath: TEST_PROTO }),
-				listenAddress: { host: "127.0.0.1", port: 16720 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("grpc-client", {
@@ -692,7 +706,7 @@ describe("AsyncClient Connection Control", () => {
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				targetAddress: { host: "127.0.0.1", port: 16720 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -736,9 +750,10 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("gRPC-5: auto-connect with object metadata", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("grpc-server", {
 				protocol: new GrpcStreamProtocol<SimpleGrpcStreamService>({ protoPath: TEST_PROTO }),
-				listenAddress: { host: "127.0.0.1", port: 16740 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("grpc-client", {
@@ -750,7 +765,7 @@ describe("AsyncClient Connection Control", () => {
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				targetAddress: { host: "127.0.0.1", port: 16740 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -785,9 +800,10 @@ describe("AsyncClient Connection Control", () => {
 		});
 
 		it("gRPC-4: reconnection flow (connect → disconnect → connect)", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("grpc-server", {
 				protocol: new GrpcStreamProtocol<SimpleGrpcStreamService>({ protoPath: TEST_PROTO }),
-				listenAddress: { host: "127.0.0.1", port: 16730 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 
 			const client = new AsyncClient("grpc-client", {
@@ -796,7 +812,7 @@ describe("AsyncClient Connection Control", () => {
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				targetAddress: { host: "127.0.0.1", port: 16730 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({

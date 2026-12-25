@@ -14,9 +14,10 @@
  * - onDisconnect(linkId, handler) - disconnect callbacks
  */
 
-import { TcpProtocol } from "@testurio/protocol-tcp";
+import { type TcpConnectionContext, TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -70,12 +71,6 @@ interface ConnectionTestService {
 	};
 }
 
-// Port counter for this test file (23xxx range)
-let portCounter = 23000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // Helper functions for creating TCP components
 const createMockServer = (name: string, port: number) =>
 	new AsyncServer(name, {
@@ -83,9 +78,10 @@ const createMockServer = (name: string, port: number) =>
 		listenAddress: { host: "localhost", port },
 	});
 
-const createClient = (name: string, port: number) =>
+/** With `manualConnect` the test case connects itself, after its connection hooks are in place. */
+const createClient = (name: string, port: number, { manualConnect = false } = {}) =>
 	new AsyncClient(name, {
-		autoConnect: true,
+		autoConnect: !manualConnect,
 		protocol: new TcpProtocol<ConnectionTestService>(),
 		targetAddress: { host: "localhost", port },
 	});
@@ -96,9 +92,9 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("Order-Based Linking", () => {
 		it("should link first connection via onConnection()", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client = createClient("client", port);
+			const client = createClient("client", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Order-Based Link Test",
@@ -114,6 +110,7 @@ describe("Connection Linking", () => {
 				const cli = test.use(client);
 				const srv = test.use(server);
 
+				cli.connect();
 				// Client sends a message
 				cli.sendMessage("Ping", { seq: 1 });
 
@@ -132,10 +129,10 @@ describe("Connection Linking", () => {
 		});
 
 		it("should link multiple connections in order", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client1 = createClient("client1", port);
-			const client2 = createClient("client2", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
+			const client2 = createClient("client2", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Multiple Links Test",
@@ -154,6 +151,8 @@ describe("Connection Linking", () => {
 				const c1 = test.use(client1);
 				const c2 = test.use(client2);
 
+				c1.connect();
+				c2.connect();
 				// Both clients send messages
 				c1.sendMessage("Ping", { seq: 1 });
 				c2.sendMessage("Ping", { seq: 2 });
@@ -176,7 +175,7 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("Auth-Based Linking", () => {
 		it("should link connection via onMessage().link()", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
 			const client = createClient("client", port);
 
@@ -227,7 +226,7 @@ describe("Connection Linking", () => {
 		});
 
 		it("should support multiple auth-based links", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
 			const client1 = createClient("client1", port);
 			const client2 = createClient("client2", port);
@@ -297,10 +296,10 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("LinkId Filtering", () => {
 		it("should filter messages by linkId", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client1 = createClient("client1", port);
-			const client2 = createClient("client2", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
+			const client2 = createClient("client2", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "LinkId Filter Test",
@@ -334,6 +333,8 @@ describe("Connection Linking", () => {
 					return { clientId: "bob", data: p.data, processed: true };
 				});
 
+				c1.connect();
+				c2.connect();
 				// Both clients send data
 				c1.sendMessage("Data", { clientId: "c1", data: "from-alice" });
 				c2.sendMessage("Data", { clientId: "c2", data: "from-bob" });
@@ -355,10 +356,10 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("SendEvent with LinkId", () => {
 		it("should send event to specific linked connection", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client1 = createClient("client1", port);
-			const client2 = createClient("client2", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
+			const client2 = createClient("client2", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "SendEvent LinkId Test",
@@ -380,6 +381,8 @@ describe("Connection Linking", () => {
 				// Ping handler to verify connections are working
 				srv.onMessage("Ping").mockEvent("Pong", (p) => ({ seq: p.seq }));
 
+				c1.connect();
+				c2.connect();
 				c1.sendMessage("Ping", { seq: 1 });
 				c2.sendMessage("Ping", { seq: 2 });
 
@@ -407,10 +410,10 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("Disconnect", () => {
 		it("should disconnect specific linked connection", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client1 = createClient("client1", port);
-			const client2 = createClient("client2", port);
+			const client1 = createClient("client1", port, { manualConnect: true });
+			const client2 = createClient("client2", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Disconnect Test",
@@ -432,6 +435,8 @@ describe("Connection Linking", () => {
 				// Ping handler
 				srv.onMessage("Ping").mockEvent("Pong", (p) => ({ seq: p.seq }));
 
+				c1.connect();
+				c2.connect();
 				c1.sendMessage("Ping", { seq: 1 });
 				c2.sendMessage("Ping", { seq: 2 });
 
@@ -456,9 +461,9 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("onDisconnect Callback", () => {
 		it("should call onDisconnect handler when linked connection closes", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client = createClient("client", port);
+			const client = createClient("client", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "onDisconnect Callback Test",
@@ -486,6 +491,7 @@ describe("Connection Linking", () => {
 
 				srv.onMessage("Ping").mockEvent("Pong", (p) => ({ seq: p.seq }));
 
+				cli.connect();
 				cli.sendMessage("Ping", { seq: 1 });
 				cli.waitEvent("Pong").timeout(2000);
 
@@ -511,38 +517,48 @@ describe("Connection Linking", () => {
 	// ============================================================================
 	describe("Connection Context", () => {
 		it("should link connection with matcher on protocol context", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client = createClient("client", port);
+			const client = createClient("client", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "Connection Matcher Test",
 				components: [server, client],
 			});
 
+			const contexts: unknown[] = [];
+			const isLocal = (context: unknown) => {
+				contexts.push(context);
+				const { remoteAddress } = context as TcpConnectionContext;
+				return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remoteAddress);
+			};
+
 			// Link with matcher on protocol context (TCP context has remoteAddress)
 			scenario.init((test) => {
-				test.use(server).onConnection("client1", {
-					matcher: (ctx) => {
-						// TCP protocol context includes remoteAddress
-						const tcpCtx = ctx as { remoteAddress?: string };
-						return tcpCtx.remoteAddress !== undefined;
-					},
-				});
+				test.use(server).onConnection("remote", { matcher: (context) => !isLocal(context) });
+				test.use(server).onConnection("client1", { matcher: isLocal });
 			});
 
 			const tc = testCase("Link with matcher", (test) => {
 				const srv = test.use(server);
 				const cli = test.use(client);
 
-				srv.onMessage("Ping").mockEvent("Pong", (p) => ({ seq: p.seq }));
+				// Only the connection with this link answers
+				srv.onMessage("Ping", { linkId: "client1" }).mockEvent("Pong", (p) => ({ seq: p.seq }));
 
+				cli.connect();
 				cli.sendMessage("Ping", { seq: 1 });
-				cli.waitEvent("Pong").timeout(2000);
+				cli
+					.waitEvent("Pong")
+					.timeout(2000)
+					.assert((p) => p.seq === 1);
+				srv.sendEvent("client1", "Notification", { message: "to client1" });
+				cli.waitEvent("Notification").timeout(2000);
 			});
 
 			const result = await scenario.run(tc);
 			expect(result.passed, result.error).toBe(true);
+			expect(contexts).toContainEqual({ remoteAddress: expect.any(String), remotePort: expect.any(Number) });
 		});
 	});
 });

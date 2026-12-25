@@ -2,15 +2,14 @@
  * Wait Event Correlation Integration Tests
  *
  * Tests the parallel send + filtered wait pattern enabled by:
- * 1. findMatchingHook skipping resolved hooks (FIFO for same-type waits)
+ * 1. dispatch() skipping resolved hooks (FIFO for same-type waits)
  * 2. executeWaitEvent/executeWaitMessage allowing pre-resolved hooks when matcher is present
- *
- * Port range: 19xxx
  */
 
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -46,12 +45,6 @@ interface CorrelationTestService {
 	};
 }
 
-// Port counter for this test file (19xxx range)
-let portCounter = 19000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // Helper functions
 const createMockServer = (name: string, port: number) =>
 	new AsyncServer(name, {
@@ -59,9 +52,10 @@ const createMockServer = (name: string, port: number) =>
 		listenAddress: { host: "localhost", port },
 	});
 
-const createClient = (name: string, port: number) =>
+/** With `manualConnect` the test case connects itself, after its connection hooks are in place. */
+const createClient = (name: string, port: number, { manualConnect = false } = {}) =>
 	new AsyncClient(name, {
-		autoConnect: true,
+		autoConnect: !manualConnect,
 		protocol: new TcpProtocol<CorrelationTestService>(),
 		targetAddress: { host: "localhost", port },
 	});
@@ -69,7 +63,7 @@ const createClient = (name: string, port: number) =>
 describe("Wait Event Correlation", () => {
 	describe("AsyncClient: parallel send + filtered wait", () => {
 		it("should correlate events with matchers when responses arrive in order", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
 			const client = createClient("client", port);
 
@@ -115,7 +109,7 @@ describe("Wait Event Correlation", () => {
 		});
 
 		it("should correlate events with matchers when wait order differs from send order", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
 			const client = createClient("client", port);
 
@@ -160,9 +154,9 @@ describe("Wait Event Correlation", () => {
 		});
 
 		it("should consume events in FIFO order for interleaved send-wait pattern", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
-			const client = createClient("client", port);
+			const client = createClient("client", port, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "FIFO Interleaved Send-Wait",
@@ -175,6 +169,7 @@ describe("Wait Event Correlation", () => {
 
 				srv.onConnection("c1");
 
+				api.connect();
 				// First send-wait pair
 				api.sendMessage("Ping", { id: 1 });
 				srv
@@ -205,7 +200,7 @@ describe("Wait Event Correlation", () => {
 
 	describe("AsyncServer: parallel messages + filtered waitMessage", () => {
 		it("should correlate messages with matchers on server side", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
 			const client = createClient("client", port);
 
@@ -245,7 +240,7 @@ describe("Wait Event Correlation", () => {
 		});
 
 		it("should correlate messages when wait order differs from send order", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = createMockServer("server", port);
 			const client = createClient("client", port);
 

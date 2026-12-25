@@ -8,6 +8,7 @@
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -130,8 +131,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.1 Basic Message Flow", () => {
 		it("should route message to mock and receive response", async () => {
-			const backendServer = createMockServer("backend", 6102);
-			const apiClient = createClient("api", 6102);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Basic WebSocket Chain Test",
@@ -158,8 +160,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 		});
 
 		it("should handle fire-and-forget messages", async () => {
-			const backendServer = createMockServer("backend", 6112);
-			const apiClient = createClient("api", 6112);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Fire-and-Forget WebSocket Test",
@@ -203,8 +206,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.2 Bidirectional Communication", () => {
 		it("should handle subscribe request and receive confirmation", async () => {
-			const backendServer = createMockServer("backend", 6120);
-			const apiClient = createClient("api", 6120);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Bidirectional WebSocket Test",
@@ -233,8 +237,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 		});
 
 		it("should handle multiple message exchanges", async () => {
-			const backendServer = createMockServer("backend", 6125);
-			const apiClient = createClient("api", 6125);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Multiple Exchange WebSocket Test",
@@ -267,8 +272,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.3 Complex Payloads", () => {
 		it("should handle complex nested payloads", async () => {
-			const backendServer = createMockServer("backend", 6130);
-			const apiClient = createClient("api", 6130);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Complex Payload WebSocket Test",
@@ -317,8 +323,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.4 Multiple Message Types", () => {
 		it("should handle different message types correctly", async () => {
-			const backendServer = createMockServer("backend", 6140);
-			const apiClient = createClient("api", 6140);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Multiple Message Types WebSocket Test",
@@ -352,8 +359,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.5 Init/Stop Lifecycle", () => {
 		it("should execute init handler before test cases", async () => {
-			const backendServer = createMockServer("backend", 6150);
-			const apiClient = createClient("api", 6150);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "WebSocket Init Lifecycle Test",
@@ -384,8 +392,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.6 Error Handling", () => {
 		it("should handle message validation", async () => {
-			const backendServer = createMockServer("backend", 6160);
-			const apiClient = createClient("api", 6160);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "WebSocket Error Handling Test",
@@ -423,8 +432,9 @@ describe("WebSocket Protocol Chain: Client → Mock", () => {
 	// ============================================================
 	describe("5.7 Real-time Updates", () => {
 		it("should handle real-time price updates", async () => {
-			const backendServer = createMockServer("backend", 6170);
-			const apiClient = createClient("api", 6170);
+			const port = await getFreePort();
+			const backendServer = createMockServer("backend", port);
+			const apiClient = createClient("api", port);
 
 			const scenario = new TestScenario({
 				name: "Real-time Updates WebSocket Test",

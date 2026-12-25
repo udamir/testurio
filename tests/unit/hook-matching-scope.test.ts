@@ -2,7 +2,7 @@
  * Hook Matching Scope — task 046
  *
  * Pure-predicate tests for the optional `testCaseId` filter on the hook-matching
- * primitives (`findMatchingHook`, `findAllMatchingHooks`) and the scoped-clear
+ * primitive `dispatch()` and the scoped-clear
  * behavior of `clearUnhandledErrors`. These lock the per-test-case isolation rule
  * used to keep parallel test cases from resolving each other's hooks or wiping
  * each other's in-flight unhandled errors.
@@ -11,7 +11,7 @@
  * minimal ServiceComponent subclass with hand-built Hook fixtures.
  */
 
-import type { ITestCaseContext } from "testurio";
+import type { ITestCaseContext } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import type { Hook } from "../../packages/core/src/components/base/hook.types";
 import { ServiceComponent } from "../../packages/core/src/components/base/service.component";
@@ -29,15 +29,15 @@ class TestComponent extends ServiceComponent {
 
 	// --- Test seams -----------------------------------------------------------
 	setHooks(hooks: Hook[]): void {
-		this.hooks = hooks;
+		for (const hook of hooks) this.hooks.add(hook);
 	}
 
 	matchOne(message: unknown, testCaseId?: string): Hook | null {
-		return this.findMatchingHook(message, testCaseId);
+		return this.dispatch(message, { testCaseId }).hooks[0] ?? null;
 	}
 
 	matchAll(message: unknown, testCaseId?: string): Hook[] {
-		return this.findAllMatchingHooks(message, testCaseId);
+		return [...this.dispatch(message, { testCaseId }).hooks];
 	}
 
 	track(error: Error, testCaseId?: string): void {
@@ -57,6 +57,10 @@ class TestComponent extends ServiceComponent {
 	protected async doStop(): Promise<void> {}
 }
 
+function createStep(): Step {
+	return { id: "step", type: "onMessage", component: new TestComponent(), params: {}, handlers: [], mode: "hook" };
+}
+
 /**
  * Build a Hook fixture that matches any message, tagged with the given ownership.
  */
@@ -66,14 +70,14 @@ function makeHook(opts: { testCaseId?: string; persistent: boolean; resolved?: b
 		stepId: "step",
 		testCaseId: opts.testCaseId,
 		isMatch: () => true,
-		step: {} as Step,
+		step: createStep(),
 		persistent: opts.persistent,
 		resolved: opts.resolved,
 	};
 }
 
 describe("hook matching scope (task 046)", () => {
-	describe("findMatchingHook", () => {
+	describe("the first hook", () => {
 		it("returns only the hook owned by the requested test case", () => {
 			const c = new TestComponent();
 			const a = makeHook({ testCaseId: "tc_A", persistent: false });
@@ -117,7 +121,7 @@ describe("hook matching scope (task 046)", () => {
 		});
 	});
 
-	describe("findAllMatchingHooks", () => {
+	describe("all hooks", () => {
 		it("collects only the requesting test case's hooks plus persistent ones", () => {
 			const c = new TestComponent();
 			const a = makeHook({ testCaseId: "tc_A", persistent: false });

@@ -44,12 +44,14 @@ describe("Multi-source generation", () => {
 		});
 
 		// Generate gRPC
+		const protoInput = path.join(PROTO_DIR, "test-service.proto");
 		const grpcSource: GrpcSource = {
 			type: "grpc",
-			input: path.join(PROTO_DIR, "test-service.proto"),
+			input: protoInput,
 			output: grpcOutput,
 			options: {
 				services: ["TestService"],
+				streaming: true,
 			},
 		};
 
@@ -62,7 +64,7 @@ describe("Multi-source generation", () => {
 
 		// Write both outputs
 		await writeGeneratedFiles(openapiFiles, openapiSource.input, logger);
-		await writeGeneratedFiles(grpcFiles, grpcSource.input, logger);
+		await writeGeneratedFiles(grpcFiles, protoInput, logger);
 
 		// Verify both files exist
 		expect(existsSync(openapiOutput)).toBe(true);
@@ -85,7 +87,7 @@ describe("Multi-source generation", () => {
 		expect(openapiContent).toContain("z.object({");
 
 		// Verify path parameter handling: z.string() for parameterized, z.literal() for non-parameterized
-		expect(openapiContent).toContain("path: z.string(),"); // getPetById has {petId}
+		expect(openapiContent).toContain("path: Object.assign(z.string(), { value: '/pets/{petId}' }),"); // getPetById has {petId}
 		expect(openapiContent).toContain("path: z.literal('/pets'),"); // listPets + createPet have no path params
 
 		// Verify header schema naming uses singular convention

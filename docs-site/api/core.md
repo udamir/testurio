@@ -1,428 +1,240 @@
-# testurio (Core)
+# testurio
 
-The core `testurio` package contains the framework engine, all component types, the execution layer, the hook system, and the built-in HTTP protocol.
+The core package: scenarios, components, hooks and the HTTP protocol.
 
 ```bash
 npm install testurio --save-dev
 ```
 
-## Exports
+<!-- snippet
+import { expect, testCase, TestScenario, Client, Server, HttpProtocol } from 'testurio';
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
 
-```typescript
-import {
-  // Components
-  Client,
-  Server,
-  AsyncClient,
-  AsyncServer,
-  DataSource,
-  Publisher,
-  Subscriber,
-
-  // Execution
-  TestScenario,
-  testCase,
-
-  // Protocols
-  HttpProtocol,
-
-  // Codecs
-  JsonCodec,
-} from 'testurio';
-```
+const client = new Client('api', { protocol: new HttpProtocol(), targetAddress: { host: 'localhost', port: 3000 } });
+const server = new Server('mock', { protocol: new HttpProtocol(), listenAddress: { host: 'localhost', port: 3000 } });
+const getUser = testCase('Get a user', (test) => {
+  test.use(client).request('getUser', { method: 'GET', path: '/users/1' });
+  test
+    .use(server)
+    .onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+    .mockResponse(() => ({ code: 200, body: {} }));
+  test.use(client).onResponse('getUser').assert((res) => res.code === 200);
+});
+-->
 
 ## TestScenario
 
-Orchestrates component lifecycle and test execution.
-
-### Constructor
-
 ```typescript
-new TestScenario(options: TestScenarioOptions)
+const scenario = new TestScenario({
+  name: 'User API',
+  components: [server, client],
+});
+
+const result = await scenario.run(getUser);
 ```
 
-| Option       | Type          | Description                                          |
-| ------------ | ------------- | ---------------------------------------------------- |
-| `name`       | `string`      | Scenario name (used in reports)                      |
-| `components` | `Component[]` | Components in startup order (servers before clients) |
-| `reporters`  | `IReporter[]` | _(optional)_ Test reporters                          |
+`scenario(options)` does the same as `new TestScenario(options)`.
 
-### Methods
+| Option | Default | Description |
+|---|---|---|
+| `name` | required | Name for reports |
+| `description` | — | Text about the scenario |
+| `components` | `[]` | Components for all test cases, in any order |
+| `timeout` | `0` | Limit for a test case in ms, also for the steps of `init()` and of `stop()`. `0`: no limit |
+| `stopTimeout` | `5000` | Limit for the stop of one component in ms. `0`: no limit |
+| `failOnWarnings` | `false` | [Warnings](/guide/errors-and-warnings#warnings) fail the test case |
+| `metadata` | — | Further data for the result |
 
-| Method                  | Description                                               |
-| ----------------------- | --------------------------------------------------------- |
-| `run(...testCases)`     | Run one or more test cases. Returns `Promise<TestResult>` |
-| `init(handler)`         | Register setup that runs after component startup          |
-| `stop(handler)`         | Register teardown that runs before component shutdown     |
-| `addReporter(reporter)` | Add a test reporter                                       |
+| Method | Description |
+|---|---|
+| `run(a, b)` | Run test cases at the same time |
+| `run([a, b])` | Run test cases one after another |
+| `init(fn)` | Steps that run once before all test cases. The hooks of `Server` and `AsyncServer` in it work for every test case |
+| `stop(fn)` | Steps that run once after all test cases |
+| `addReporter(reporter)` | Add a [reporter](/guide/reporting) |
+| `useConsoleReporter({ verbose })` | Print the results to the console |
+
+`run()` returns a `TestResult`. It rejects only for a wrong call: a value that is no test case, or a scenario that is already running. See [Test Lifecycle](/guide/test-lifecycle) for the order of all this.
 
 ### TestResult
 
-```typescript
-interface TestResult {
-  name: string;
-  passed: boolean;
-  testCases: TestCaseResult[];
-  duration: number;
-}
-```
+| Field | Description |
+|---|---|
+| `passed` | `true` when all test cases have passed |
+| `testCases` | Results of the test cases |
+| `totalTests`, `passedTests`, `failedTests` | Numbers of test cases |
+| `duration`, `startTime`, `endTime` | Times in ms |
+| `error`, `stackTrace` | Errors outside of the test cases: start and stop of components, `init()`, `stop()` |
+| `warnings` | Warnings about the whole run |
+| `summary` | Totals, also of the steps |
+| `name`, `metadata` | Taken from the options |
+
+### TestCaseResult
+
+| Field | Description |
+|---|---|
+| `name`, `testCaseId` | Name, and an id that is new for every run |
+| `passed` | `true` when it has passed |
+| `status` | `"passed"`, `"failed"` (a check did not pass) or `"broken"` (another error) |
+| `error`, `stackTrace` | Text of the first error with its place in the test, then the further errors |
+| `failure` | The first error as an object: `code`, `label`, `error`, `step`, `component`, `expected`, `actual`, `sourceLocation` |
+| `warnings` | `{ code, message, details }` of each warning |
+| `steps` | Results of the steps: `stepNumber`, `type`, `description`, `componentName`, `messageType`, `status`, `duration`, `error`, `metadata`, `assertions` |
+| `totalSteps`, `passedSteps`, `failedSteps`, `skippedSteps` | Numbers of steps |
+| `duration`, `startTime`, `endTime` | Times in ms |
+| `testCaseMetadata` | What `.id()`, `.tags()` and the others have set |
 
 ## testCase
 
-Factory function for creating test cases.
-
 ```typescript
-const tc = testCase(name: string, builder: (test: TestContext) => void)
-```
+const tc = testCase('Get a user', (test) => {
+  const api = test.use(client);
+  const mock = test.use(server);
 
-### TestContext
-
-| Method                    | Returns                  | Description                         |
-| ------------------------- | ------------------------ | ----------------------------------- |
-| `use(client)`             | `SyncClientStepBuilder`  | Get step builder for a Client       |
-| `use(server)`             | `SyncServerStepBuilder`  | Get step builder for a Server       |
-| `use(asyncClient)`        | `AsyncClientStepBuilder` | Get step builder for an AsyncClient |
-| `use(asyncServer)`        | `AsyncServerStepBuilder` | Get step builder for an AsyncServer |
-| `use(dataSource)`         | `DataSourceStepBuilder`  | Get step builder for a DataSource   |
-| `use(publisher)`          | `PublisherStepBuilder`   | Get step builder for a Publisher    |
-| `use(subscriber)`         | `SubscriberStepBuilder`  | Get step builder for a Subscriber   |
-| `wait(ms)`                | void                     | Add a wait step                     |
-| `waitUntil(fn, options?)` | void                     | Wait until a condition is true      |
-
-### TestCase Metadata
-
-```typescript
-testCase('name', (test) => { /* ... */ })
+  api.request('getUser', { method: 'GET', path: '/users/1' });
+  mock.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).mockResponse(() => ({ code: 200, body: {} }));
+  api.onResponse('getUser').assert((res) => res.code === 200);
+})
   .id('TC-001')
-  .epic('Epic Name')
-  .feature('Feature Name')
-  .story('Story Name')
+  .epic('Users')
+  .feature('User API')
+  .story('Get a user')
   .severity('critical')
   .tags('api', 'smoke')
   .issue('BUG-123')
-  .description('Description text')
-  .before((test) => { /* setup */ })
-  .after((test) => { /* teardown */ });
+  .label('owner', 'team-api')
+  .description('A user is found by id');
 ```
 
-## Client
+The function only declares steps, so it must not be `async`. `test.use(component)` returns the steps of a component. A component that is not in the scenario starts for this test case only.
 
-Sends synchronous requests to a target server.
+`.before(fn)` and `.after(fn)` add steps before and after the others. The steps of `.after()` run also when an earlier step has failed.
 
-```typescript
-new Client(name: string, options: ClientOptions)
-```
+`severity` is `"blocker"`, `"critical"`, `"normal"`, `"minor"` or `"trivial"`.
 
-| Option          | Type                    | Description                           |
-| --------------- | ----------------------- | ------------------------------------- |
-| `protocol`      | `ISyncProtocol`         | Sync protocol instance                |
-| `targetAddress` | `Address`               | Server address                        |
-| `validation`    | `SyncValidationOptions` | _(optional)_ Auto-validation settings |
+## Components
 
-### Step Builder Methods
+The options and steps of each component are in the guide:
 
-| Method                                 | Mode   | Description                                                                          |
-| -------------------------------------- | ------ | ------------------------------------------------------------------------------------ |
-| `request(operationId, data, traceId?)` | action | Send a request. Chain `.retry(...)` to poll until the response matches a predicate   |
-| `onResponse(operationId, traceId?)`    | hook   | Non-blocking response handler                                                        |
-| `waitResponse(operationId, options?)`  | wait   | Block until response arrives                                                         |
+| Component | Works with |
+|---|---|
+| [`Client`](/guide/components#client) | `HttpProtocol`, `GrpcUnaryProtocol` |
+| [`Server`](/guide/components#server) | `HttpProtocol`, `GrpcUnaryProtocol` |
+| [`AsyncClient`](/guide/components#asyncclient) | `WebSocketProtocol`, `TcpProtocol`, `GrpcStreamProtocol` |
+| [`AsyncServer`](/guide/components#asyncserver) | `WebSocketProtocol`, `TcpProtocol`, `GrpcStreamProtocol` |
+| [`Publisher`](/guide/components#publisher) | `KafkaAdapter`, `RabbitMQAdapter`, `RedisPubSubAdapter` |
+| [`Subscriber`](/guide/components#subscriber) | `KafkaAdapter`, `RabbitMQAdapter`, `RedisPubSubAdapter` |
+| [`DataSource`](/guide/components#datasource) | `RedisAdapter`, `PostgresAdapter`, `MongoAdapter`, `ClickHouseAdapter` |
 
-#### Request Builder Chain Methods
+## Handlers
 
-Returned by `request(...)`:
+`on...()` and `wait...()` return a chain of handlers. They run in the order in which they are written:
 
-| Method                              | Description                                                                                                                                                |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.onResponse()`                     | Shorthand for the matching `onResponse(operationId)` step                                                                                                  |
-| `.retry(predicate, timeoutMs?)`     | Poll: re-fire the request while predicate returns `true`. Defaults: `timeout = 5000 ms`, `interval = 1000 ms`, `retryOnError = true`. See Hook Builder Methods for the options form. Terminal response is delivered to matching `onResponse`/`waitResponse` hooks. |
+| Handler | Where | Description |
+|---|---|---|
+| `.assert(description?, fn)` | all | Check the message. The function returns `true` or `false`, or uses [`expect()`](/guide/expect) |
+| `.transform(description?, fn)` | all except `DataSource` | Change the message for the next handlers |
+| `.validate(schema?)` | all except `DataSource` | Check the message against a [schema](/guide/schema-validation) |
+| `.timeout(ms)` | waiting steps, `exec()` | Limit for the step. Default: 5000 for `wait...()` |
+| `.retry(predicate, options?)` | `request()`, `exec()` | [Run the step again](/guide/polling-and-retry) while the predicate returns `true` |
+| `.delay(ms)` | `Server`, `AsyncServer` | Wait before the next handler. `ms` may be a function |
+| `.drop()` | `Server`, `AsyncServer`, `Subscriber` | End the handling of the message without an answer |
+| `.mockResponse(fn)` | `Server` | Answer the request |
+| `.mockEvent(type, fn)` | `AsyncServer` | Answer with an event |
+| `.proxy(fn?)` | proxies | Forward the message, changed by `fn` |
 
-## Server
-
-Mock server or proxy.
-
-```typescript
-new Server(name: string, options: ServerOptions)
-```
-
-| Option          | Type                    | Description                           |
-| --------------- | ----------------------- | ------------------------------------- |
-| `protocol`      | `ISyncProtocol`         | Sync protocol instance                |
-| `listenAddress` | `Address`               | Address to listen on                  |
-| `targetAddress` | `Address`               | _(optional)_ Backend for proxy mode   |
-| `validation`    | `SyncValidationOptions` | _(optional)_ Auto-validation settings |
-
-### Step Builder Methods
-
-| Method                               | Mode | Description                 |
-| ------------------------------------ | ---- | --------------------------- |
-| `onRequest(operationId, matcher?)`   | hook | Handle incoming request     |
-| `waitRequest(operationId, matcher?)` | wait | Block until request arrives |
-
-## AsyncClient
-
-Sends messages over persistent connections. Connection can be deferred with `autoConnect: false` (default) and established explicitly via `connect()`.
-
-```typescript
-new AsyncClient(name: string, options: AsyncClientOptions)
-```
-
-| Option          | Type                                  | Description                                                                                                                                                                                                                                          |
-| --------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `protocol`      | `IAsyncProtocol`                      | Async protocol instance                                                                                                                                                                                                                              |
-| `targetAddress` | `Address`                             | Server address                                                                                                                                                                                                                                       |
-| `validation`    | `AsyncValidationOptions`              | _(optional)_ Auto-validation settings                                                                                                                                                                                                                |
-| `autoConnect`   | `boolean \| ProtocolConnectParams<P>` | _(optional)_ Connection control. `false` (default): requires explicit `connect()` step. `true`: auto-connect without params. Object: auto-connect with protocol-typed params (e.g., `{ headers: { ... } }` for WS, `{ metadata: { ... } }` for gRPC) |
-
-### Step Builder Methods
-
-| Method                                     | Mode   | Description                                                             |
-| ------------------------------------------ | ------ | ----------------------------------------------------------------------- |
-| `connect(params?)`                         | action | Establish connection. Accepts protocol-typed params or factory function |
-| `sendMessage(messageType, data, traceId?)` | action | Send a message                                                          |
-| `onEvent(messageType, matcher?)`           | hook   | Non-blocking event handler                                              |
-| `waitEvent(messageType, options?)`         | wait   | Block until event arrives                                               |
-| `disconnect()`                             | action | Close the connection                                                    |
-| `onDisconnect()`                           | hook   | Handle the end of the connection, before or after this step             |
-| `waitDisconnect({ matcher? })`             | wait   | Block until connection closes; with a matcher in any order              |
-
-### DisconnectReason
-
-| Field     | Type     | Description                                                              |
-| --------- | -------- | ------------------------------------------------------------------------ |
-| `code`    | `number` | _(optional)_ Status of the protocol (gRPC: the status code)              |
-| `message` | `string` | _(optional)_ Text that the server sent with it                           |
-| `error`   | `Error`  | _(optional)_ Set when the ending is a failure (gRPC: every status but OK) |
-
-WebSocket and TCP give no reason. See [Expected Disconnects](../guide/components.md#expected-disconnects).
-
-## AsyncServer
-
-Mock async server or proxy.
-
-```typescript
-new AsyncServer(name: string, options: AsyncServerOptions)
-```
-
-| Option          | Type                     | Description                           |
-| --------------- | ------------------------ | ------------------------------------- |
-| `protocol`      | `IAsyncProtocol`         | Async protocol instance               |
-| `listenAddress` | `Address`                | Address to listen on                  |
-| `targetAddress` | `Address`                | _(optional)_ Backend for proxy mode   |
-| `validation`    | `AsyncValidationOptions` | _(optional)_ Auto-validation settings |
-
-### Step Builder Methods
-
-| Method                                  | Mode   | Description                                    |
-| --------------------------------------- | ------ | ---------------------------------------------- |
-| `onConnection(linkId, options?)`        | hook   | Link connection when it arrives                |
-| `waitConnection(linkId, options?)`      | wait   | Block until client connects                    |
-| `onMessage(messageType, options?)`      | hook   | Handle incoming message                        |
-| `waitMessage(messageType, options?)`    | wait   | Block until message arrives                    |
-| `onEvent(eventType)`                    | hook   | Handle backend event (proxy mode)              |
-| `waitEvent(eventType, options?)`        | wait   | Block until backend event arrives (proxy mode) |
-| `sendEvent(linkId, eventType, payload)` | action | Send event to linked connection                |
-| `broadcast(eventType, payload)`         | action | Send event to all connections                  |
-| `disconnect(linkId, reason?)`           | action | Disconnect a linked connection, with a reason (`code`, `message`) where the protocol sends one |
-| `onBackendDisconnect({ matcher? })`     | hook   | Expect that the backend ends connections with an error (proxy mode) |
-| `onDisconnect(linkId, handler)`         | hook   | Handle linked connection disconnect            |
-| `waitDisconnect(linkId)`                | wait   | Block until client disconnects                 |
-
-## DataSource
-
-Direct SDK access to databases/caches.
-
-```typescript
-new DataSource(name: string, options: DataSourceOptions)
-```
-
-| Option    | Type                 | Description                 |
-| --------- | -------------------- | --------------------------- |
-| `adapter` | `IDataSourceAdapter` | DataSource adapter instance |
-
-### Step Builder Methods
-
-| Method                            | Mode   | Description                                                                                                                                |
-| --------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `exec(description, fn, options?)` | action | Execute operations on the data store. Returns a hook builder that supports `.assert(...)`, `.timeout(ms)`, and `.retry(...)` for polling. |
-
-## Publisher
-
-Publishes messages to message queue topics.
-
-```typescript
-new Publisher(name: string, options: PublisherOptions)
-```
-
-| Option       | Type                  | Description                           |
-| ------------ | --------------------- | ------------------------------------- |
-| `adapter`    | `IMQAdapter`          | MQ adapter instance                   |
-| `schema`     | `MQSchemaInput`       | _(optional)_ Topic-based schemas      |
-| `validation` | `MQValidationOptions` | _(optional)_ Auto-validation settings |
-
-### Step Builder Methods
-
-| Method                           | Mode   | Description               |
-| -------------------------------- | ------ | ------------------------- |
-| `publish(topic, data, options?)` | action | Publish a message         |
-| `publishBatch(topic, messages)`  | action | Publish multiple messages |
-
-## Subscriber
-
-Subscribes to messages from message queue topics.
-
-```typescript
-new Subscriber(name: string, options: SubscriberOptions)
-```
-
-| Option          | Type                  | Description                                                                                                                                                                                                                                  |
-| --------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adapter`       | `IMQAdapter`          | MQ adapter instance                                                                                                                                                                                                                          |
-| `schema`        | `MQSchemaInput`       | _(optional)_ Topic-based schemas                                                                                                                                                                                                             |
-| `validation`    | `MQValidationOptions` | _(optional)_ Auto-validation settings                                                                                                                                                                                                        |
-| `autoSubscribe` | `boolean`             | _(optional, default `true`)_ Whether Phase 1.5 auto-subscribes to hook-derived topics. See below. |
-
-> **Migration from master** — `adapter` previously took an already-materialized `IMQSubscriberAdapter`, and `autoSubscribe` accepted `true \| string[]`. Both have changed. The Subscriber now materializes a fresh per-test-case adapter on every TC.
-
-#### `autoSubscribe` modes
-
-| Mode      | Behavior                                                                                                                                                                |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `true`    | **Default.** Phase 1.5 issues a single batched `adapter.subscribe([...])` for every topic referenced by `onMessage` / `waitMessage` / `waitMessageFrom` hooks in the TC. |
-| `false`   | Imperative-only — the test must call `ev.subscribe(...)` explicitly. The empty-array shortcut `ev.subscribe()` subscribes to all hook-derived topics for the TC.         |
-
-Adapters activate their delivery loop on first `subscribe` (master's separate `startConsuming` is gone — folded in). For Kafka this means one `consumer.subscribe + consumer.run` cycle per TC, with `GROUP_JOIN` awaited before resolving.
-
-### Step Builder Methods
-
-| Method                                                  | Mode    | Description                                                                                                                  |
-| ------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `onMessage(topic, options?)`                            | hook    | Non-blocking message handler. Auto-subscribes the topic at Phase 1.5 (when `autoSubscribe: true`).                           |
-| `waitMessage(topic, options?)`                          | wait    | Block until a message arrives. Auto-subscribes the topic at Phase 1.5.                                                       |
-| `waitMessageFrom(topics, options?)`                     | wait    | Block until a message arrives on any of the given topics.                                                                    |
-| `subscribe(topic?, params?)`                            | action  | Imperative subscribe. `topic`: single, array, or omitted (shortcut → all hook-derived). `params`: adapter-specific overrides. |
-| `unsubscribe(topic?)`                                   | action  | Imperative unsubscribe. `topic`: single, array, or omitted (shortcut → all currently-held).                                  |
-
-> **Footgun** — the empty-array shortcut on `subscribe([])` / `unsubscribe([])` subscribes / unsubscribes from "all of them". When callers spread a computed array that may be empty (`ev.subscribe(computedTopics)` where `computedTopics: string[]`), guard at the call site: `if (computedTopics.length > 0) ev.subscribe(computedTopics);`
-
-#### Persistent / scenario-level hooks
-
-`Subscriber.registerHook` throws when `step.testCaseId === undefined` — that covers hooks registered outside a `testCase()` body, **and** hooks registered inside `scenario.init` / `scenario.stop` handlers. There is no scenario-level subscription primitive in testurio. Move the hook into a `testCase()` body.
-
-#### Performance — parallel test cases
-
-Each test case requires one broker coordinator-join (when a `Subscriber` is used in the TC). For N parallel TCs that means N concurrent join handshakes against a single broker partition leader.
-
-Recommended parallel-TC cap depends on broker `group.initial.rebalance.delay.ms`:
-
-- **With `KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0`** (recommended for testing — see [Kafka test-broker config](../guides/kafka-test-broker.md)): 8 – 16 parallel TCs on a single broker partition leader.
-- **With default `group.initial.rebalance.delay.ms=3000`**: ~3 parallel TCs to avoid coordinator-join contention.
-
-For higher fan-out, use a shared `groupId` opt-out (`new KafkaAdapter({ defaultSubscribeParams: { groupId: 'shared' } })`) and accept Kafka partition-assignment semantics.
+See [Hooks](/guide/hooks) and [Matching and Waiting](/guide/matching-and-waiting).
 
 ## HttpProtocol
 
-Built-in HTTP protocol using Express server and fetch client.
+HTTP/1.1 with the server and client of Node.js.
 
 ```typescript
-// Loose mode
-new HttpProtocol()
-
-// Explicit generic mode
-new HttpProtocol<ServiceDef>()
-
-// Schema-first mode
-new HttpProtocol({ schema: zodSchemas })
-```
-
-## Hook Builder Methods
-
-All hook builders support these chaining methods:
-
-| Method                     | Description                      |
-| -------------------------- | -------------------------------- |
-| `.assert(fn)`              | Validate payload                 |
-| `.assert(description, fn)` | Validate with named assertion    |
-| `.transform(fn)`           | Transform payload                |
-| `.delay(ms)`               | Add delay                        |
-| `.drop()`                  | Drop message                     |
-| `.mockResponse(fn)`        | Mock response (sync server only) |
-| `.mockEvent(type, fn)`     | Send event (async server only)   |
-| `.proxy(fn?)`              | Forward to backend (proxy mode)  |
-| `.validate()`              | Validate against schema          |
-| `.validate(schema)`        | Validate against explicit schema |
-| `.timeout(ms)`             | Set timeout (wait steps only)    |
-| `.retry(predicate, opts?)` | Poll the action: re-run until predicate returns false, with overall timeout (DataSource exec only — see Polling & Retry guide) |
-
-## Types
-
-### Address
-
-```typescript
-interface Address {
-  host: string;
-  port: number;
-  path?: string;
+interface UserApi {
+  getUser: {
+    request: { method: 'GET'; path: '/users/{id}' };
+    response: { code: 200; body: { id: number; name: string } };
+  };
 }
+
+// Without types
+const loose = new HttpProtocol();
+
+// With types
+const typed = new HttpProtocol<UserApi>();
+
+// With types and validation at run time
+const validated = new HttpProtocol({
+  schema: {
+    getUser: {
+      request: z.object({ method: z.literal('GET'), path: z.literal('/users/{id}') }),
+      response: z.object({ code: z.literal(200), body: z.object({ id: z.number(), name: z.string() }) }),
+    },
+  },
+});
 ```
 
-### SchemaLike
+| Option | Default | Description |
+|---|---|---|
+| `schema` | — | Schemas of the operations, see [Schema Validation](/guide/schema-validation) |
+| `timeout` | `30000` | Limit for a request with its complete response in ms. `0`: no limit |
+| `maxConnections` | `128` | Limit for the open connections of one client |
+
+A request is `{ method, path, headers?, query?, body?, timeout? }`, a response `{ code, headers?, body? }`. A handler of a server also gets `params`, the values of the `{name}` parts of the path, and `query` as an object. `timeout` is the limit for this one request, see [Type Safety](/guide/type-safety#timeout-of-one-request).
+
+The address is `{ host, port }`. A `path` in it is refused, because paths belong in the requests and routes.
+
+## TLS
+
+`tls` of a component switches TLS on. All values are PEM text:
 
 ```typescript
-interface SchemaLike<T> {
-  parse(data: unknown): T;
-}
+const secureServer = new Server('mock', {
+  protocol: new HttpProtocol(),
+  listenAddress: { host: 'localhost', port: 8443 },
+  tls: { cert: readFileSync('server.crt', 'utf8'), key: readFileSync('server.key', 'utf8') },
+});
+
+const secureClient = new Client('api', {
+  protocol: new HttpProtocol(),
+  targetAddress: { host: 'localhost', port: 8443 },
+  tls: { ca: readFileSync('ca.crt', 'utf8') },
+});
 ```
 
-### ValidationError
+| Option | Default | Description |
+|---|---|---|
+| `enabled` | `true` | `false` switches TLS off |
+| `ca` | — | Certificate authorities that are trusted |
+| `cert`, `key` | — | Own certificate and its key. A server needs them |
+| `insecureSkipVerify` | `false` | Accept every certificate. For tests only |
+| `serverName` | host of the address | Name for SNI and for the check of the certificate |
 
-```typescript
-class ValidationError extends Error {
-  componentName: string;
-  operationId: string;
-  direction: string;
-  cause: Error;
-}
-```
+Without `ca` a client trusts the authorities that Node.js trusts. A server with `ca` asks its clients for a certificate.
 
-### JsonCodec
+A proxy uses `tls` for its clients and `targetTls` for its backend. Without `targetTls` it uses `tls` for both.
 
-```typescript
-new JsonCodec(options?: {
-  reviver?: (key: string, value: unknown) => unknown;
-  replacer?: (key: string, value: unknown) => unknown;
-})
-```
+## Errors
 
-### RetryPredicate
+Every error is a `TesturioError` with a stable `code`, `details` and, if there is one, the original error as `cause`. All codes are in the [error reference](/api/errors).
 
-```typescript
-type RetryPredicate<T> = (result: T) => boolean | Promise<boolean>;
-```
+| Class | Meaning | Further fields |
+|---|---|---|
+| `UsageError` | The test or the configuration is wrong | |
+| `TransportError` | Network, broker or process | |
+| `TimeoutError` | A limit was reached | |
+| `RetryTimeoutError` | `.retry()` reached its limit | `attempts`, `elapsedMs`, `lastResult`, `lastError` |
+| `AssertionFailedError` | `.assert()` did not pass | `expected`, `actual`, `sourceLocation` |
+| `ExpectAssertionError` | `expect()` did not pass | `operator`, `diff`, `description` |
+| `ValidationError` | A message does not match its schema | `componentName`, `operationId`, `direction` |
+| `CodecError` | A codec failed | `codecName`, `operation`, `data` |
 
-Returns `true` to keep retrying, `false` to stop. See the [Polling & Retry guide](/guide/polling-and-retry) for full semantics.
+## Other Exports
 
-### RetryOptions
-
-```typescript
-interface RetryOptions {
-  /** Overall wall-clock timeout for the polling loop. Default: 5000. */
-  timeout?: number;
-  /** Delay between attempts in ms. Default: 1000. Use 0 for immediate retry. */
-  interval?: number;
-  /** Treat thrown attempts as "not ready" and retry. Default: true. */
-  retryOnError?: boolean;
-}
-```
-
-### RetryTimeoutError
-
-```typescript
-class RetryTimeoutError extends Error {
-  readonly attempts: number;
-  readonly elapsedMs: number;
-  readonly lastResult: unknown;
-  readonly lastError: Error | undefined;
-}
-```
-
-Thrown by `.retry(...)` when the overall `timeout` elapses without the predicate returning `false`. The `lastResult` is the most recent attempt result (or `undefined` if every attempt threw); `lastError` is the most recent thrown error (or `undefined` if no attempt threw).
+| Export | Description |
+|---|---|
+| `expect` | [Assertions](/guide/expect) |
+| `JsonCodec`, `defaultJsonCodec` | [JSON codec](/advanced/custom-codec) |
+| `ConsoleReporter`, `JsonReporter`, `SilentReporter`, `CompositeReporter` | [Reporters](/guide/reporting) |
+| `BaseProtocol`, `BaseSyncProtocol`, `BaseAsyncProtocol`, `toRequestResult` | For [your own protocols](/advanced/custom-protocol) |

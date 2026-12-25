@@ -1,0 +1,27 @@
+openapi: 3.0.3
+info: { title: Routes, version: "1" }
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { $ref: "#/components/responses/Item" } }
+  /users/{id}/files/{name}.json:
+    get:
+      operationId: getFile
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses: { "200": { $ref: "#/components/responses/Item" } }
+  /it's/{id}:
+    get:
+      operationId: getQuoted
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { $ref: "#/components/responses/Item" } }
+components:
+  responses:
+    Item:
+      description: ok
+      content:
+        application/json:
+          schema: { type: object, required: [id], properties: { id: { type: string } } }

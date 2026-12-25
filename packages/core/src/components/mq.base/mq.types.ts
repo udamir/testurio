@@ -2,11 +2,13 @@
  * Message Queue Types
  *
  * Type helpers for loose/strict topic validation.
- * Message structure is fully adapter-specific - no base types here.
+ * The structure of a message is that of the adapter; the ones of testurio deliver a QueueMessage.
  *
  * Uses mapped type approach (same as HttpOperations) which does NOT require
  * T to have an index signature - it only maps over the actual keys of T.
  */
+
+import type { SchemaLike } from "../../validation";
 
 // =============================================================================
 // Topic Type System (Loose/Strict Mode)
@@ -69,6 +71,12 @@ export type Topic<T> = IsLooseMode<T> extends true ? string : keyof T & string;
  */
 export type Payload<T, K> = IsLooseMode<T> extends true ? unknown : K extends keyof T ? T[K] : unknown;
 
+/**
+ * Schemas of topics. A schema describes the payload, not the message around it.
+ * The type of the topics follows from it when no other one is given.
+ */
+export type TopicSchemas<T> = { [K in keyof T]?: SchemaLike<T[K]> };
+
 // =============================================================================
 // Message Types
 // =============================================================================
@@ -78,12 +86,13 @@ export type Payload<T, K> = IsLooseMode<T> extends true ? unknown : K extends ke
  * Used by subscriber adapters to deliver messages with broker-specific metadata.
  *
  * @template TMetadata - Broker-specific metadata type (e.g., KafkaMessageMetadata)
+ * @template TPayload - Type of the payload
  */
-export interface QueueMessage<TMetadata = unknown> {
+export interface QueueMessage<TMetadata = unknown, TPayload = unknown> {
 	/** Topic/routing key the message was published to */
 	topic: string;
 	/** Deserialized message payload */
-	payload: unknown;
+	payload: TPayload;
 	/** Message key (for partitioning in Kafka, etc.) */
 	key?: string;
 	/** Message headers */
@@ -93,6 +102,16 @@ export interface QueueMessage<TMetadata = unknown> {
 	/** Broker-specific metadata */
 	metadata?: TMetadata;
 }
+
+/**
+ * The message of an adapter with the payload type of its topic.
+ * A message without a field `payload` keeps its type.
+ */
+export type MessageOf<TMessage, TPayload> = unknown extends TPayload
+	? TMessage
+	: TMessage extends { payload: unknown }
+		? Omit<TMessage, "payload"> & { payload: TPayload }
+		: TMessage;
 
 /**
  * Options for publishing messages.

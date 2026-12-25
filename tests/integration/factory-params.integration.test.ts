@@ -1,6 +1,7 @@
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // =============================================================================
 // Service Definitions
@@ -29,22 +30,13 @@ interface WsMessages {
 }
 
 // =============================================================================
-// Port Allocation: 16000-16099
-// =============================================================================
-
-let portCounter = 16000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
-// =============================================================================
 // HTTP Factory Params Tests
 // =============================================================================
 
 describe("Factory Step Parameters", () => {
 	describe("HTTP: Multi-step flow with factory params", () => {
 		it("should use factory to pass data from one step to the next", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol<HttpService>(),
@@ -105,7 +97,7 @@ describe("Factory Step Parameters", () => {
 		});
 
 		it("should work with static params (backward compatibility)", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new Server("mock", {
 				protocol: new HttpProtocol<HttpService>(),
@@ -147,7 +139,7 @@ describe("Factory Step Parameters", () => {
 
 	describe("WebSocket: Multi-step flow with factory params", () => {
 		it("should use factory to pass session data between steps", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new AsyncServer("ws-mock", {
 				protocol: new WebSocketProtocol<WsMessages>(),
@@ -155,7 +147,6 @@ describe("Factory Step Parameters", () => {
 			});
 
 			const client = new AsyncClient("ws-client", {
-				autoConnect: true,
 				protocol: new WebSocketProtocol<WsMessages>(),
 				targetAddress: { host: "127.0.0.1", port },
 			});
@@ -172,6 +163,8 @@ describe("Factory Step Parameters", () => {
 				const mock = test.use(server);
 
 				mock.onConnection("client1");
+
+				ws.connect();
 
 				// Step 1: Auth — static payload
 				ws.sendMessage("auth", { token: "secret-token" });
@@ -215,7 +208,7 @@ describe("Factory Step Parameters", () => {
 
 	describe("AsyncServer: sendEvent with factory params", () => {
 		it("should use factory to build event payload at execution time", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 
 			const server = new AsyncServer("ws-srv", {
 				protocol: new WebSocketProtocol<WsMessages>(),

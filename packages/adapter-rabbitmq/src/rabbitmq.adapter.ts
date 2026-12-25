@@ -4,11 +4,13 @@
  * Main adapter implementing IMQAdapter for RabbitMQ using amqplib.
  */
 
-import amqplib, { type ChannelModel } from "amqplib";
-import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } from "testurio";
+import type { ChannelModel } from "amqplib";
+import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter, QueueMessage } from "testurio";
+import { createError } from "testurio/internal";
+import { checkConfig, RabbitMQConnection } from "./rabbitmq.connection";
 import { RabbitMQPublisherAdapter } from "./rabbitmq.publisher.adapter";
 import { RabbitMQSubscriberAdapter } from "./rabbitmq.subscriber.adapter";
-import type { RabbitMQAdapterConfig } from "./rabbitmq.types";
+import type { RabbitMQAdapterConfig, RabbitMQBatchMessage, RabbitMQPublishOptions } from "./rabbitmq.types";
 
 /**
  * RabbitMQ adapter for testurio MQ components.
@@ -29,91 +31,96 @@ import type { RabbitMQAdapterConfig } from "./rabbitmq.types";
  * // Topics are subscribed dynamically via subscriber.onMessage("orders.#")
  * ```
  */
-export class RabbitMQAdapter implements IMQAdapter {
+export class RabbitMQAdapter implements IMQAdapter<QueueMessage, RabbitMQPublishOptions, RabbitMQBatchMessage> {
 	readonly type = "rabbitmq";
 	private readonly config: RabbitMQAdapterConfig;
-	private connection: ChannelModel | null = null;
-	private publishers: RabbitMQPublisherAdapter[] = [];
-	private subscribers: RabbitMQSubscriberAdapter[] = [];
+	/** Shared by all publishers and subscribers */
+	private connection?: RabbitMQConnection;
+	/** Publishers and subscribers of the connection */
+	private adapters: Array<{ close(): Promise<void> }> = [];
+	/** Queues that subscribers consume without an exchange */
+	private readonly usedQueues = new Set<string>();
+	private closing?: Promise<void>;
 
 	constructor(config: RabbitMQAdapterConfig) {
+		checkConfig(config);
 		this.config = config;
 	}
 
-	/**
-	 * Establish connection to RabbitMQ if not already connected.
-	 */
-	private async ensureConnection(): Promise<ChannelModel> {
-		if (!this.connection) {
-			this.connection = await amqplib.connect(this.config.url, {
-				heartbeat: this.config.heartbeat ?? 60,
-				...this.config.socketOptions,
-			});
-
-			// Handle connection errors
-			this.connection.on("error", (err: Error) => {
-				console.error("RabbitMQ connection error:", err);
-			});
-
-			this.connection.on("close", () => {
-				this.connection = null;
-			});
-		}
+	/** The connection. A new one when there is none, or when the last one was lost. */
+	private connect(): RabbitMQConnection {
+		if (!this.connection || this.connection.isOver) this.connection = new RabbitMQConnection(this.config);
 		return this.connection;
 	}
 
-	async createPublisher(codec: Codec): Promise<IMQPublisherAdapter> {
-		const connection = await this.ensureConnection();
+	async createPublisher(codec: Codec): Promise<IMQPublisherAdapter<RabbitMQPublishOptions, RabbitMQBatchMessage>> {
+		const connection = this.connect();
+		try {
+			const { exchange, exchangeType, durable } = this.config;
+			return await this.start(
+				connection,
+				(model) => new RabbitMQPublisherAdapter(model, codec, exchange, exchangeType, durable)
+			);
+		} catch (cause) {
+			const details = { address: connection.address, reason: connection.reasonOf(cause) };
+			throw createError("ERR_COMPONENT_START", details, { cause });
+		}
+	}
 
-		const adapter = new RabbitMQPublisherAdapter(
-			connection,
-			codec,
-			this.config.exchange ?? "",
-			this.config.exchangeType ?? "topic",
-			this.config.durable ?? true
-		);
+	async createSubscriber(codec: Codec): Promise<IMQSubscriberAdapter<QueueMessage>> {
+		const connection = this.connect();
+		try {
+			const { exchange, exchangeType, durable, prefetch, autoAck, queueOptions } = this.config;
+			return await this.start(
+				connection,
+				(model) =>
+					new RabbitMQSubscriberAdapter(
+						model,
+						codec,
+						exchange,
+						exchangeType,
+						durable,
+						prefetch,
+						autoAck,
+						queueOptions,
+						this.usedQueues
+					)
+			);
+		} catch (cause) {
+			const reason = `no channel at ${connection.address}: ${connection.reasonOf(cause)}`;
+			throw createError("ERR_SUBSCRIBE", { reason }, { cause });
+		}
+	}
 
-		await adapter.connect();
-		this.publishers.push(adapter);
+	private async start<A extends { connect(): Promise<void>; close(): Promise<void> }>(
+		connection: RabbitMQConnection,
+		create: (model: ChannelModel) => A
+	): Promise<A> {
+		const adapter = create(await connection.model);
+		this.adapters.push(adapter);
+		try {
+			await adapter.connect();
+		} catch (error) {
+			await adapter.close();
+			throw error;
+		}
 		return adapter;
 	}
 
-	async createSubscriber(codec: Codec): Promise<IMQSubscriberAdapter> {
-		const connection = await this.ensureConnection();
-
-		const adapter = new RabbitMQSubscriberAdapter(
-			connection,
-			codec,
-			this.config.exchange ?? "",
-			this.config.exchangeType ?? "topic",
-			this.config.durable ?? true,
-			this.config.prefetch ?? 1,
-			this.config.autoAck ?? true,
-			this.config.queueOptions
-		);
-
-		await adapter.connect();
-		this.subscribers.push(adapter);
-		return adapter;
+	/** End everything, also a connection that is still being made. The adapter can be used again afterwards. */
+	dispose(): Promise<void> {
+		const { connection, adapters } = this;
+		this.connection = undefined;
+		this.adapters = [];
+		this.closing = Promise.all([this.closing, close(connection, adapters)]).then(() => {});
+		return this.closing;
 	}
+}
 
-	async dispose(): Promise<void> {
-		// Close all publishers
-		for (const publisher of this.publishers) {
-			await publisher.close();
-		}
-		this.publishers = [];
-
-		// Close all subscribers
-		for (const subscriber of this.subscribers) {
-			await subscriber.close();
-		}
-		this.subscribers = [];
-
-		// Close connection
-		if (this.connection) {
-			await this.connection.close();
-			this.connection = null;
-		}
-	}
+async function close(
+	connection: RabbitMQConnection | undefined,
+	adapters: Array<{ close(): Promise<void> }>
+): Promise<void> {
+	await Promise.all(adapters.map((adapter) => adapter.close()));
+	await connection?.close();
 }

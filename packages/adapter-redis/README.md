@@ -1,6 +1,6 @@
 # @testurio/adapter-redis
 
-Redis adapter for [Testurio](https://github.com/udamir/testurio) DataSource.
+Redis adapter for [Testurio](https://github.com/udamir/testurio) DataSource and Publisher/Subscriber components.
 
 ## Installation
 
@@ -8,7 +8,7 @@ Redis adapter for [Testurio](https://github.com/udamir/testurio) DataSource.
 npm install @testurio/adapter-redis
 ```
 
-## Usage
+## Data Source
 
 ```typescript
 import { TestScenario, testCase, DataSource, Client, Server, HttpProtocol } from 'testurio';
@@ -40,12 +40,12 @@ const tc = testCase('should use cached data', (test) => {
 
   // Setup cache
   redis.exec('populate cache', async (client) => {
-    await client.set('user:123', { id: 123, name: 'John' });
+    await client.set('user:123', JSON.stringify({ id: 123, name: 'John' }));
   });
 
   // API request
   api.request('getUser', { method: 'GET', path: '/users/123' });
-  mock.onRequest('getUser').mockResponse(() => ({
+  mock.onRequest('getUser', { method: 'GET', path: '/users/123' }).mockResponse(() => ({
     code: 200,
     body: { id: 123, name: 'John' },
   }));
@@ -56,20 +56,65 @@ const tc = testCase('should use cached data', (test) => {
 });
 ```
 
-## Configuration
+### Configuration
 
 ```typescript
-const adapter = new RedisAdapter({
-  host: 'localhost',
+const configured = new RedisAdapter({
+  host: 'localhost',       // Required
   port: 6379,
   password: 'secret',
   db: 0,
+  tls: false,
+  connectTimeout: 5000,    // Limit for the first connection in milliseconds
+  commandTimeout: 1000,    // No limit by default
+  maxRetriesPerRequest: 3, // How often a command waits for a new connection
+  options: {},             // Other ioredis options, such as path or sentinels
 });
 ```
 
-## Client Type
+### Client Type
 
 The `exec` callback receives an `ioredis` `Redis` client instance.
+
+## Pub/Sub
+
+```typescript
+import { TestScenario, testCase, Publisher, Subscriber } from 'testurio';
+import { RedisPubSubAdapter } from '@testurio/adapter-redis';
+
+const adapter = new RedisPubSubAdapter({
+  host: 'localhost',   // Required
+  port: 6379,
+  usePatterns: true,   // Topics of subscribers are patterns, such as orders.*
+  redisOptions: {},    // Other ioredis options. commandTimeout replaces the 10 s limit of publish()
+});
+
+interface Topics {
+  'orders.created': { orderId: string };
+  'orders.*': { orderId: string };
+}
+
+const publisher = new Publisher<Topics>('pub', { adapter });
+const subscriber = new Subscriber<Topics>('sub', { adapter });
+
+const scenario = new TestScenario({
+  name: 'Redis Pub/Sub Test',
+  components: [subscriber, publisher],
+});
+
+const tc = testCase('should announce the order', (test) => {
+  test.use(publisher).publish('orders.created', { orderId: '123' });
+  test
+    .use(subscriber)
+    .waitMessage('orders.*')
+    .timeout(5000)
+    .assert('order 123 is announced', (message) => message.payload.orderId === '123');
+});
+
+const result = await scenario.run(tc);
+```
+
+Redis gives a message only to those who are subscribed at that moment and does not keep it. It is lost while a subscriber reconnects.
 
 ## License
 

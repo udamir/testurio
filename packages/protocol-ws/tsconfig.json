@@ -5,6 +5,7 @@
     "baseUrl": ".",
     "types": ["node"],
     "paths": {
+      "testurio/internal": ["../core/src/internal.ts"],
       "testurio": ["../core/src"]
     }
   },

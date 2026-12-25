@@ -9,6 +9,7 @@ import {
 } from "./matchers/numeric";
 import { toContainString, toMatch } from "./matchers/string";
 import { toBeDefined, toBeFalsy, toBeNull, toBeTruthy, toBeUndefined } from "./matchers/truthiness";
+import { wrongType } from "./matchers/wrong-type";
 
 class ExpectationImpl<T> {
 	private readonly actual: T;
@@ -57,7 +58,7 @@ class ExpectationImpl<T> {
 		toBeDefined(this.actual, this.negated);
 	}
 
-	// Numeric (runtime TypeError if actual not number)
+	// Numeric
 	toBeGreaterThan(expected: number): void {
 		toBeGreaterThan(this.actual, expected, this.negated);
 	}
@@ -90,7 +91,7 @@ class ExpectationImpl<T> {
 		} else if (Array.isArray(this.actual)) {
 			toContainArray(this.actual, expected, this.negated);
 		} else {
-			throw new TypeError("expect(...).toContain() requires a string or array actual");
+			throw wrongType("toContain", "a string or an array", this.actual);
 		}
 	}
 
@@ -110,7 +111,8 @@ class ExpectationImpl<T> {
 // Public type surface — narrowing via conditional types per actual T.
 
 export interface Expectation<T> {
-	readonly not: NegatedExpectation<T>;
+	/** All matchers of this expectation, negated. */
+	readonly not: Omit<this, "not">;
 
 	toBe(expected: T): void;
 	toEqual(expected: T): void;
@@ -134,6 +136,7 @@ export interface NumericExpectation extends Expectation<number> {
 export interface StringExpectation extends Expectation<string> {
 	toMatch(expected: string | RegExp): void;
 	toContain(substring: string): void;
+	toHaveLength(expected: number): void;
 }
 
 export interface ArrayExpectation<E> extends Expectation<readonly E[]> {

@@ -9,8 +9,11 @@
  * - All execution logic is in the Component
  */
 
+import { withDesc } from "../base/base.utils";
+import type { DescribedArguments } from "../base/hook-builder";
 import { BaseStepBuilder } from "../base/step-builder";
 import { DataSourceHookBuilder } from "./datasource.hook-builder";
+import type { ExecContext } from "./datasource.types";
 
 /**
  * DataSource Step Builder
@@ -28,6 +31,8 @@ export class DataSourceStepBuilder<TClient = unknown> extends BaseStepBuilder {
 	 * - exec(callback) - Execute with callback only
 	 * - exec(description, callback) - Execute with description for reports
 	 *
+	 * The callback also gets a signal that is aborted when the step or the test case ends.
+	 *
 	 * @returns DataSourceHookBuilder for chaining assert() and timeout()
 	 *
 	 * @example
@@ -43,28 +48,26 @@ export class DataSourceStepBuilder<TClient = unknown> extends BaseStepBuilder {
 	 * redis.exec(async (client) => client.get("key")).timeout(5000)
 	 *
 	 * @example
+	 * // Stop the query with the step
+	 * db.exec("slow query", async (client, { signal }) => client.query({ query, abort_signal: signal })).timeout(500)
+	 *
+	 * @example
 	 * // With assertion
 	 * redis.exec("get user", async (client) => client.get("user:123"))
 	 *   .assert("user should exist", (val) => val !== null)
 	 */
-	exec<T>(callback: (client: TClient) => Promise<T>): DataSourceHookBuilder<T>;
-	exec<T>(description: string, callback: (client: TClient) => Promise<T>): DataSourceHookBuilder<T>;
+	exec<T>(callback: (client: TClient, context: ExecContext) => Promise<T>): DataSourceHookBuilder<T>;
 	exec<T>(
-		descriptionOrCallback: string | ((client: TClient) => Promise<T>),
-		callbackOrOptions?: (client: TClient) => Promise<T>
+		description: string,
+		callback: (client: TClient, context: ExecContext) => Promise<T>
+	): DataSourceHookBuilder<T>;
+	exec<T>(
+		...args: DescribedArguments<(client: TClient, context: ExecContext) => Promise<T>>
 	): DataSourceHookBuilder<T> {
-		// Parse overloaded arguments
-		let description: string | undefined;
-		let callback: (client: TClient) => Promise<T>;
-
-		if (typeof descriptionOrCallback === "string") {
-			// exec(description, callback)
-			description = descriptionOrCallback;
-			callback = callbackOrOptions as (client: TClient) => Promise<T>;
-		} else {
-			// exec(callback)
-			callback = descriptionOrCallback;
-		}
+		const [description, callback] = this.argumentsOf("exec").described(
+			"callback",
+			...withDesc<[(client: TClient, context: ExecContext) => Promise<T>]>(args)
+		);
 
 		return this.registerStep(
 			{

@@ -9,8 +9,8 @@
  * - All execution logic is in the Component
  */
 
-import { BaseHookBuilder } from "../base/hook-builder";
-import { normalizeRetryPolicy } from "../base/retry";
+import { argumentsOf } from "../base/arguments";
+import { PayloadHookBuilder } from "../base/hook-builder";
 import type { RetryOptions, RetryPredicate } from "../base/retry.types";
 
 /**
@@ -21,38 +21,7 @@ import type { RetryOptions, RetryPredicate } from "../base/retry.types";
  *
  * @template T - Result type from the exec callback
  */
-export class DataSourceHookBuilder<T = unknown> extends BaseHookBuilder {
-	/**
-	 * Add assertion handler to validate the exec result.
-	 *
-	 * @param descriptionOrPredicate - Description string or predicate function
-	 * @param predicate - Predicate function (if first param is description)
-	 * @returns this for chaining
-	 *
-	 * @example
-	 * // Without description
-	 * .assert((val) => val !== null)
-	 *
-	 * @example
-	 * // With description (for better reports)
-	 * .assert("user should exist in cache", (val) => val !== null)
-	 */
-	assert(
-		descriptionOrPredicate: string | ((result: T) => boolean | undefined | Promise<boolean | undefined>),
-		predicate?: (result: T) => boolean | undefined | Promise<boolean | undefined>
-	): this {
-		const [description, fn] =
-			typeof descriptionOrPredicate === "string"
-				? [descriptionOrPredicate, predicate]
-				: [undefined, descriptionOrPredicate];
-
-		return this.addHandler({
-			type: "assert",
-			description,
-			params: { predicate: fn },
-		});
-	}
-
+export class DataSourceHookBuilder<T = unknown> extends PayloadHookBuilder<T> {
 	/**
 	 * Step-level wall-clock deadline for this `exec` step.
 	 *
@@ -66,15 +35,16 @@ export class DataSourceHookBuilder<T = unknown> extends BaseHookBuilder {
 	 * budget raises `RetryTimeoutError` — distinct types for the two cases.
 	 *
 	 * **Cancellation note:** the in-flight SDK call when the deadline fires is
-	 * abandoned, not cancelled. Cooperative cancellation via `AbortSignal`
-	 * threading through the `exec` callback is planned in a follow-up task.
+	 * abandoned. Pass the `signal` that the `exec` callback gets to the driver
+	 * to cancel it as well.
 	 *
 	 * Updates `step.params.timeout` (not a handler).
 	 *
-	 * @param ms - Timeout in milliseconds
+	 * @param ms - Timeout in milliseconds, 0 for no limit
 	 * @returns this for chaining
 	 */
 	timeout(ms: number): this {
+		argumentsOf(this.step, "timeout").duration("ms", ms);
 		return this.setParam("timeout", ms);
 	}
 
@@ -95,6 +65,9 @@ export class DataSourceHookBuilder<T = unknown> extends BaseHookBuilder {
 	 * `.timeout(ms)` and `.retry({ timeout })` are set, whichever elapses
 	 * first wins.
 	 *
+	 * A predicate that is a type guard takes its type out of the result: after
+	 * `.retry((row) => row === null)` no handler sees null.
+	 *
 	 * @example
 	 *   // Poll until a row appears (defaults: 5s timeout, 1s interval).
 	 *   ds.exec("wait for row", (c) => c.query(...).then((r) => r.rows))
@@ -106,11 +79,14 @@ export class DataSourceHookBuilder<T = unknown> extends BaseHookBuilder {
 	 *     .timeout(1500)
 	 *     .retry((rows) => rows.length === 0, { interval: 100 });
 	 */
+	retry<S extends T>(
+		predicate: (result: T) => result is S,
+		timeoutOrOptions?: number | RetryOptions
+	): DataSourceHookBuilder<Exclude<T, S>>;
 	retry(predicate: RetryPredicate<T>): this;
 	retry(predicate: RetryPredicate<T>, timeoutMs: number): this;
 	retry(predicate: RetryPredicate<T>, options: RetryOptions): this;
-	retry(predicate: RetryPredicate<T>, timeoutOrOptions?: number | RetryOptions): this {
-		const policy = normalizeRetryPolicy(predicate, timeoutOrOptions);
-		return this.setParam("retry", policy);
+	retry(predicate: RetryPredicate<T>, timeoutOrOptions?: number | RetryOptions): unknown {
+		return this.setRetry(predicate, timeoutOrOptions);
 	}
 }

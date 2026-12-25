@@ -42,6 +42,7 @@ const tc = testCase('Request-Response', (test) => {
   const client = test.use(tcpClient);
   const server = test.use(tcpServer);
 
+  client.connect();
   client.sendMessage('request', { id: 1, data: 'hello' });
 
   server.onMessage('request').mockEvent('response', (payload) => ({
@@ -49,7 +50,7 @@ const tc = testCase('Request-Response', (test) => {
     result: 'processed',
   }));
 
-  client.onEvent('response').assert((payload) => payload.result === 'processed');
+  client.waitEvent('response').assert((payload) => payload.result === 'processed');
 });
 ```
 
@@ -58,11 +59,33 @@ const tc = testCase('Request-Response', (test) => {
 For binary protocols, use length-prefixed framing:
 
 ```typescript
-import { TcpProtocol } from '@testurio/protocol-tcp';
+import type { Codec } from 'testurio';
+import { decode, encode } from 'msgpackr';
+
+const msgpackCodec: Codec<Uint8Array> = {
+  name: 'msgpack',
+  wireFormat: 'binary',
+  encode: (data) => encode(data),
+  decode: (wire) => decode(typeof wire === 'string' ? Buffer.from(wire) : wire),
+};
 
 const tcpProtocol = new TcpProtocol({
-  codec: myBinaryCodec,
-  lengthFieldLength: 4, // Required for binary codecs
+  codec: msgpackCodec,
+  lengthFieldLength: 4, // Required for binary codecs, on both sides
+});
+```
+
+## TLS
+
+The certificate of the server is verified. Pass its authority as `tls.ca` of the client:
+
+```typescript
+import { readFileSync } from 'node:fs';
+
+const secureClient = new AsyncClient('client', {
+  protocol: new TcpProtocol<TcpMessages>(),
+  targetAddress: { host: 'localhost', port: 5000 },
+  tls: { ca: readFileSync('ca.crt', 'utf8') }, // or { insecureSkipVerify: true }
 });
 ```
 

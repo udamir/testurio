@@ -10,6 +10,7 @@ import {
 	type TestResult as AllureTestResult,
 	type Attachment,
 	ContentType,
+	type FixtureResult,
 	type Label,
 	LabelName,
 	type Link,
@@ -21,6 +22,7 @@ import {
 	type TestResultContainer,
 } from "allure-js-commons";
 import type { TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
+import { isSecretField, redactText, redactValue, safeStringify } from "testurio/internal";
 import type { AllureReporterOptions } from "./types";
 import type { AllureWriter } from "./writers/writer";
 
@@ -32,18 +34,12 @@ function md5(input: string): string {
 }
 
 /**
- * Convert test pass/fail status to Allure Status enum
+ * Convert the status of a test case or a step: "failed" is a check that did not pass, "broken" every other error
  */
-export function convertStatus(passed: boolean, error?: string): Status {
-	if (passed) {
-		return Status.PASSED;
-	}
-	// Check if it's an assertion error (contains "assert" or "expect" keywords)
-	if (error && (error.toLowerCase().includes("assert") || error.toLowerCase().includes("expect"))) {
-		return Status.FAILED;
-	}
-	// Otherwise treat as broken (unexpected error)
-	return Status.BROKEN;
+export function convertStatus({ passed, status }: Pick<TestStepResult, "passed" | "status">): Status {
+	if (passed) return Status.PASSED;
+	if (status === "failed") return Status.FAILED;
+	return status === "skipped" ? Status.SKIPPED : Status.BROKEN;
 }
 
 /**
@@ -190,26 +186,33 @@ function extractPayload(metadata: Record<string, unknown> | undefined): Record<s
 	return Object.keys(result).length > 0 ? result : undefined;
 }
 
+interface AttachmentContent {
+	content: Buffer;
+	extension: string;
+	type: string;
+}
+
+/** Any payload as the content of a file, without secrets. Never throws. */
+function convertPayload(value: unknown): AttachmentContent {
+	if (typeof value === "string") {
+		return { content: Buffer.from(redactText(value), "utf-8"), extension: "txt", type: ContentType.TEXT };
+	}
+	if (value instanceof Uint8Array) {
+		// latin1 has one character for each byte, so all bytes but those of a secret stay the same
+		const text = Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("latin1");
+		const content = Buffer.from(redactText(text), "latin1");
+		return { content, extension: "bin", type: "application/octet-stream" };
+	}
+	const json = safeStringify(value, { maxBytes: Number.POSITIVE_INFINITY, hide: isSecretField, redact: redactText });
+	return { content: Buffer.from(json, "utf-8"), extension: "json", type: ContentType.JSON };
+}
+
 /**
  * Convert TestStepResult to Allure StepResult.
  *
- * Three reporter-side behaviors are wired here:
- *
- * - **start / stop** — propagated from `step.startTime`/`step.endTime` so the
- *   Allure UI renders a per-step duration badge and a timeline.
- * - **JSON payloads as attachments** — every stamped payload key (request,
- *   response, message, …) is written as an `application/json` attachment. The
- *   Allure 3.x JSON viewer prettifies, syntax-highlights, and folds it on
- *   click. There is **no** per-key `Parameter` row for payloads (the Allure
- *   parameter table collapses whitespace and offers no syntax highlight, so
- *   the previous `parameters`/`both` modes produced an unreadable single-line
- *   string). Any non-undefined `includePayloads` value (`attachments`,
- *   `both`, or the deprecated `parameters` alias) writes the same JSON
- *   attachment.
- * - **Nested sub-steps per assertion** — each entry in `step.assertions` is
- *   emitted as a nested `AllureStepResult` with its own pass/fail status, so
- *   a chain of `.assert()` calls renders as a check-mark tree under the
- *   parent step.
+ * - Every payload of the step (request, response, message, ...) becomes an attachment when
+ *   `includePayloads` is set.
+ * - Every assertion becomes a nested step with its own status.
  */
 export function convertStep(
 	step: TestStepResult,
@@ -228,27 +231,20 @@ export function convertStep(
 		});
 	}
 
-	// Always-attach JSON payload rendering (Allure 3.x idiom).
-	// `extractPayload` may return multiple keys (e.g. { request, response } on
-	// a Server hook step) — emit one JSON attachment per key.
 	const payload = extractPayload(step.metadata);
 	if (payload && options.includePayloads && writer) {
-		for (const [key, value] of Object.entries(payload)) {
-			const valueStr = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-			const content = Buffer.from(valueStr, "utf-8");
-			const filename = writer.writeAttachment(`step-${stepIndex}-${key}.json`, content, ContentType.JSON);
-			attachments.push({
-				name: key,
-				source: filename,
-				type: ContentType.JSON,
-			});
+		for (const [name, value] of Object.entries(payload)) {
+			const { content, extension, type } = convertPayload(value);
+			const source = writer.writeAttachment(`step-${stepIndex}-${name}.${extension}`, content, type);
+			attachments.push({ name, source, type });
 		}
 	}
 
-	// Build one nested sub-step per recorded assertion.
+	// The check that threw another error is the one that broke the step
+	const failedStatus = step.status === "broken" ? Status.BROKEN : Status.FAILED;
 	const nestedAssertionSteps: AllureStepResult[] = (step.assertions ?? []).map((a, i) => ({
 		name: a.description ?? `Assertion ${i + 1}`,
-		status: a.passed ? Status.PASSED : Status.FAILED,
+		status: a.passed ? Status.PASSED : failedStatus,
 		statusDetails: a.passed ? { message: undefined } : { message: a.error, trace: undefined },
 		stage: Stage.FINISHED,
 		steps: [],
@@ -256,9 +252,9 @@ export function convertStep(
 		parameters: [],
 	}));
 
-	const stepResult: AllureStepResult = {
+	return {
 		name: `Step ${step.stepNumber}: ${step.type} - ${step.description}`,
-		status: convertStatus(step.passed, step.error),
+		status: convertStatus(step),
 		statusDetails: convertStatusDetails(step.error, step.stackTrace) ?? { message: undefined },
 		stage: Stage.FINISHED,
 		start: step.startTime,
@@ -267,55 +263,87 @@ export function convertStep(
 		attachments,
 		parameters,
 	};
+}
 
-	return stepResult;
+/** What tells test cases with the same name apart */
+export interface TestCaseOrigin {
+	/** Name of the scenario */
+	scenario?: string;
+	/** Number of test cases with this name that started before in the same run (default: 0) */
+	index?: number;
+}
+
+/** The description of the user, and what is suspicious although the test case passed */
+function describeTestCase({ testCaseMetadata, warnings }: TestCaseResult): string | undefined {
+	const description = testCaseMetadata?.description;
+	if (warnings.length === 0) return description;
+	const list = warnings.map(({ message }) => `- ${message}`).join("\n");
+	return `${description ? `${description}\n\n` : ""}Warnings:\n\n${list}`;
 }
 
 /**
- * Convert TestCaseResult to Allure TestResult
+ * Convert TestCaseResult to Allure TestResult. Its texts hold no secrets.
  */
 export function convertTestCase(
 	testCase: TestCaseResult,
 	options: AllureReporterOptions,
-	writer?: AllureWriter
+	writer?: AllureWriter,
+	{ scenario, index = 0 }: TestCaseOrigin = {}
 ): AllureTestResult {
-	const uuid = randomUUID();
-	const historyId = md5(testCase.name);
-	const testCaseId = md5(testCase.name);
+	const { name, testCaseMetadata: metadata } = testCase;
+	const id = md5(JSON.stringify([scenario, name, index]));
 
-	// Convert all steps
-	const steps: AllureStepResult[] = testCase.steps.map((step, index) => convertStep(step, index, options, writer));
-
-	// Get metadata
-	const metadata = testCase.testCaseMetadata;
-
-	// Build result
 	const result: AllureTestResult = {
-		uuid,
-		historyId,
-		testCaseId,
-		name: testCase.name,
-		fullName: testCase.name,
-		description: metadata?.description,
-		status: convertStatus(testCase.passed, testCase.error),
+		uuid: randomUUID(),
+		historyId: id,
+		testCaseId: id,
+		name,
+		fullName: scenario === undefined ? name : `${scenario}: ${name}`,
+		description: describeTestCase(testCase),
+		status: convertStatus(testCase),
 		statusDetails: convertStatusDetails(testCase.error, testCase.stackTrace) ?? { message: undefined },
 		stage: Stage.FINISHED,
 		start: testCase.startTime,
 		stop: testCase.endTime,
-		steps,
+		steps: testCase.steps.map((step, stepIndex) => convertStep(step, stepIndex, options, writer)),
 		labels: convertMetadataToLabels(metadata, options),
 		links: convertMetadataToLinks(metadata, options),
 		attachments: [],
 		parameters: [],
 	};
+	return redactValue(result) as AllureTestResult;
+}
 
-	return result;
+/**
+ * Convert an error of the scenario stop() or of the stop of a component. The report shows it in the tear
+ * down of every test case. Its texts hold no secrets.
+ */
+export function convertStopError(error: Error): FixtureResult {
+	const time = Date.now();
+	const result: FixtureResult = {
+		name: "stop()",
+		status: Status.BROKEN,
+		statusDetails: { message: error.message, trace: error.stack },
+		stage: Stage.FINISHED,
+		start: time,
+		stop: time,
+		steps: [],
+		attachments: [],
+		parameters: [],
+	};
+	return redactValue(result) as FixtureResult;
 }
 
 /**
  * Convert TestResult to Allure TestResultContainer
+ *
+ * @param afters - What failed after the test cases
  */
-export function convertToContainer(testResult: TestResult, testCaseUuids: string[]): TestResultContainer {
+export function convertToContainer(
+	testResult: TestResult,
+	testCaseUuids: string[],
+	afters: FixtureResult[] = []
+): TestResultContainer {
 	const uuid = randomUUID();
 
 	return {
@@ -323,6 +351,6 @@ export function convertToContainer(testResult: TestResult, testCaseUuids: string
 		name: testResult.name,
 		children: testCaseUuids,
 		befores: [],
-		afters: [],
+		afters,
 	};
 }

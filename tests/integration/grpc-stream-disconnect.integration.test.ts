@@ -4,15 +4,19 @@
  * A plain @grpc/grpc-js server ends the stream with a given status. The tests state
  * what the disconnect hooks of AsyncClient receive and when a test case fails.
  *
- * Port allocation: the server binds to port 0, the system chooses a free port; the proxies use 28100-28199.
+ * Port allocation: the server binds to port 0, the system chooses a free port.
  */
 
 import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
 import { GrpcStreamProtocol, loadGrpcSchema } from "@testurio/protocol-grpc";
-import type { DisconnectReason, TestCaseBuilder } from "testurio";
-import { AsyncClient, AsyncServer, DataSource, generateId, TestScenario, testCase } from "testurio";
-import { afterEach, describe, expect, it } from "vitest";
+import type { DisconnectReason } from "testurio";
+import { AsyncClient, AsyncServer, DataSource, TestScenario, testCase } from "testurio";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
+import { getFreePort } from "../helpers/free-port";
+import { pause } from "../helpers/pause";
+import { act } from "../helpers/run-case";
+import { withoutPlace } from "../helpers/without-place";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 interface StreamService {
@@ -83,12 +87,6 @@ function createClient(
 		}),
 		targetAddress: { host: "127.0.0.1", port },
 	});
-}
-
-/** Step that lets time pass. */
-function pause(test: TestCaseBuilder, ms: number): void {
-	const clock = test.use(new DataSource(generateId("clock_"), { adapter: createFakeAdapter() }));
-	clock.exec(`let ${ms} ms pass`, () => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 }
 
 afterEach(() => {
@@ -186,7 +184,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Assertion failed: server stops");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("Assertion failed: server stops");
 		});
 
 		it("should keep the received status in the step when the assertion is false", async () => {
@@ -227,7 +225,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			expect(result.passed).toBe(false);
 			expect(result.testCases[0].error).toContain("Strict ordering violation");
-			expect(result.testCases[0].error).toContain("Use onDisconnect()");
+			expect(result.testCases[0].error).toContain("use onDisconnect()");
 		});
 
 		it("should receive UNAVAILABLE when the server cannot be reached", async () => {
@@ -281,8 +279,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 		it("should fail when the stream ended for another reason", async () => {
 			const { error } = await run(grpc.status.ABORTED, "second session");
 
-			expect(error).toBe(
-				"Timeout after 200ms: client: Wait for disconnection. Arrived without a matching hook: end of the connection (1)\n" +
+			expect(withoutPlace(error)).toBe(
+				'Timeout after 200ms: AsyncClient "client" waited for disconnect.\n  Arrived instead: "end of the connection" (1)\n' +
 					"Errors outside of the steps:\n10 ABORTED: second session"
 			);
 		});
@@ -327,7 +325,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Assertion failed: refused");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("Assertion failed: refused");
 		});
 
 		it("should fail the test case when the assertion throws", async () => {
@@ -346,7 +344,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("unexpected second session");
+			expect(result.testCases[0].error?.split("\n")[0]).toBe("unexpected second session");
 		});
 
 		it("should keep the received status in the step when the assertion is false", async () => {
@@ -382,7 +380,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toBe("Stream is not connected");
+			expect(result.testCases[0].failure?.code).toBe("ERR_NOT_CONNECTED");
+			expect(result.testCases[0].error).toContain("10 ABORTED: second session");
 		});
 
 		it("should not fail when the stream does not end", async () => {
@@ -517,8 +516,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 			);
 
 			expect(result.passed).toBe(false);
-			expect(result.testCases[0].error).toMatch(
-				/^Connection closed while waiting for event \(step: .+\): 14 UNAVAILABLE: worker stops$/
+			expect(withoutPlace(result.testCases[0].error)).toMatch(
+				/^Connection closed while waiting for event "pong" on AsyncClient "client": 14 UNAVAILABLE: worker stops\n/
 			);
 		});
 	});
@@ -735,7 +734,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 		}
 
 		/** client -> proxy -> backend; the backend ends the stream after the first message. */
-		async function runThroughProxy(proxyPort: number, code: grpc.status, details: string) {
+		async function runThroughProxy(code: grpc.status, details: string) {
+			const proxyPort = await getFreePort();
 			let reason: DisconnectReason | undefined;
 			const proxy = createProxy(proxyPort, await startServer(endAfterMessage(code, details)));
 			const client = createClient(proxyPort);
@@ -776,22 +776,23 @@ describe("gRPC Stream Disconnect Reason", () => {
 		}
 
 		it("should pass an error status on to a client whose disconnect hook expects it", async () => {
-			const { result, reason } = await runThroughProxy(28100, grpc.status.ABORTED, "second session");
+			const { result, reason } = await runThroughProxy(grpc.status.ABORTED, "second session");
 
 			expect(result.passed, result.testCases[0].error).toBe(true);
 			expect(reason).toMatchObject({ code: grpc.status.ABORTED, message: "second session" });
 		});
 
 		it("should not fail when the backend ends with OK", async () => {
-			const { result, reason } = await runThroughProxy(28101, grpc.status.OK, "");
+			const { result, reason } = await runThroughProxy(grpc.status.OK, "");
 
 			expect(result.passed, result.testCases[0].error).toBe(true);
 			expect(reason?.code).toBe(grpc.status.OK);
 		});
 
 		it("should fail with the status when the client has no disconnect hook", async () => {
-			const proxy = createProxy(28102, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
-			const client = createClient(28102);
+			const port = await getFreePort();
+			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(port);
 			const scenario = new TestScenario({ name: "No hook", components: [proxy, client] });
 
 			const result = await scenario.run(
@@ -799,7 +800,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 					const stream = test.use(client);
 					stream.connect();
 					stream.sendMessage("ping", PING);
-					pause(test, AFTER_ENDING_MS);
+					act(test, () => vi.waitFor(() => expect(client.getUnhandledErrors()).toHaveLength(1), { timeout: 5000 }));
 				})
 			);
 
@@ -807,7 +808,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should fail with the status when the client is another program, which sees the status too", async () => {
-			const proxy = createProxy(28103, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const port = await getFreePort();
+			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
 			const scenario = new TestScenario({ name: "Other program", components: [proxy] });
 			let status: grpc.StatusObject | undefined;
 
@@ -815,7 +817,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 				testCase("nobody expects the ending", (test) => {
 					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
 					program.exec("run the program", async () => {
-						status = await runPlainClient(28103);
+						status = await runPlainClient(port);
 					});
 				})
 			);
@@ -825,8 +827,9 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should fail when one client expects the ending and another program sees the same one", async () => {
-			const proxy = createProxy(28104, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
-			const client = createClient(28104);
+			const port = await getFreePort();
+			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(port);
 			const scenario = new TestScenario({ name: "Both", components: [proxy, client] });
 
 			const result = await scenario.run(
@@ -836,7 +839,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 					stream.sendMessage("ping", PING);
 					stream.waitDisconnect().timeout(2000);
 					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
-					program.exec("run the program", () => runPlainClient(28104));
+					program.exec("run the program", () => runPlainClient(port));
 				})
 			);
 
@@ -844,8 +847,9 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should fail when a client expects an ending of the proxy and another program sees the same one from the backend", async () => {
-			const proxy = createProxy(28112, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
-			const client = createClient(28112);
+			const port = await getFreePort();
+			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(port);
 			const scenario = new TestScenario({ name: "Own ending", components: [proxy, client] });
 
 			const result = await scenario.run(
@@ -857,7 +861,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 					test.use(proxy).disconnect("client", { code: grpc.status.ABORTED, message: "second session" });
 					stream.waitDisconnect({ matcher: ({ code }) => code === grpc.status.ABORTED }).timeout(2000);
 					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
-					program.exec("run the program", () => runPlainClient(28112));
+					program.exec("run the program", () => runPlainClient(port));
 				})
 			);
 
@@ -865,7 +869,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		/** Another program goes through the proxy; the proxy expects endings with the code `expected`. */
-		async function runWithExpectation(port: number, expected: grpc.status) {
+		async function runWithExpectation(expected: grpc.status) {
+			const port = await getFreePort();
 			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
 			let status: grpc.StatusObject | undefined;
 			const result = await new TestScenario({ name: "Proxy expects", components: [proxy] }).run(
@@ -882,21 +887,22 @@ describe("gRPC Stream Disconnect Reason", () => {
 		}
 
 		it("should not fail when the proxy expects the endings that another program gets", async () => {
-			const { error, status } = await runWithExpectation(28114, grpc.status.ABORTED);
+			const { error, status } = await runWithExpectation(grpc.status.ABORTED);
 
 			expect(error).toBeUndefined();
 			expect(status).toMatchObject({ code: grpc.status.ABORTED, details: "second session" });
 		});
 
 		it("should fail when the proxy expects another ending", async () => {
-			const { error } = await runWithExpectation(28115, grpc.status.UNAVAILABLE);
+			const { error } = await runWithExpectation(grpc.status.UNAVAILABLE);
 
 			expect(error).toContain("10 ABORTED: second session");
 		});
 
 		it("should count an ending once that the proxy and the client expect", async () => {
-			const proxy = createProxy(28116, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
-			const client = createClient(28116);
+			const port = await getFreePort();
+			const proxy = createProxy(port, await startServer(endAfterMessage(grpc.status.ABORTED, "second session")));
+			const client = createClient(port);
 			let expected = true;
 			const result = await new TestScenario({ name: "Both expect", components: [proxy, client] }).run(
 				testCase("the second ending is not expected", (test) => {
@@ -908,7 +914,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
 					program.exec("run the program", async () => {
 						expected = false;
-						await runPlainClient(28116);
+						await runPlainClient(port);
 					});
 				})
 			);
@@ -917,13 +923,14 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should refuse onBackendDisconnect() of a server that is no proxy", async () => {
+			const port = await getFreePort();
 			const server = new AsyncServer("server", {
 				protocol: new GrpcStreamProtocol<StreamService>({
 					protoPath: TEST_PROTO,
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				listenAddress: { host: "127.0.0.1", port: 28117 },
+				listenAddress: { host: "127.0.0.1", port },
 			});
 			const result = await new TestScenario({ name: "No proxy", components: [server] }).run(
 				testCase("a mock has no backend", (test) => test.use(server).onBackendDisconnect())
@@ -933,20 +940,21 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should fail when the proxy refuses a client and another program sees the same ending from the backend", async () => {
-			const port = await startServer(endAfterMessage(grpc.status.UNAVAILABLE, "no route"));
+			const port = await getFreePort();
+			const backendPort = await startServer(endAfterMessage(grpc.status.UNAVAILABLE, "no route"));
 			const proxy = new AsyncServer("proxy", {
 				protocol: new GrpcStreamProtocol<StreamService>({
 					protoPath: TEST_PROTO,
 					serviceName: STREAM_SERVICE,
 					methodName: STREAM_METHOD,
 				}),
-				listenAddress: { host: "127.0.0.1", port: 28113 },
+				listenAddress: { host: "127.0.0.1", port },
 				targetAddress: (context) =>
 					(context as GrpcConnectionContext).metadata["client-id"]
 						? { code: grpc.status.UNAVAILABLE, message: "no route" }
-						: { host: "127.0.0.1", port },
+						: { host: "127.0.0.1", port: backendPort },
 			});
-			const client = createClient(28113);
+			const client = createClient(port);
 			const scenario = new TestScenario({ name: "Refused route", components: [proxy, client] });
 
 			const result = await scenario.run(
@@ -955,7 +963,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 					stream.connect({ metadata: { "client-id": "c-1" } });
 					stream.waitDisconnect({ matcher: ({ code }) => code === grpc.status.UNAVAILABLE }).timeout(2000);
 					const program = test.use(new DataSource("program", { adapter: createFakeAdapter() }));
-					program.exec("run the program", () => runPlainClient(28113));
+					program.exec("run the program", () => runPlainClient(port));
 				})
 			);
 
@@ -963,12 +971,13 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should open the backend stream with the metadata of the client, also binary and repeated values", async () => {
+			const port = await getFreePort();
 			let received: grpc.Metadata | undefined;
 			const backendPort = await startServer((call) => {
 				received = call.metadata;
 				call.on("data", () => call.write(PONG));
 			});
-			const [proxy, client] = [createProxy(28106, backendPort), createClient(28106)];
+			const [proxy, client] = [createProxy(port, backendPort), createClient(port)];
 			const scenario = new TestScenario({ name: "Metadata", components: [proxy, client] });
 			const token = Buffer.from([0, 128, 255]);
 
@@ -989,13 +998,14 @@ describe("gRPC Stream Disconnect Reason", () => {
 		});
 
 		it("should pass the events on before the ending, also those whose hook takes time", async () => {
+			const port = await getFreePort();
 			const backendPort = await startServer((call) => {
 				call.on("data", () => {
 					call.write(PONG);
 					endWith(call, grpc.status.ABORTED, "second session");
 				});
 			});
-			const [proxy, client] = [createProxy(28105, backendPort), createClient(28105)];
+			const [proxy, client] = [createProxy(port, backendPort), createClient(port)];
 			const scenario = new TestScenario({ name: "Slow hook", components: [proxy, client] });
 
 			const result = await scenario.run(
@@ -1066,7 +1076,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 		expect(byName.get("expects UNAVAILABLE")?.error).toBeUndefined();
 		expect(byName.get("expects UNAVAILABLE")?.passed).toBe(true);
 		expect(byName.get("expects ABORTED")?.passed).toBe(false);
-		expect(byName.get("expects ABORTED")?.error).toBe("Assertion failed: aborted");
+		expect(byName.get("expects ABORTED")?.error?.split("\n")[0]).toBe("Assertion failed: aborted");
 	});
 
 	describe("parallel test cases on one client", () => {
@@ -1090,7 +1100,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			const failed = result.testCases.find((tc) => tc.name === "does not expect it");
 			expect(failed?.passed).toBe(false);
-			expect(failed?.error).toBe("14 UNAVAILABLE: worker stops");
+			expect(withoutPlace(failed?.error)).toBe("14 UNAVAILABLE: worker stops");
 			expect(result.testCases.find((tc) => tc.name === "expects it")?.error).toBeUndefined();
 			// The error belongs to this test case only
 			expect(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId)).toEqual([unaware.testCaseId]);
@@ -1145,7 +1155,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 
 			const result = await scenario.run(handling("passes", true), failing);
 
-			expect(result.testCases.find((tc) => tc.name === "fails")?.error).toBe("Assertion failed");
+			expect(result.testCases.find((tc) => tc.name === "fails")?.error?.split("\n")[0]).toBe("Assertion failed");
 			expect(client.getUnhandledErrorEntries().map((entry) => entry.testCaseId)).toEqual([failing.testCaseId]);
 		});
 	});

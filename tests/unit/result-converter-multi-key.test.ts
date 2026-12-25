@@ -23,6 +23,7 @@ const makeStep = (overrides: Partial<TestStepResult> = {}): TestStepResult => ({
 	description: "send request",
 	componentName: "api",
 	messageType: "getUsers",
+	status: "passed",
 	passed: true,
 	duration: 50,
 	startTime: 1000,
@@ -55,7 +56,7 @@ const makeRecordingWriter = (): FileSystemWriter & { captured: CapturedAttachmen
 	return writer as unknown as FileSystemWriter & { captured: CapturedAttachment[] };
 };
 
-const baseOptions = { resultsDir: "/tmp/unused", maxPayloadSize: 1000 };
+const baseOptions = { resultsDir: "/tmp/unused" };
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -113,24 +114,8 @@ describe("convertStep — multi-key metadata (both mode)", () => {
 	});
 });
 
-describe("convertStep — multi-key metadata (parameters mode, deprecated alias)", () => {
-	it("aliases to attachments — same attachment output as the canonical mode", () => {
-		const step = makeStep({
-			metadata: { request: { method: "GET" }, response: { code: 200 } },
-		});
-		const writer = makeRecordingWriter();
-
-		const result = convertStep(step, 0, { ...baseOptions, includePayloads: "parameters" }, writer);
-
-		expect(result.attachments).toHaveLength(2);
-		expect(writer.captured).toHaveLength(2);
-		const paramNames = result.parameters.map((p: Parameter) => p.name);
-		expect(paramNames).not.toContain("request");
-	});
-});
-
 describe("convertStep — string payload (e.g. DataSource request)", () => {
-	it("writes the string verbatim into the JSON attachment", () => {
+	it("writes the string verbatim into a text attachment", () => {
 		const step = makeStep({
 			metadata: { request: 'async (c) => c.query("SELECT * FROM users")', response: [{ id: 1 }] },
 		});
@@ -139,7 +124,7 @@ describe("convertStep — string payload (e.g. DataSource request)", () => {
 		convertStep(step, 0, { ...baseOptions, includePayloads: "attachments" }, writer);
 
 		const captured = Object.fromEntries(writer.captured.map((c) => [c.filename.split("-").slice(1).join("-"), c]));
-		expect(captured["step-0-request.json"]?.content.toString("utf-8")).toBe(
+		expect(captured["step-0-request.txt"]?.content.toString("utf-8")).toBe(
 			'async (c) => c.query("SELECT * FROM users")'
 		);
 		expect(captured["step-0-response.json"]?.content.toString("utf-8")).toContain('"id"');

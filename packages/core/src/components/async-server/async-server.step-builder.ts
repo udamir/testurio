@@ -62,6 +62,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 			matcher?: (protocolContext: unknown) => boolean;
 		}
 	): void {
+		const check = this.argumentsOf("onConnection");
+		check.name("linkId", linkId);
+		check.hookOptions(options);
 		this.registerStep({
 			type: "onConnection",
 			description: `Link connection to ${linkId}`,
@@ -98,6 +101,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 			matcher?: (protocolContext: unknown) => boolean;
 		}
 	): AsyncServerHookBuilder<unknown> {
+		const check = this.argumentsOf("waitConnection");
+		check.name("linkId", linkId);
+		check.hookOptions(options);
 		return this.registerStep(
 			{
 				type: "waitConnection",
@@ -121,16 +127,23 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 *
 	 * @example
 	 * ```typescript
-	 * srv.onConnection().link("client1");
+	 * srv.onConnection("client1");
 	 * srv.onDisconnect("client1", () => {
 	 *   console.log("client1 disconnected");
 	 * });
 	 * ```
 	 */
 	onDisconnect(linkId: string, handler: () => void): void {
-		// Register the disconnect handler with the component
-		const component = this.component as AsyncServer<P>;
-		component.registerDisconnectHandler(linkId, handler);
+		const check = this.argumentsOf("onDisconnect");
+		check.name("linkId", linkId);
+		check.callback("handler", handler);
+		this.registerStep({
+			type: "onDisconnect",
+			description: `Handle disconnect ${linkId}`,
+			params: { linkId },
+			handlers: [{ type: "onDisconnect", params: { handler } }],
+			mode: "hook",
+		});
 	}
 
 	/**
@@ -149,6 +162,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * ```
 	 */
 	onBackendDisconnect(options?: { matcher?: (reason: DisconnectReason) => boolean }): void {
+		const check = this.argumentsOf("onBackendDisconnect");
+		check.hookOptions(options);
+		if (!(this.component as AsyncServer<P>).isProxy) {
+			throw check.invalid("targetAddress", "set for the server", undefined, "this step needs a proxy.");
+		}
 		this.registerStep({
 			type: "onBackendDisconnect",
 			description: "Expect the backend to end connections",
@@ -174,6 +192,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * ```
 	 */
 	waitDisconnect(linkId: string): AsyncServerHookBuilder<void> {
+		this.argumentsOf("waitDisconnect").name("linkId", linkId);
 		return this.registerStep(
 			{
 				type: "waitDisconnect",
@@ -202,6 +221,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		messageType: K,
 		options?: { linkId?: string; matcher?: (payload: TPayload) => boolean }
 	): AsyncServerHookBuilder<TPayload> {
+		const check = this.argumentsOf("onMessage");
+		check.name("messageType", messageType);
+		check.hookOptions(options, ["matcher", "linkId"]);
 		return this.registerStep(
 			{
 				type: "onMessage",
@@ -232,6 +254,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		messageType: K,
 		options?: { linkId?: string; matcher?: (payload: TPayload) => boolean }
 	): AsyncServerHookBuilder<TPayload> {
+		const check = this.argumentsOf("waitMessage");
+		check.name("messageType", messageType);
+		check.hookOptions(options, ["matcher", "linkId"]);
 		return this.registerStep(
 			{
 				type: "waitMessage",
@@ -260,6 +285,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		eventType: K,
 		payload: ValueOrFactory<ExtractEventPayload<P, K>>
 	): void {
+		const check = this.argumentsOf("sendEvent");
+		check.name("linkId", linkId);
+		check.name("eventType", eventType);
 		this.registerStep({
 			type: "sendEvent",
 			description: `Send event ${eventType} to ${linkId}`,
@@ -283,6 +311,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		eventType: K,
 		payload: ValueOrFactory<ExtractEventPayload<P, K>>
 	): void {
+		this.argumentsOf("broadcast").name("eventType", eventType);
 		this.registerStep({
 			type: "broadcast",
 			description: `Broadcast event ${eventType}`,
@@ -307,6 +336,8 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * ```
 	 */
 	disconnect(linkId: string, reason?: DisconnectReason): void {
+		this.argumentsOf("disconnect").name("linkId", linkId);
+		if (reason) (this.component as AsyncServer<P>).checkDisconnect(reason);
 		this.registerStep({
 			type: "disconnect",
 			description: `Disconnect ${linkId}`,
@@ -330,6 +361,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	onEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
 		eventType: K
 	): AsyncServerHookBuilder<TPayload> {
+		this.argumentsOf("onEvent").name("eventType", eventType);
 		return this.registerStep(
 			{
 				type: "onEvent",
@@ -357,6 +389,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 		eventType: K,
 		options?: { matcher?: (payload: TPayload) => boolean }
 	): AsyncServerHookBuilder<TPayload> {
+		const check = this.argumentsOf("waitEvent");
+		check.name("eventType", eventType);
+		check.hookOptions(options);
 		return this.registerStep(
 			{
 				type: "waitEvent",

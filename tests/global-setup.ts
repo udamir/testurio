@@ -35,6 +35,13 @@ let rabbitmqContext: RabbitMQTestContext | null = null;
 let mongodbContext: MongoDBTestContext | null = null;
 let clickhouseContext: ClickHouseTestContext | null = null;
 
+/** Tests without their container are skipped, which must not look like a passed run on CI. */
+function failOnCI(reason: string): void {
+	if (process.env.CI) {
+		throw new Error(`[Global Setup] ${reason}`);
+	}
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
 	// Disable Ryuk (Reaper) to avoid "Failed to connect to Reaper" errors
 	// We handle cleanup ourselves in the teardown function
@@ -49,6 +56,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	process.env.TESTURIO_DOCKER_AVAILABLE = String(dockerAvailable);
 
 	if (!dockerAvailable) {
+		failOnCI("Docker is not available");
 		console.log("[Global Setup] Docker not available - skipping container startup");
 		// Return empty teardown
 		return async () => {};
@@ -166,6 +174,19 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	} catch (error) {
 		console.error("[Global Setup] Error starting containers:", error);
 		// Don't throw - let tests handle missing containers via skip
+	}
+
+	const containers = {
+		redisContext,
+		postgresContext,
+		kafkaContext,
+		rabbitmqContext,
+		mongodbContext,
+		clickhouseContext,
+	};
+	const missing = Object.entries(containers).filter(([, context]) => context === null);
+	if (missing.length > 0) {
+		failOnCI(`Containers not started: ${missing.map(([name]) => name.replace("Context", "")).join(", ")}`);
 	}
 
 	// Return teardown function

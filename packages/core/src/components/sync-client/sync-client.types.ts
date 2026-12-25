@@ -10,19 +10,35 @@
  * - Strict mode: Returns typed request/response from service definition
  */
 
-import type { IsSyncLooseMode, ProtocolService } from "../../protocols/base";
+import type { IsSyncLooseMode, ProtocolService, SyncRequestOptions, WithStatus } from "../../protocols/base";
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
- * Uses $request phantom type from ISyncProtocol.
+ * Uses $request phantom type from ISyncProtocol. A protocol whose client may write a request in more
+ * ways than a hook gets it has the phantom type $clientRequest for them.
  */
-type ProtocolRawRequest<A> = A extends { $request: infer R } ? R : unknown;
+type ProtocolRawRequest<A> = A extends { readonly $clientRequest: infer C }
+	? C
+	: A extends { $request: infer R }
+		? R
+		: unknown;
 
 /**
  * Extract protocol's raw response type (for loose mode fallback).
  * Uses $response phantom type from ISyncProtocol.
  */
 type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
+
+/**
+ * A request with the options that every client takes. A field `timeout` of the service itself stays as it is.
+ */
+type WithRequestOptions<T> = unknown extends T
+	? T
+	: T extends unknown
+		? "timeout" extends keyof T
+			? T
+			: SyncRequestOptions<T>
+		: never;
 
 /**
  * Extract request data type from protocol service definition.
@@ -34,6 +50,8 @@ type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
  * In strict mode (with type parameter):
  * - Returns the typed request from service definition
  * - Provides full type safety for the specific operation
+ *
+ * Both also take `timeout`, see `SyncRequestOptions`.
  *
  * @template A - Protocol type
  * @template K - Operation/method key
@@ -47,14 +65,15 @@ type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
  * type StrictReq = ExtractRequestData<HttpProtocol<MyApi>, "getUsers">; // { method: "GET"; path: "/users" }
  * ```
  */
-export type ExtractRequestData<A, K> =
+export type ExtractRequestData<A, K> = WithRequestOptions<
 	IsSyncLooseMode<ProtocolService<A>> extends true
 		? ProtocolRawRequest<A>
 		: K extends keyof ProtocolService<A>
 			? ProtocolService<A>[K] extends { request: infer R }
 				? R
 				: ProtocolService<A>[K]
-			: ProtocolRawRequest<A>;
+			: ProtocolRawRequest<A>
+>;
 
 /**
  * Extract client response type from protocol.
@@ -79,11 +98,13 @@ export type ExtractRequestData<A, K> =
  * type StrictRes = ExtractClientResponse<HttpProtocol<MyApi>, "getUsers">; // { code: 200; body: User[] }
  * ```
  */
-export type ExtractClientResponse<A, K> =
+export type ExtractClientResponse<A, K> = WithStatus<
+	A,
 	IsSyncLooseMode<ProtocolService<A>> extends true
 		? ProtocolRawResponse<A>
 		: K extends keyof ProtocolService<A>
 			? ProtocolService<A>[K] extends { response: infer R }
 				? R
 				: ProtocolService<A>[K]
-			: ProtocolRawResponse<A>;
+			: ProtocolRawResponse<A>
+>;

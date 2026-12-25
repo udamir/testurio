@@ -36,6 +36,7 @@ export class PublisherStepBuilder<
 	 * @param options - Adapter-specific publish options
 	 */
 	publish<K extends Topic<T>>(topic: K, payload: ValueOrFactory<Payload<T, K>>, options?: TOptions): void {
+		this.argumentsOf("publish").name("topic", topic);
 		this.registerStep({
 			type: "publish",
 			description: `Publish to ${topic}`,
@@ -50,12 +51,17 @@ export class PublisherStepBuilder<
 	}
 
 	/**
-	 * Publish multiple messages in a batch (action step).
+	 * Publish multiple messages in a batch (action step). An empty batch sends nothing.
 	 *
 	 * @param topic - Topic name
 	 * @param messages - Adapter-specific batch messages
 	 */
 	publishBatch<K extends Topic<T>>(topic: K, messages: ValueOrFactory<TBatchMessage[]>): void {
+		const check = this.argumentsOf("publishBatch");
+		check.name("topic", topic);
+		if (!Array.isArray(messages) && typeof messages !== "function") {
+			throw check.invalid("messages", "a list of messages or a function that returns one", messages);
+		}
 		this.registerStep({
 			type: "publishBatch",
 			description: `Publish batch to ${topic}`,

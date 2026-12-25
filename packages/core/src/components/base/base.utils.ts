@@ -4,6 +4,7 @@
  * Utility functions for components and builders.
  */
 
+import { setTimeout } from "node:timers/promises";
 import type { Message, MessageMatcher } from "../../protocols/base";
 import type { PayloadMatcher } from "./base.types";
 import type { Step } from "./step.types";
@@ -58,61 +59,31 @@ export function createMessageMatcher<T = unknown>(
 	messageType: string | MessageMatcher<T>,
 	payloadMatcher?: PayloadMatcher<T>
 ): (message: Message<T>) => boolean {
-	return (message: Message<T>): boolean => {
-		// Match message type
-		const typeMatches =
-			typeof messageType === "function" ? messageType(message.type, message.payload) : messageType === message.type;
-
-		if (!typeMatches) return false;
+	const isMatch = ({ type, payload, traceId }: Message<T>): boolean => {
+		if (typeof messageType === "function" ? !messageType(type, payload) : messageType !== type) return false;
 		if (!payloadMatcher) return true;
-
-		// Match payload
-		if (payloadMatcher.type === "traceId") {
-			return message.traceId === payloadMatcher.value;
-		}
-
-		try {
-			return payloadMatcher.fn(message.payload);
-		} catch {
-			return false;
-		}
+		return payloadMatcher.type === "traceId" ? traceId === payloadMatcher.value : payloadMatcher.fn(payload);
 	};
+	return typeof messageType === "function" ? isMatch : Object.assign(isMatch, { messageTypes: [messageType] });
 }
 
 // =============================================================================
 // Errors
 // =============================================================================
 
-/**
- * Special error to signal message should be dropped.
- * Thrown by handlers to indicate the message should not be processed further.
- */
-export class DropMessageError extends Error {
-	constructor() {
-		super("Message dropped by hook");
-		this.name = "DropMessageError";
-	}
-}
-
-/**
- * Timeout error for wait operations.
- */
-export class TimeoutError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "TimeoutError";
-	}
-}
+export { DropMessageError, TimeoutError } from "../../errors/testurio-error";
 
 // =============================================================================
 // Sleep Utility
 // =============================================================================
 
 /**
- * Sleep for specified milliseconds.
+ * Sleep for specified milliseconds, or until the signal is aborted.
  */
-export function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+	await setTimeout(ms, undefined, { signal }).catch((error) => {
+		if (!signal?.aborted) throw error;
+	});
 }
 
 // =============================================================================

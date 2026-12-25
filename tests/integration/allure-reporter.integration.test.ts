@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { AllureReporter } from "@testurio/reporter-allure";
 import { Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Type Definitions
@@ -81,12 +82,6 @@ interface ServiceOperations {
 	};
 }
 
-// Port counter for this test file (17xxx range to avoid conflicts)
-let portCounter = 17000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // Helper functions for creating HTTP components
 const createMockServer = (name: string, port: number) =>
 	new Server(name, {
@@ -124,8 +119,8 @@ function normalizeForSnapshot(obj: unknown): unknown {
 		let normalized = obj.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<UUID>");
 		// Replace MD5 hashes (32 hex chars)
 		normalized = normalized.replace(/^[0-9a-f]{32}$/i, "<MD5_HASH>");
-		// Normalize file paths and line numbers in stack traces (handles both Windows and Unix paths)
-		normalized = normalized.replace(/at\s+[^\n]+\.(ts|js):\d+:\d+/g, "at <STACK_FRAME>");
+		// Replace a whole stack trace: its frames depend on the paths and on the Node version
+		normalized = normalized.replace(/(?:\n\s+at [^\n]+)+/g, "\n    at <STACK_FRAMES>");
 		// Normalize HTTP-format dates in response headers (RFC 7231 IMF-fixdate)
 		// e.g. "Thu, 04 Jun 2026 07:05:42 GMT"
 		normalized = normalized.replace(
@@ -233,7 +228,7 @@ describe("Allure Reporter Integration Tests", () => {
 
 	describe("Single Component Scenario", () => {
 		it("should generate report for client-mock scenario with single test case", async () => {
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
@@ -282,8 +277,8 @@ describe("Allure Reporter Integration Tests", () => {
 
 	describe("Multi-Component Chain Scenario", () => {
 		it("should generate report for client → proxy → mock chain", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -334,14 +329,13 @@ describe("Allure Reporter Integration Tests", () => {
 
 		it("should generate report for multiple requests (client to mock)", async () => {
 			// Use direct client-to-mock (no proxy) to avoid path routing conflicts
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
 			const reporter = new AllureReporter({
 				resultsDir: tempDir,
-				includePayloads: "parameters",
-				maxPayloadSize: 500,
+				includePayloads: "attachments",
 			});
 
 			const scenario = new TestScenario({
@@ -410,8 +404,8 @@ describe("Allure Reporter Integration Tests", () => {
 
 	describe("Multiple Test Cases", () => {
 		it("should generate report for multiple test cases in sequence", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backendServer = createMockServer("backend", backendPort);
 			const gatewayProxy = createProxyServer("gateway", proxyPort, backendPort);
 			const apiClient = createClient("api", proxyPort);
@@ -515,7 +509,7 @@ describe("Allure Reporter Integration Tests", () => {
 
 	describe("Failure Scenarios", () => {
 		it("should generate report with failed status for assertion error", async () => {
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
@@ -559,7 +553,7 @@ describe("Allure Reporter Integration Tests", () => {
 		});
 
 		it("should generate report with broken status for unexpected error", async () => {
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
@@ -600,7 +594,7 @@ describe("Allure Reporter Integration Tests", () => {
 		});
 
 		it("should generate report with mixed pass/fail results", async () => {
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
@@ -659,14 +653,13 @@ describe("Allure Reporter Integration Tests", () => {
 
 	describe("Payload Capture Configuration", () => {
 		it("should generate report with payload configuration enabled", async () => {
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
 			const reporter = new AllureReporter({
 				resultsDir: tempDir,
 				includePayloads: "both",
-				maxPayloadSize: 200,
 			});
 
 			const scenario = new TestScenario({
@@ -712,7 +705,7 @@ describe("Allure Reporter Integration Tests", () => {
 
 	describe("Environment Info", () => {
 		it("should write environment properties file", async () => {
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 
@@ -759,7 +752,7 @@ describe("Allure Reporter Integration Tests", () => {
 	describe("Complex Multi-Step Workflow", () => {
 		it("should generate comprehensive report for complex workflow", async () => {
 			// Use direct client-to-mock (no proxy) to avoid path routing conflicts
-			const mockPort = getNextPort();
+			const mockPort = await getFreePort();
 			const mockServer = createMockServer("backend", mockPort);
 			const apiClient = createClient("api", mockPort);
 

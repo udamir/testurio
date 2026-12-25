@@ -39,9 +39,9 @@ describe("gRPC Generator", () => {
 			const getUser = testService?.methods.find((m) => m.name === "GetUser");
 			expect(getUser).toBeDefined();
 			expect(getUser?.requestType).toBe("test.v1.GetUserRequest");
-			expect(getUser.responseType).toBe("test.v1.GetUserResponse");
-			expect(getUser.requestStreaming).toBe(false);
-			expect(getUser.responseStreaming).toBe(false);
+			expect(getUser?.responseType).toBe("test.v1.GetUserResponse");
+			expect(getUser?.requestStreaming).toBe(false);
+			expect(getUser?.responseStreaming).toBe(false);
 		});
 
 		it("extracts streaming methods", async () => {
@@ -144,6 +144,7 @@ describe("gRPC Generator", () => {
 				output: outputPath,
 				options: {
 					services: ["TestService"],
+					streaming: true,
 					metadata: { optionName: "required_metadata" },
 				},
 			};
@@ -189,7 +190,7 @@ describe("gRPC Generator", () => {
 			// Check service interface
 			expect(content).toContain("export interface TestService");
 			expect(content).toContain("GetUser:");
-			expect(content).toContain("z.infer<typeof getUserRequestSchema>");
+			expect(content).toContain("request: { payload: z.infer<typeof getUserRequestSchema> };");
 
 			// Check metadata field in interface
 			expect(content).toContain("metadata: z.infer<typeof getSecretDataMetadataSchema>");
@@ -208,6 +209,7 @@ describe("gRPC Generator", () => {
 				output: outputPath,
 				options: {
 					services: ["StreamTestService"],
+					streaming: true,
 				},
 			};
 
@@ -283,6 +285,7 @@ describe("gRPC Generator", () => {
 				output: outputPath,
 				options: {
 					services: ["StreamTestService"],
+					streaming: true,
 				},
 			};
 

@@ -23,7 +23,7 @@ export type QueryRowsFormat = Exclude<StreamableJSONDataFormat, "JSONEachRowWith
  * ClickHouse adapter configuration
  */
 export interface ClickHouseAdapterConfig {
-	/** Full URL (e.g., "http://localhost:8123"). Takes precedence over host/port. */
+	/** Full URL (e.g., "http://localhost:8123"). Instead of host and port. */
 	url?: string;
 	/** Host (default: "localhost") — used if `url` is not provided. */
 	host?: string;

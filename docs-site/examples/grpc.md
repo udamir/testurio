@@ -2,14 +2,6 @@
 
 Practical examples for testing gRPC services with Testurio.
 
-## Type-Safe Service Definition
-
-gRPC service definitions follow the sync `request` / `response` shape, with RPC method names as the operation IDs. The same `interface` powers both the client (typed `request(...)` payloads) and the server (typed `mockResponse((req) => ...)` callbacks).
-
-`GrpcStreamProtocol` uses the async `clientMessages` / `serverMessages` shape — see the streaming section below for an example.
-
-If you're generating schemas from `.proto`, jump to [Schema-First gRPC](#schema-first-grpc) at the bottom of the page.
-
 ## Unary RPC
 
 ```typescript
@@ -18,12 +10,12 @@ import { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
 
 interface UserService {
   GetUser: {
-    request: { user_id: number };
-    response: { id: number; name: string; email: string };
+    request: { payload: { user_id: number } };
+    response: { payload: { id: number; name: string; email: string } };
   };
   CreateUser: {
-    request: { name: string; email: string };
-    response: { id: number; name: string; email: string };
+    request: { payload: { name: string; email: string } };
+    response: { payload: { id: number; name: string; email: string } };
   };
 }
 
@@ -55,20 +47,18 @@ const scenario = new TestScenario({
 ### Get User
 
 ```typescript
-const tc = testCase('Get user by ID', (test) => {
+const getUser = testCase('Get user by ID', (test) => {
   const client = test.use(grpcClient);
   const server = test.use(grpcServer);
 
-  server.onRequest('GetUser', { user_id: 1 }).mockResponse(() => ({
-    id: 1,
-    name: 'Alice',
-    email: 'alice@example.com',
+  server.onRequest('GetUser', { matcher: ({ payload }) => payload.user_id === 1 }).mockResponse(() => ({
+    payload: { id: 1, name: 'Alice', email: 'alice@example.com' },
   }));
 
-  client.request('GetUser', { user_id: 1 });
+  client.request('GetUser', { payload: { user_id: 1 } });
 
-  client.onResponse('GetUser').assert((res) => {
-    return res.id === 1 && res.name === 'Alice';
+  client.onResponse('GetUser').assert(({ payload }) => {
+    return payload.id === 1 && payload.name === 'Alice';
   });
 });
 ```
@@ -76,53 +66,78 @@ const tc = testCase('Get user by ID', (test) => {
 ### Create User
 
 ```typescript
-const tc = testCase('Create new user', (test) => {
+const createUser = testCase('Create new user', (test) => {
   const client = test.use(grpcClient);
   const server = test.use(grpcServer);
 
-  server.onRequest('CreateUser').mockResponse((req) => ({
-    id: 100,
-    name: req.name ?? 'Unknown',
-    email: req.email ?? 'unknown@example.com',
+  server.onRequest('CreateUser').mockResponse(({ payload }) => ({
+    payload: { id: 100, name: payload.name, email: payload.email },
   }));
 
-  client.request('CreateUser', { name: 'Bob', email: 'bob@example.com' });
+  client.request('CreateUser', { payload: { name: 'Bob', email: 'bob@example.com' } });
 
-  client.onResponse('CreateUser').assert((res) => {
-    return res.name === 'Bob' && res.email === 'bob@example.com';
+  client.onResponse('CreateUser').assert(({ payload }) => {
+    return payload.name === 'Bob' && payload.email === 'bob@example.com';
   });
 });
 ```
 
-### Shared Mock Responses with `init()`
+### Error Status
+
+```typescript
+import { status } from '@grpc/grpc-js';
+
+const unknownUser = testCase('Unknown user', (test) => {
+  const client = test.use(grpcClient);
+  const server = test.use(grpcServer);
+
+  server.onRequest('GetUser').mockResponse(() => ({ code: status.NOT_FOUND, details: 'no such user' }));
+
+  client.request('GetUser', { payload: { user_id: 404 } });
+
+  client.onResponse('GetUser').assert('NOT_FOUND', (res) => res.code === status.NOT_FOUND);
+});
+```
+
+### Shared Mocks
 
 ```typescript
 scenario.init((test) => {
   const server = test.use(grpcServer);
 
-  server.onRequest('GetUser', { user_id: 1 }).mockResponse(() => ({
-    id: 1,
-    name: 'Alice',
-    email: 'alice@example.com',
+  server.onRequest('GetUser', { matcher: ({ payload }) => payload.user_id === 1 }).mockResponse(() => ({
+    payload: { id: 1, name: 'Alice', email: 'alice@example.com' },
   }));
 
-  server.onRequest('CreateUser').mockResponse((req) => ({
-    id: 100,
-    name: req.name ?? 'Unknown',
-    email: req.email ?? 'unknown@example.com',
+  server.onRequest('CreateUser').mockResponse(({ payload }) => ({
+    payload: { id: 100, name: payload.name, email: payload.email },
   }));
 });
 
 // Test cases use the shared mocks
-const tc = testCase('Get user by ID', (test) => {
+const withSharedMock = testCase('Get user by ID', (test) => {
   const client = test.use(grpcClient);
 
-  client.request('GetUser', { user_id: 1 });
-  client.onResponse('GetUser').assert((res) => res.name === 'Alice');
+  client.request('GetUser', { payload: { user_id: 1 } });
+  client.onResponse('GetUser').assert(({ payload }) => payload.name === 'Alice');
 });
 ```
 
 ## Bidirectional Streaming
+
+The type of a message is the field of its `oneof` that is set:
+
+```protobuf
+message ClientMessage {
+  oneof message { ChatMessage chat = 1; }
+}
+message ServerMessage {
+  oneof message { ChatEvent chat = 1; SystemEvent system = 2; }
+}
+service ChatService {
+  rpc Chat(stream ClientMessage) returns (stream ServerMessage);
+}
+```
 
 ```typescript
 import { AsyncClient, AsyncServer, TestScenario, testCase } from 'testurio';
@@ -130,11 +145,11 @@ import { GrpcStreamProtocol } from '@testurio/protocol-grpc';
 
 interface ChatStream {
   clientMessages: {
-    ChatMessage: { userId: string; text: string };
+    chat: { chat: { user_id: string; text: string } };
   };
   serverMessages: {
-    ChatMessage: { userId: string; text: string; timestamp: number };
-    SystemMessage: { text: string };
+    chat: { chat: { user_id: string; text: string; timestamp: number } };
+    system: { system: { text: string } };
   };
 }
 
@@ -156,25 +171,22 @@ const streamClient = new AsyncClient('chat-client', {
   targetAddress: { host: 'localhost', port: 50052 },
 });
 
-const tc = testCase('Chat stream', (test) => {
+const chat = testCase('Chat stream', (test) => {
   const client = test.use(streamClient);
   const server = test.use(streamServer);
 
-  server.onMessage('ChatMessage').mockEvent('ChatMessage', (payload) => ({
-    userId: payload.userId,
-    text: `Echo: ${payload.text}`,
-    timestamp: Date.now(),
+  server.onMessage('chat').mockEvent('chat', ({ chat }) => ({
+    chat: { user_id: chat.user_id, text: `Echo: ${chat.text}`, timestamp: 1 },
   }));
 
-  client.sendMessage('ChatMessage', { userId: 'alice', text: 'Hello!' });
+  client.connect();
+  client.sendMessage('chat', { chat: { user_id: 'alice', text: 'Hello!' } });
 
-  client.waitEvent('ChatMessage').timeout(2000).assert((msg) => {
-    return msg.text.includes('Echo:');
-  });
+  client.waitEvent('chat').timeout(2000).assert(({ chat }) => chat.text === 'Echo: Hello!');
 });
 ```
 
-## Schema-First gRPC
+## Generated Schemas
 
 ```bash
 testurio generate user-service.proto -o ./generated/user-service.schema.ts
@@ -183,7 +195,7 @@ testurio generate user-service.proto -o ./generated/user-service.schema.ts
 ```typescript
 import { userServiceSchema } from './generated/user-service.schema';
 
-const grpcServer = new Server('grpc-backend', {
+const checkedServer = new Server('grpc-backend', {
   protocol: new GrpcUnaryProtocol({
     protoPath: PROTO_PATH,
     serviceName: SERVICE_NAME,

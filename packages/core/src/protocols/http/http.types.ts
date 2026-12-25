@@ -32,6 +32,7 @@
  * ```
  */
 
+import type { InferSyncService, SyncSchemaInput } from "../../validation/validation.types";
 import type { SyncOperation, SyncRequestOptions } from "../base";
 
 // =============================================================================
@@ -61,8 +62,8 @@ export type HasPathParams<T extends string> = T extends `${string}{${string}}${s
 /**
  * Transform HTTP request type to expand path templates
  */
-export type ExpandHttpRequest<T> = T extends { path: infer P extends string }
-	? Omit<T, "path"> & { path: ExpandPath<P> }
+export type ExpandHttpRequest<T> = T extends { path: string }
+	? { [K in keyof T]: K extends "path" ? ExpandPath<T[K] & string> : T[K] }
 	: T;
 
 /**
@@ -87,11 +88,11 @@ export type ExtractPathParams<T extends string> =
  * @example
  * ```typescript
  * type T = WithFlexibleHeaders<{ headers?: { Authorization: string } }>;
- * //   ^? { headers?: { Authorization: string } & Record<string, string | undefined> }
+ * //   ^? { headers?: { Authorization: string } & HttpHeaders }
  * ```
  */
 export type WithFlexibleHeaders<T> = T extends { headers?: infer H }
-	? Omit<T, "headers"> & { headers?: H & Record<string, string | undefined> }
+	? Omit<T, "headers"> & { headers?: H & HttpHeaders }
 	: T;
 
 /**
@@ -144,14 +145,37 @@ export type TransformHttpService<S> = {
 		: S[K];
 };
 
+/** A request of a schema in a server hook: with the path parameters, unless the schema describes them itself */
+type SchemaServerRequest<T> = T extends { path: infer P extends string }
+	? "params" extends keyof T
+		? ExpandHttpRequest<T>
+		: ExtractPathParamNames<P> extends never
+			? ExpandHttpRequest<T>
+			: ExpandHttpRequest<T> & { params: ExtractPathParams<P> }
+	: T;
+
+/**
+ * The service of a schema, with the same handling of path templates as `TransformHttpService`:
+ * `path: z.literal("/users/{id}")` stands for every path that fits.
+ */
+export type HttpServiceOfSchema<S extends SyncSchemaInput> = {
+	[K in keyof S]: InferSyncService<S>[K] extends { request: infer R; response: infer Res }
+		? { request: ExpandHttpRequest<R>; serverRequest: SchemaServerRequest<R>; response: Res }
+		: never;
+};
+
 // =============================================================================
 // HTTP Request/Response Types
 // =============================================================================
 
 /**
- * HTTP headers type - allows any string key (case-insensitive at runtime)
+ * HTTP headers type - allows any string key (case-insensitive at runtime).
+ * An array is one header line for each value. In received headers only `set-cookie` is an array.
  */
-export type HttpHeaders = Record<string, string | undefined>;
+export type HttpHeaders = Record<string, string | string[] | undefined>;
+
+/** Values of a query. A list is sent as one pair for each value, undefined is not sent. */
+export type HttpQuery = Record<string, string | number | boolean | Array<string | number | boolean> | undefined>;
 
 /**
  * HTTP-specific request options
@@ -161,22 +185,12 @@ export interface HttpRequestOptions extends SyncRequestOptions {
 	method: string;
 	/** URL path */
 	path: string;
+	/** Query as a text (without leading ?) or as an object of values */
+	query?: string | HttpQuery;
 	/** Request headers (any string key, case-insensitive at runtime) */
 	headers?: HttpHeaders;
 	/** Request body (HTTP-specific alias for payload) */
 	body?: unknown;
-}
-
-/**
- * HTTP protocol options (for client configuration)
- */
-export interface HttpOptions {
-	/** Base URL */
-	baseUrl?: string;
-	/** Request timeout in milliseconds */
-	timeout?: number;
-	/** Default headers */
-	headers?: HttpHeaders;
 }
 
 /**
@@ -191,8 +205,8 @@ export interface HttpRequest<TBody = unknown> {
 	params?: Record<string, string>;
 	/** Request headers (any string key, case-insensitive at runtime) */
 	headers?: HttpHeaders;
-	/** Query string (without leading ?) */
-	query?: string;
+	/** Values of the query, all as texts. A name that comes more than once has a list. */
+	query?: Record<string, string | string[]>;
 	/** Request body */
 	body?: TBody;
 }
@@ -257,65 +271,3 @@ export interface DefaultHttpOperations {
 export type HttpOperations<T = object> = {
 	[K in keyof T]: SyncOperation<HttpRequest, HttpResponse>;
 };
-
-/**
- * Check if protocol is in loose mode (using default operations)
- *
- * @template S - Service definition from protocol
- * @returns true if loose mode, false if strict mode
- *
- * Detection logic:
- * - If `string extends keyof S` is true, it means S has an index signature
- * - Index signature = loose mode (any string key is valid)
- * - Specific keys only = strict mode (only defined keys are valid)
- *
- * @example
- * ```typescript
- * type Loose = IsHttpLooseMode<DefaultHttpOperations>; // true
- * type Strict = IsHttpLooseMode<{ getUsers: {...} }>; // false
- * ```
- */
-export type IsHttpLooseMode<S> = string extends keyof S ? true : false;
-
-/**
- * Get valid operation ID type based on mode
- *
- * @template A - Protocol type
- * @returns string (loose mode) or keyof service (strict mode)
- *
- * @example
- * ```typescript
- * // Loose mode protocol
- * type LooseId = HttpOperationId<HttpProtocol>; // string
- *
- * // Strict mode protocol
- * type StrictId = HttpOperationId<HttpProtocol<MyApi>>; // "getUsers" | "createUser"
- * ```
- */
-export type HttpOperationId<S> = IsHttpLooseMode<S> extends true ? string : keyof S & string;
-
-/**
- * HTTP Protocol type marker
- *
- * Declares the types used by HttpProtocol for type inference.
- * Components use `$types` to extract request/response/service types.
- *
- * @template S - HTTP service definition (operation ID -> { request, response })
- *
- * @example
- * ```typescript
- * // HttpProtocol declares this internally:
- * declare readonly __types: HttpProtocolTypes<S>;
- *
- * // Components extract types via:
- * type Service = ProtocolService<HttpProtocol<MyService>>; // MyService
- * type Request = ExtractRequestData<HttpProtocol<MyService>, 'getUsers'>; // { method, path }
- * ```
- */
-export interface HttpProtocolTypes<S extends HttpOperations = HttpOperations> {
-	readonly request: HttpRequest;
-	readonly response: HttpResponse;
-	readonly options: HttpRequestOptions;
-	/** Service definition for type-safe operations */
-	readonly service: S;
-}

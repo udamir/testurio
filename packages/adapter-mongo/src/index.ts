@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import { DataSource } from "testurio";
+ * import { DataSource, testCase } from "testurio";
  * import { MongoAdapter } from "@testurio/adapter-mongo";
  *
  * const mongo = new DataSource("mongodb", {

@@ -15,9 +15,6 @@ import type { Codec } from "../../codecs";
  * @template TOptions - Adapter-specific publish options
  * @template TBatchMessage - Adapter-specific batch message type
  * @template P - Adapter-specific subscribe-time params (e.g., KafkaSubscribeParams).
- *               Slot 4 (v5.6) — appended after TBatchMessage so that existing
- *               Publisher declarations of the form `IMQAdapter<unknown, TOptions, TBatchMessage>`
- *               remain valid (P defaults to `unknown`).
  */
 export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessage = unknown, P = unknown> {
 	/**
@@ -28,7 +25,7 @@ export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessag
 	/**
 	 * Create a publisher adapter.
 	 *
-	 * **Codec contract (R1, task 034):** Implementations MUST call
+	 * **Codec contract:** Implementations MUST call
 	 * `codec.encode(payload, topic)` on every publish, passing the **concrete**
 	 * destination topic as the dispatch key. The key MUST be the broker-side
 	 * topic identity (Kafka: topic name; RabbitMQ: routing key; Redis: channel) —
@@ -43,14 +40,13 @@ export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessag
 	/**
 	 * Create a subscriber adapter.
 	 *
-	 * v5.8: signature unchanged from master — `codec` is the only argument.
 	 * Adapter-wide subscribe-time defaults live on the concrete adapter's own
 	 * config (e.g. `KafkaAdapterConfig.defaultSubscribeParams`) and are read by
 	 * the adapter at materialization time. The component never constructs `P`.
 	 * Per-call subscribe-level overrides flow through
 	 * `IMQSubscriberAdapter.subscribe(topics, params?)`.
 	 *
-	 * **Codec contract (R1, task 034):** Implementations MUST call
+	 * **Codec contract:** Implementations MUST call
 	 * `codec.decode(wire, topic)` on every received message, passing the
 	 * **concrete** topic the message actually arrived on. Specifically:
 	 * - Kafka: `payload.topic` (the broker-resolved concrete topic — KafkaJS
@@ -68,9 +64,19 @@ export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessag
 	createSubscriber(codec?: Codec): Promise<IMQSubscriberAdapter<TMessage, P>>;
 
 	/**
-	 * Dispose of adapter resources.
+	 * Dispose of adapter resources. The scenario calls it at the end of a run.
+	 * The adapter must work again after it, because a scenario can run more than once.
 	 */
 	dispose(): Promise<void>;
+}
+
+/** What an adapter knows about a published message */
+export interface PublishResult {
+	/**
+	 * Receivers that got it, for a batch the sum of all its messages. With 0 the test case gets a warning.
+	 * Leave it out when the broker does not tell.
+	 */
+	receivers?: number;
 }
 
 /**
@@ -95,7 +101,7 @@ export interface IMQPublisherAdapter<TOptions = unknown, TBatchMessage = unknown
 	 * @param payload - Message payload
 	 * @param options - Adapter-specific options (key, headers, etc.)
 	 */
-	publish(topic: string, payload: unknown, options?: TOptions): Promise<void>;
+	publish(topic: string, payload: unknown, options?: TOptions): Promise<void> | Promise<PublishResult>;
 
 	/**
 	 * Publish multiple messages in a batch.
@@ -104,7 +110,13 @@ export interface IMQPublisherAdapter<TOptions = unknown, TBatchMessage = unknown
 	 * @param topic - Topic name
 	 * @param messages - Adapter-specific batch messages
 	 */
-	publishBatch(topic: string, messages: TBatchMessage[]): Promise<void>;
+	publishBatch(topic: string, messages: TBatchMessage[]): Promise<void> | Promise<PublishResult>;
+
+	/**
+	 * Register handler for errors that belong to no publish call, for example a lost connection.
+	 * They fail the test cases that are running.
+	 */
+	onError?(handler: (error: Error) => void): void;
 
 	/**
 	 * Close the publisher and release resources.
@@ -134,9 +146,7 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 
 	/**
 	 * Subscribe to a topic OR a batch of topics, AND start delivery if not
-	 * already started. This single method covers what was previously
-	 * `subscribe` + `startConsuming` (v5.0 — startConsuming removed from
-	 * the interface; folded into the first `subscribe` call's path).
+	 * already started.
 	 *
 	 * **Contract:**
 	 * - Accepts a single topic string or an array. Adapters MAY batch broker
@@ -145,13 +155,15 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 	 * - Idempotent per topic — already-subscribed topics in the input array
 	 *   are no-ops. Params from the first EXPLICIT subscribe of a topic are
 	 *   honored; later calls' params on the same topic produce a warning when
-	 *   they differ (Kafka adapter — see v5.7 design).
+	 *   they differ (Kafka adapter).
 	 * - The first call activates the adapter's delivery loop. Subsequent calls
 	 *   do not need to re-activate.
 	 * - MUST NOT return until newly-published messages on the subscribed
 	 *   topics will be delivered (Kafka: await `GROUP_JOIN` event).
+	 * - `isConnected` MUST be true when it has resolved, also after a reconnect
+	 *   that was needed for the new topics.
 	 *
-	 * **`params` semantics (v5.7 + v5.8)**: `Partial<P>` because subscribe-level
+	 * **`params` semantics**: `Partial<P>` because subscribe-level
 	 * params are per-call overrides. Adapter-wide defaults are stored at
 	 * construction time from the adapter's own config. Passing `undefined`
 	 * means "use stored defaults, no per-topic opinion" (auto-subscribe path);
@@ -181,30 +193,32 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 	 * Topic is passed separately from message to allow hook matching.
 	 * Adapter extracts topic from its native format.
 	 *
-	 * **Parameter order**: `(topic, message)` — preserved from the master
-	 * contract. Kafka/Rabbit/Redis subscriber adapters all call back in this
-	 * order; do not flip it.
+	 * **Parameter order**: `(topic, message)`.
+	 *
+	 * An adapter that acknowledges messages waits for the promise of the handler, others ignore it. It
+	 * resolves when the hooks have run, with `false` when the message is invalid or a hook failed, and
+	 * it never rejects.
+	 * A wait step does not hold it up, because it may run only after later messages have arrived.
 	 *
 	 * @param handler - Function receiving (topic, message)
 	 */
-	onMessage(handler: (topic: string, message: TMessage) => void): void;
+	onMessage(handler: (topic: string, message: TMessage) => Promise<boolean>): void;
 
 	/**
 	 * Register handler for adapter-level errors.
 	 *
-	 * v5.5: under per-TC isolation the `Subscriber` component binds a per-TC
-	 * closure here at materialization time so the captured `testCaseId`
-	 * attributes the error to the originating TC.
+	 * The error fails the test case that owns this subscriber.
 	 */
 	onError(handler: (error: Error) => void): void;
 
 	/**
-	 * Register handler for broker disconnection.
+	 * Register handler for a lost connection. It fails the open waits of the test
+	 * case that owns this subscriber.
 	 *
-	 * v5.5: under per-TC isolation the `Subscriber` component binds a per-TC
-	 * closure here at materialization time so disconnect rejects only that
-	 * TC's pending hooks (other TCs run on independent adapters and are
-	 * unaffected).
+	 * **Contract:** Call it only when messages can no longer arrive although the
+	 * test expects them. A reconnect that the adapter makes itself, for example
+	 * inside `subscribe()`, is no lost connection, and neither is `close()`.
+	 * A subscription made before the reconnect MUST survive it.
 	 */
 	onDisconnect(handler: () => void): void;
 
@@ -212,10 +226,7 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 	 * Close the subscriber AND release every resource it owns (broker
 	 * connection, dedicated client, queues, etc.).
 	 *
-	 * **v5.5 strengthened contract**: under per-TC materialization, `close()`
-	 * runs once per TC, so resources cannot be "managed externally" — the
-	 * adapter owns teardown end-to-end. Adapters that leave a per-instance
-	 * broker connection open (legacy Redis pubsub) must be fixed.
+	 * It runs once per test case. Nothing else closes what belongs to this subscriber.
 	 */
 	close(): Promise<void>;
 }

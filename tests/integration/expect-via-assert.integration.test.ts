@@ -6,11 +6,13 @@
  * messages, source links point to the user's expect(...) line, and the
  * D-3 truthiness flip allows expect-only bodies without `return true;`.
  *
- * Port range: 31xxx
+ * The predicates are annotated with `: undefined` because the predicate type does not
+ * accept `void` yet (F-75); remove the annotations once it does.
  */
 
 import { Client, HttpProtocol, Server, TestScenario, testCase, expect as texpect } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 interface ServiceOperations {
 	getUser: {
@@ -19,13 +21,8 @@ interface ServiceOperations {
 	};
 }
 
-let portCounter = 31000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
-function buildPair(mockResponse: { code: number; body: unknown }) {
-	const backendPort = getNextPort();
+async function buildPair(mockResponse: { code: number; body: unknown }) {
+	const backendPort = await getFreePort();
 	const backend = new Server("backend", {
 		protocol: new HttpProtocol<ServiceOperations>(),
 		listenAddress: { host: "localhost", port: backendPort },
@@ -39,7 +36,7 @@ function buildPair(mockResponse: { code: number; body: unknown }) {
 
 describe("expect() via .assert() — D-3 truthiness flip", () => {
 	it("passes when expect succeeds and predicate returns undefined (no `return true;`)", async () => {
-		const { backend, api } = buildPair({ code: 200, body: {} });
+		const { backend, api } = await buildPair({ code: 200, body: {} });
 		const scenario = new TestScenario({
 			name: "D-3 flip — passing case",
 			components: [backend, api],
@@ -52,7 +49,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 			backendC
 				.onRequest("getUser", { method: "GET", path: "/user" })
 				.mockResponse(() => ({ code: 200, body: { id: 1, name: "Alice", role: "user" } }));
-			apiC.onResponse("getUser").assert((res) => {
+			apiC.onResponse("getUser").assert((res): undefined => {
 				texpect(res.code).toBe(200);
 				// no return; undefined now passes
 			});
@@ -63,7 +60,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 	});
 
 	it("fails with Expected/Received + source link when expect fails", async () => {
-		const { backend, api } = buildPair({ code: 404, body: { error: "Not Found" } });
+		const { backend, api } = await buildPair({ code: 404, body: { error: "Not Found" } });
 		const scenario = new TestScenario({
 			name: "D-3 flip — failing case",
 			components: [backend, api],
@@ -76,7 +73,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 			backendC
 				.onRequest("getUser", { method: "GET", path: "/user" })
 				.mockResponse(() => ({ code: 404, body: { error: "Not Found" } }));
-			apiC.onResponse("getUser").assert((res) => {
+			apiC.onResponse("getUser").assert((res): undefined => {
 				texpect(res.code).toBe(200);
 			});
 		});
@@ -84,13 +81,13 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 		const result = await scenario.run(tc);
 		expect(result.passed).toBe(false);
 		const message = result.testCases[0]?.error ?? "";
-		expect(message).toContain("Expected: 200");
+		expect(message).toContain("Expected: toBe 200");
 		expect(message).toContain("Received: 404");
 		expect(message).toContain("tests/integration/expect-via-assert.integration.test.ts");
 	});
 
 	it("renders a Diff: block for toEqual mismatches on nested objects", async () => {
-		const { backend, api } = buildPair({ code: 200, body: { id: 1, name: "Bob", role: "user" } });
+		const { backend, api } = await buildPair({ code: 200, body: { id: 1, name: "Bob", role: "user" } });
 		const scenario = new TestScenario({
 			name: "toEqual diff",
 			components: [backend, api],
@@ -103,7 +100,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 			backendC
 				.onRequest("getUser", { method: "GET", path: "/user" })
 				.mockResponse(() => ({ code: 200, body: { id: 1, name: "Bob", role: "user" } }));
-			apiC.onResponse("getUser").assert((res) => {
+			apiC.onResponse("getUser").assert((res): undefined => {
 				if (res.code === 200) {
 					texpect(res.body).toEqual({ id: 1, name: "Alice", role: "user" });
 				}
@@ -119,7 +116,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 	});
 
 	it("toMatchObject allows extra keys", async () => {
-		const { backend, api } = buildPair({ code: 200, body: { id: 1, name: "Alice", role: "user" } });
+		const { backend, api } = await buildPair({ code: 200, body: { id: 1, name: "Alice", role: "user" } });
 		const scenario = new TestScenario({
 			name: "toMatchObject extra keys",
 			components: [backend, api],
@@ -132,7 +129,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 			backendC
 				.onRequest("getUser", { method: "GET", path: "/user" })
 				.mockResponse(() => ({ code: 200, body: { id: 1, name: "Alice", role: "user" } }));
-			apiC.onResponse("getUser").assert((res) => {
+			apiC.onResponse("getUser").assert((res): undefined => {
 				if (res.code === 200) {
 					texpect(res.body).toMatchObject({ id: 1 });
 				}
@@ -144,7 +141,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 	});
 
 	it(".not.toBe failure shows 'not.toBe' operator", async () => {
-		const { backend, api } = buildPair({ code: 200, body: {} });
+		const { backend, api } = await buildPair({ code: 200, body: {} });
 		const scenario = new TestScenario({
 			name: "not.toBe failing",
 			components: [backend, api],
@@ -157,7 +154,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 			backendC
 				.onRequest("getUser", { method: "GET", path: "/user" })
 				.mockResponse(() => ({ code: 200, body: { id: 1, name: "Alice", role: "user" } }));
-			apiC.onResponse("getUser").assert((res) => {
+			apiC.onResponse("getUser").assert((res): undefined => {
 				texpect(res.code).not.toBe(200);
 			});
 		});
@@ -169,7 +166,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 	});
 
 	it("first expect failure surfaces; second never runs", async () => {
-		const { backend, api } = buildPair({ code: 404, body: { error: "x" } });
+		const { backend, api } = await buildPair({ code: 404, body: { error: "x" } });
 		const scenario = new TestScenario({
 			name: "first failure short-circuits",
 			components: [backend, api],
@@ -184,7 +181,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 			backendC
 				.onRequest("getUser", { method: "GET", path: "/user" })
 				.mockResponse(() => ({ code: 404, body: { error: "x" } }));
-			apiC.onResponse("getUser").assert((res) => {
+			apiC.onResponse("getUser").assert((res): undefined => {
 				texpect(res.code).toBe(200); // throws here
 				secondMatcherInvoked = true;
 				texpect(res.code).toBeLessThan(500);
@@ -199,7 +196,7 @@ describe("expect() via .assert() — D-3 truthiness flip", () => {
 
 describe("backward compatibility — boolean predicates", () => {
 	it("returning true still passes", async () => {
-		const { backend, api } = buildPair({ code: 200, body: {} });
+		const { backend, api } = await buildPair({ code: 200, body: {} });
 		const scenario = new TestScenario({
 			name: "bool true",
 			components: [backend, api],
@@ -220,7 +217,7 @@ describe("backward compatibility — boolean predicates", () => {
 	});
 
 	it("returning false still fails with the generic message", async () => {
-		const { backend, api } = buildPair({ code: 404, body: { error: "x" } });
+		const { backend, api } = await buildPair({ code: 404, body: { error: "x" } });
 		const scenario = new TestScenario({
 			name: "bool false",
 			components: [backend, api],

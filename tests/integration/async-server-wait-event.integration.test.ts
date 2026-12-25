@@ -6,13 +6,13 @@
  * - Must be waiting when event arrives
  * - Error if event arrives before step starts (strict ordering)
  * - Supports full handler chain (assert, transform, proxy, drop, timeout)
- *
- * Port range: 18xxx
  */
 
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
+import { pause } from "../helpers/pause";
 
 // ============================================================================
 // Message Type Definitions
@@ -48,12 +48,6 @@ interface WaitEventTestService {
 	};
 }
 
-// Port counter for this test file (18xxx range)
-let portCounter = 18000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // Helper functions for creating TCP components
 const createMockServer = (name: string, port: number) =>
 	new AsyncServer(name, {
@@ -61,9 +55,10 @@ const createMockServer = (name: string, port: number) =>
 		listenAddress: { host: "localhost", port },
 	});
 
-const createClient = (name: string, port: number) =>
+/** With `manualConnect` the test case connects itself, after its connection hooks are in place. */
+const createClient = (name: string, port: number, { manualConnect = false } = {}) =>
 	new AsyncClient(name, {
-		autoConnect: true,
+		autoConnect: !manualConnect,
 		protocol: new TcpProtocol<WaitEventTestService>(),
 		targetAddress: { host: "localhost", port },
 	});
@@ -78,8 +73,8 @@ const createProxyServer = (name: string, listenPort: number, targetPort: number)
 describe("AsyncServer waitEvent (Proxy Mode)", () => {
 	describe("Basic waitEvent", () => {
 		it("should block until backend event arrives", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -126,8 +121,8 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 
 	describe("waitEvent with matcher", () => {
 		it("should filter events by payload using matcher", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -178,8 +173,8 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 
 	describe("waitEvent with full handler chain", () => {
 		it("should support assert, transform via proxy, and timeout", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -235,8 +230,8 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 
 	describe("waitEvent with drop", () => {
 		it("should prevent forwarding to client when dropped", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);
@@ -275,15 +270,21 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 
 	describe("waitEvent strict ordering violation", () => {
 		it("should fail when event arrives before waitEvent starts", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
-			const client = createClient("client", proxyPort);
+			const client = createClient("client", proxyPort, { manualConnect: true });
 
 			const scenario = new TestScenario({
 				name: "waitEvent Strict Ordering Violation",
 				components: [backend, proxy, client],
+			});
+
+			// waitConnection() is strict: it must wait before the client connects, so the client is a parallel test case
+			const connectTc = testCase("client connects", (test) => {
+				pause(test, 100);
+				test.use(client).connect();
 			});
 
 			const tc = testCase("event arrives before waitEvent starts", (test) => {
@@ -303,7 +304,7 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 				test.use(proxy).waitEvent("Pong").timeout(500);
 			});
 
-			const result = await scenario.run(tc);
+			const result = await scenario.run(tc, connectTc);
 			expect(result.passed).toBe(false);
 			// Verify the error is specifically about strict ordering
 			const error = result.testCases[0]?.error ?? "";
@@ -313,8 +314,8 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 
 	describe("waitEvent timeout", () => {
 		it("should timeout when backend event never arrives", async () => {
-			const backendPort = getNextPort();
-			const proxyPort = getNextPort();
+			const backendPort = await getFreePort();
+			const proxyPort = await getFreePort();
 			const backend = createMockServer("backend", backendPort);
 			const proxy = createProxyServer("proxy", proxyPort, backendPort);
 			const client = createClient("client", proxyPort);

@@ -68,4 +68,28 @@ export interface Hook {
 	 * Used to skip already-resolved hooks in message matching.
 	 */
 	resolved?: boolean;
+
+	/** Message types that the hook can match; undefined = every message has to be tried */
+	messageTypes?: readonly string[];
+
+	/** How all types begin that the hook can match, when `messageTypes` is not known */
+	typePrefix?: string;
+
+	/** Set for a mock that answers every message of a kind, see `answerKey()` */
+	answerKey?: string;
+
+	/** Position in the order of declaration, set by the index */
+	order?: number;
+
+	/** Messages that the hook got */
+	callCount?: number;
+
+	/** A wait step whose message has arrived, while its handlers may still run */
+	taken?: boolean;
+
+	/** When it arrived, on the clock of performance.now() */
+	takenAt?: number;
+
+	/** First error that the matcher threw. The hook counts as not matching then. */
+	matcherError?: { error: unknown; reason: string; message: unknown };
 }

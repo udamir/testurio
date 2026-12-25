@@ -2,7 +2,7 @@
  * Assertion Collector Tests
  */
 
-import { AssertionCollector } from "testurio";
+import { AssertionCollector } from "testurio/internal";
 import { beforeEach, describe, expect, it } from "vitest";
 
 describe("AssertionCollector", () => {

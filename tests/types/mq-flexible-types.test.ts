@@ -1,5 +1,4 @@
 // Disable for file
-// biome-ignore-all lint/correctness/noUnusedVariables: test of types
 
 /**
  * Type Tests for MQ Flexible Type System (Loose/Strict Mode)
@@ -19,7 +18,7 @@ import type { DefaultTopics, IsLooseMode, Payload, Topic, Topics } from "../../p
 
 // Loose mode - DefaultTopics has index signature
 type LooseModeResult = IsLooseMode<DefaultTopics>; // Should be true
-const _looseModeCheck: LooseModeResult = true;
+assertType<LooseModeResult>(true);
 
 // Strict mode - specific keys only
 interface StrictTopics {
@@ -27,7 +26,7 @@ interface StrictTopics {
 	"order-events": { orderId: string; status: string };
 }
 type StrictModeResult = IsLooseMode<StrictTopics>; // Should be false
-const _strictModeCheck: StrictModeResult = false;
+assertType<StrictModeResult>(false);
 
 // =============================================================================
 // Test 2: Topic type extraction - Loose mode
@@ -36,9 +35,9 @@ const _strictModeCheck: StrictModeResult = false;
 type LooseTopicType = Topic<DefaultTopics>; // Should be string
 
 // In loose mode, any string is valid
-const _looseTopicAny: LooseTopicType = "any-topic-name";
-const _looseTopicAnother: LooseTopicType = "another.topic.with.dots";
-const _looseTopicNumbers: LooseTopicType = "topic-123";
+assertType<LooseTopicType>("any-topic-name");
+assertType<LooseTopicType>("another.topic.with.dots");
+assertType<LooseTopicType>("topic-123");
 
 // =============================================================================
 // Test 3: Topic type extraction - Strict mode
@@ -47,11 +46,11 @@ const _looseTopicNumbers: LooseTopicType = "topic-123";
 type StrictTopicType = Topic<StrictTopics>; // Should be "user-events" | "order-events"
 
 // In strict mode, only defined topics are valid
-const _strictTopicUser: StrictTopicType = "user-events";
-const _strictTopicOrder: StrictTopicType = "order-events";
+assertType<StrictTopicType>("user-events");
+assertType<StrictTopicType>("order-events");
 
 // @ts-expect-error - "invalid-topic" is not in StrictTopics
-const _invalidTopic: StrictTopicType = "invalid-topic";
+assertType<StrictTopicType>("invalid-topic");
 
 // =============================================================================
 // Test 4: Payload type extraction - Loose mode
@@ -60,10 +59,10 @@ const _invalidTopic: StrictTopicType = "invalid-topic";
 type LoosePayloadType = Payload<DefaultTopics, "any-topic">; // Should be unknown
 
 // In loose mode, payload is unknown (any data accepted)
-const _loosePayload1: LoosePayloadType = { anything: true };
-const _loosePayload2: LoosePayloadType = "string payload";
-const _loosePayload3: LoosePayloadType = 123;
-const _loosePayload4: LoosePayloadType = null;
+assertType<LoosePayloadType>({ anything: true });
+assertType<LoosePayloadType>("string payload");
+assertType<LoosePayloadType>(123);
+assertType<LoosePayloadType>(null);
 
 // =============================================================================
 // Test 5: Payload type extraction - Strict mode
@@ -73,14 +72,14 @@ type UserEventPayload = Payload<StrictTopics, "user-events">; // Should be { use
 type OrderEventPayload = Payload<StrictTopics, "order-events">; // Should be { orderId: string; status: string }
 
 // In strict mode, payload must match the defined type
-const _userPayload: UserEventPayload = { userId: "123", action: "created" };
-const _orderPayload: OrderEventPayload = { orderId: "ORD-1", status: "pending" };
+assertType<UserEventPayload>({ userId: "123", action: "created" });
+assertType<OrderEventPayload>({ orderId: "ORD-1", status: "pending" });
 
 // @ts-expect-error - missing required field 'action'
-const _invalidUserPayload: UserEventPayload = { userId: "123" };
+assertType<UserEventPayload>({ userId: "123" });
 
 // @ts-expect-error - wrong field type
-const _wrongTypePayload: UserEventPayload = { userId: 123, action: "created" };
+assertType<UserEventPayload>({ userId: 123, action: "created" });
 
 // =============================================================================
 // Test 6: Topics type constraint
@@ -93,7 +92,7 @@ interface ValidTopics extends Topics {
 }
 
 // Verify it satisfies Topics constraint
-const _topicsCheck: Topics = {} as ValidTopics;
+assertType<Topics>({} as ValidTopics);
 
 // =============================================================================
 // Test 7: Complex nested payload types
@@ -122,7 +121,7 @@ interface ComplexTopics {
 
 type ComplexPayload = Payload<ComplexTopics, "order-created">;
 
-const _complexPayload: ComplexPayload = {
+assertType<ComplexPayload>({
 	orderId: "ORD-123",
 	customer: {
 		id: "CUST-1",
@@ -138,7 +137,7 @@ const _complexPayload: ComplexPayload = {
 		{ productId: "PROD-2", quantity: 1, price: 49.99 },
 	],
 	metadata: { source: "web", campaign: "summer-sale" },
-};
+});
 
 // =============================================================================
 // Test 8: Union topic types
@@ -153,29 +152,29 @@ interface UnionTopics {
 
 type NotificationPayload = Payload<UnionTopics, "notifications">;
 
-const _emailNotification: NotificationPayload = {
+assertType<NotificationPayload>({
 	type: "email",
 	to: "user@example.com",
 	subject: "Hello",
-};
+});
 
-const _smsNotification: NotificationPayload = {
+assertType<NotificationPayload>({
 	type: "sms",
 	phone: "+1234567890",
 	message: "Hello",
-};
+});
 
-const _pushNotification: NotificationPayload = {
+assertType<NotificationPayload>({
 	type: "push",
 	deviceId: "device-123",
 	title: "New message",
-};
+});
 
 // =============================================================================
 // Runtime test to satisfy vitest (type tests are compile-time only)
 // =============================================================================
 
-import { describe, expect, it } from "vitest";
+import { assertType, describe, expect, it } from "vitest";
 
 describe("MQ Flexible Types", () => {
 	it("should compile type tests without errors", () => {

@@ -7,6 +7,7 @@
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AsyncClient, AsyncServer, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Type Definitions
@@ -26,12 +27,6 @@ interface WsTestService {
 	};
 }
 
-// Port counter for this test file (25xxx range)
-let portCounter = 25000;
-function getNextPort(): number {
-	return portCounter++;
-}
-
 // ============================================================================
 // WebSocket Error Tests
 // ============================================================================
@@ -39,11 +34,12 @@ function getNextPort(): number {
 describe("WebSocket Error Scenarios Integration Tests", () => {
 	describe("Connection Errors", () => {
 		it("should handle connection refused error", async () => {
+			const port = await getFreePort();
 			// Try to connect to a port with no server
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsTestService>(),
-				targetAddress: { host: "127.0.0.1", port: 19999 },
+				targetAddress: { host: "127.0.0.1", port },
 			});
 
 			const scenario = new TestScenario({
@@ -66,10 +62,11 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 		});
 
 		it("should handle connection timeout", async () => {
+			const port = await getFreePort();
 			const client = new AsyncClient("api", {
 				autoConnect: true,
 				protocol: new WebSocketProtocol<WsTestService>(),
-				targetAddress: { host: "10.255.255.1", port: 19998 }, // Non-routable IP for timeout
+				targetAddress: { host: "10.255.255.1", port }, // Non-routable IP for timeout
 			});
 
 			const scenario = new TestScenario({
@@ -93,7 +90,7 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 
 	describe("Message Handling", () => {
 		it("should handle normal message exchange", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<WsTestService>(),
 				listenAddress: { host: "localhost", port },
@@ -132,7 +129,7 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 		});
 
 		it("should timeout when waiting for message that never arrives", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<WsTestService>(),
 				listenAddress: { host: "localhost", port },
@@ -166,7 +163,7 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 
 	describe("Disconnect Handling", () => {
 		it("should handle server-initiated disconnect gracefully", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<WsTestService>(),
 				listenAddress: { host: "localhost", port },
@@ -199,7 +196,7 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 		});
 
 		it("should handle client disconnect gracefully", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<WsTestService>(),
 				listenAddress: { host: "localhost", port },
@@ -235,7 +232,7 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 
 	describe("Multiple Clients", () => {
 		it("should handle multiple clients connecting", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<WsTestService>(),
 				listenAddress: { host: "localhost", port },
@@ -275,12 +272,12 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 				test.use(client2).sendMessage("ping", { seq: 2 });
 				test
 					.use(client1)
-					.waitEvent("pong")
+					.waitEvent("pong", { matcher: (msg) => msg.seq === 1 })
 					.timeout(2000)
 					.assert((msg) => msg.seq === 1);
 				test
 					.use(client2)
-					.waitEvent("pong")
+					.waitEvent("pong", { matcher: (msg) => msg.seq === 2 })
 					.timeout(2000)
 					.assert((msg) => msg.seq === 2);
 			});
@@ -294,7 +291,7 @@ describe("WebSocket Error Scenarios Integration Tests", () => {
 
 	describe("Error Events", () => {
 		it("should handle error response from server", async () => {
-			const port = getNextPort();
+			const port = await getFreePort();
 			const server = new AsyncServer("backend", {
 				protocol: new WebSocketProtocol<WsTestService>(),
 				listenAddress: { host: "localhost", port },

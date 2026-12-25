@@ -9,8 +9,7 @@
  * that don't render ANSI can strip via `replace(/\x1b\[\d+m/g, "")`.
  *
  * Depth capped at MAX_DEPTH; beyond emits dimmed "…".
- * Whole-diff cap of 4 KB so a pathological structure can't blow up the
- * failure message.
+ * Whole-diff cap so that the failure message stays below 4 kB.
  */
 
 import { isDeepEqual } from "./deep-equal";
@@ -24,7 +23,7 @@ const RESET = "\x1b[0m";
 const INDENT = "  ";
 const MAX_DEPTH = 6;
 const MAX_LEAF_BYTES = 256;
-const MAX_DIFF_BYTES = 4096;
+const MAX_DIFF_BYTES = 2400;
 
 export function renderDiff(expected: unknown, actual: unknown): string {
 	let out: string;

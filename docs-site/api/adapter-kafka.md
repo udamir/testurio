@@ -1,77 +1,85 @@
 # @testurio/adapter-kafka
 
-Apache Kafka integration for Testurio via `Publisher` and `Subscriber` components.
+Kafka for `Publisher` and `Subscriber`.
 
 ```bash
 npm install @testurio/adapter-kafka --save-dev
 ```
 
-**Peer dependency:** `kafkajs`
-
 ## KafkaAdapter
 
 ```typescript
-import { Publisher, Subscriber } from 'testurio';
+import { Publisher, Subscriber, TestScenario, testCase } from 'testurio';
 import { KafkaAdapter } from '@testurio/adapter-kafka';
 
-const pub = new Publisher('kafka-pub', {
-  adapter: new KafkaAdapter({
-    brokers: ['localhost:9092'],
-    clientId: 'test-producer',
-  }),
-});
+interface OrderTopics {
+  'order-created': { orderId: string };
+}
 
-const sub = new Subscriber('kafka-sub', {
-  adapter: new KafkaAdapter({
-    brokers: ['localhost:9092'],
-    clientId: 'test-consumer',
-    // Omit defaultSubscribeParams.groupId for per-test-case auto-generated groupId.
-    // Provide it for shared-group opt-out.
-  }),
+const kafka = new KafkaAdapter({ brokers: ['localhost:9092'], testMode: true });
+
+const publisher = new Publisher<OrderTopics>('pub', { adapter: kafka });
+const subscriber = new Subscriber<OrderTopics>('sub', { adapter: kafka });
+
+const scenario = new TestScenario({ name: 'Orders', components: [publisher, subscriber] });
+
+const tc = testCase('order is published', (test) => {
+  test.use(publisher).publish('order-created', { orderId: 'ORD-1' }, { key: 'ORD-1' });
+  test.use(subscriber).waitMessage('order-created').assert((message) => message.payload.orderId === 'ORD-1');
 });
 ```
 
-### Constructor Options
+| Option | Default | Description |
+|---|---|---|
+| `brokers` | required | Addresses of the brokers |
+| `clientId` | `"testurio-kafka-adapter"` | Name of the client |
+| `defaultSubscribeParams` | — | [Defaults for subscriptions](#subscriptions) |
+| `testMode` | `false` | Shorter limits for local brokers |
+| `connectionTimeout` | `10000`, `3000` with `testMode` | Limit for connecting in ms |
+| `requestTimeout` | `30000` | Limit for a request in ms |
+| `groupJoinTimeoutMs` | `30000`, `5000` with `testMode` | Limit for joining the consumer group. After it the step fails with `ConsumerJoinTimeoutError` |
+| `ssl` | `false` | `true`, or the options of `node:tls` |
+| `sasl` | — | For example `{ mechanism: 'plain', username, password }` |
+| `logLevel` | `2` | Log of the Kafka client: `0` nothing, `1` errors, `2` warnings, `4` info, `5` debug |
+| `kafkaOptions`, `producerOptions`, `consumerOptions` | — | Further options of the client, the producer and the consumers |
 
-| Option                   | Type                    | Description                                                                                                                                                                                                                |
-| ------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `brokers`                | `string[]`              | Kafka broker addresses                                                                                                                                                                                                     |
-| `clientId`               | `string`                | _(optional)_ Kafka client identifier                                                                                                                                                                                       |
-| `defaultSubscribeParams` | `KafkaSubscribeParams`  | _(optional)_ Adapter-wide subscribe-time defaults. See [`KafkaSubscribeParams`](#kafkasubscribeparams) below.                                                                                                                |
-| `testMode`               | `boolean`               | _(optional, default `false`)_ Optimized timeouts for integration tests                                                                                                                                                     |
-| `groupJoinTimeoutMs`     | `number`                | _(optional, default `30000`; `5000` when `testMode: true`)_ Max time the subscriber adapter waits for `GROUP_JOIN` after `consumer.run()` before rejecting with `ConsumerJoinTimeoutError`.                                  |
+A wrong or unknown option throws `ERR_INVALID_OPTION`.
 
-#### `KafkaSubscribeParams`
+## Subscriptions
+
+| Parameter | Default | Description |
+|---|---|---|
+| `fromBeginning` | `false` | Read a new topic from its beginning |
+| `groupId` | a new group for each test case | Consumer group for all test cases. Only in `defaultSubscribeParams` |
+
+Leave `groupId` out unless the test is about consumer groups. With one, Kafka gives each message to only one of the test cases that run at the same time.
+
+A test case subscribes to the topics of all its hooks before its first step. For a topic with other parameters use `subscribe()`:
 
 ```typescript
-interface KafkaSubscribeParams {
-  groupId?: string;       // omit → auto-generated `testurio-${randomSuffix(8)}` per TC (recommended)
-  fromBeginning?: boolean;
-}
+const history = testCase('reads old messages', (test) => {
+  const sub = test.use(subscriber);
+
+  sub.subscribe('order-created', { fromBeginning: true });
+  sub.waitMessage('order-created');
+});
 ```
 
-Per-call overrides flow through the builder: `ev.subscribe('topic', { fromBeginning: true })`.
+After the subscription every message that is published arrives. Topics that do not exist are created. To add a topic later, the consumer of the test case connects again.
 
-> **Migration from master** — `KafkaAdapterConfig.groupId` and `KafkaAdapterConfig.fromBeginning` are removed; they move to `defaultSubscribeParams`.
+The adapter deletes the groups that it has created at the end of a run.
 
-### Per-test-case isolation
+## Metadata
 
-Under v0.6.5, `Subscriber` is always per-test-case isolated. The `KafkaAdapter` is a **factory** — every test case materializes its own `KafkaSubscriberAdapter` via `adapter.createSubscriber()`. With `defaultSubscribeParams.groupId` omitted (the recommended default), each TC's consumer group is unique: `testurio-${randomSuffix(8)}`. Auto-generated groupIds are tracked on the parent adapter and swept via one shared `admin().deleteGroups([...])` call at `dispose()` time — eliminating the cross-TC offset leak from master.
+```typescript
+import { getKafkaOffset, getKafkaPartition } from '@testurio/adapter-kafka';
 
-### Subscribe contract
+const metadata = testCase('reads the partition', (test) => {
+  test.use(subscriber)
+    .waitMessage('order-created')
+    .assert('partition 0', (message) => getKafkaPartition(message.metadata) === 0)
+    .assert('has an offset', (message) => getKafkaOffset(message.metadata) !== undefined);
+});
+```
 
-`KafkaSubscriberAdapter.subscribe(topic | topics, params?)` is the single activation method (master's `startConsuming?()` is gone — folded in). On the first call, the adapter issues `consumer.subscribe({ topics })`, calls `consumer.run(...)`, and awaits `consumer.events.GROUP_JOIN`. Any message published after `subscribe` returns is guaranteed to be delivered.
-
-Adding a topic after the consumer is already running triggers a disconnect-reconnect restart that preserves per-topic `fromBeginning` for already-active topics.
-
-If `GROUP_JOIN` does not fire within `groupJoinTimeoutMs`, the call rejects with `ConsumerJoinTimeoutError` (named export).
-
-### Features
-
-- Topic-based publishing and subscribing under per-TC consumer-group isolation
-- Batched subscribe (single `consumer.subscribe + consumer.run` cycle per TC)
-- Disconnect-reconnect restart preserves per-topic `fromBeginning` for already-active topics
-- Auto-generated consumer-group sweep at scenario teardown via one shared admin client
-- Message key support for partitioning
-- Configurable codec for message serialization (JSON default; binary codecs supported)
-- `GROUP_JOIN`-aware subscribe (eliminates publish-before-join race)
+See [Kafka Broker for Tests](/guides/kafka-test-broker) for a broker that answers fast.

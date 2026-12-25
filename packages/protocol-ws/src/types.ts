@@ -4,6 +4,7 @@
  * Type definitions for WebSocket protocol.
  */
 
+import type { IncomingHttpHeaders } from "node:http";
 import type { AsyncSchemaInput, Codec, Message } from "testurio";
 
 // =============================================================================
@@ -43,10 +44,15 @@ export interface WsServiceDefinition {
  * WebSocket protocol options
  */
 export interface WsProtocolOptions<S = never> {
-	/** Connection timeout in milliseconds */
+	/** Limit in ms for opening a connection, 0 for none. Default: 5000 */
 	timeout?: number;
-	/** Subprotocols to use */
+	/**
+	 * Subprotocols. A client offers them unless connect() names others. A server accepts the first one of
+	 * the client that is in this list; without a list it accepts the first one of the client.
+	 */
 	protocols?: string | string[];
+	/** Limit in bytes for a message that arrives, 0 for none. A larger one ends the connection. Default: 100 MB */
+	maxLength?: number;
 	/**
 	 * Message codec for encoding/decoding.
 	 * Defaults to JsonCodec if not specified.
@@ -80,6 +86,21 @@ export interface WsConnectParams {
 	path?: string;
 	/** WebSocket subprotocols */
 	protocols?: string[];
+}
+
+/**
+ * What a server knows about a connection. The matchers of onConnection() and waitConnection() get it.
+ */
+export interface WsConnectionContext {
+	/** Path of the URL, without the query */
+	path: string;
+	/** Query of the URL. Of a repeated name the last value counts. */
+	query: Record<string, string>;
+	/** Headers of the handshake, their names in lower case */
+	headers: IncomingHttpHeaders;
+	/** Subprotocol of the connection, "" for none */
+	protocol: string;
+	remoteAddress?: string;
 }
 
 // =============================================================================

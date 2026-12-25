@@ -9,17 +9,21 @@
  *
  * Tests requiring a real Kafka broker are skipped automatically when Docker is
  * unavailable. Tests that only exercise component-level logic use the in-memory
- * `FakeMQAdapter`. Port allocation: 17xxx range.
+ * `FakeMQAdapter`.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { KafkaAdapter } from "@testurio/adapter-kafka";
-import type { Step } from "testurio";
 import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { describe, expect, it, vi } from "vitest";
-import { getKafkaConfig, isKafkaAvailable } from "../containers";
+import { createTopics, getKafkaConfig, groupsOfTopic, isKafkaAvailable } from "../containers";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
 const uniq = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** Topics of this run. A broker that is used again still has the messages of the last one. */
+const RUN = uniq("");
+const topicOf = (name: string) => `${name}${RUN}`;
 
 describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)", () => {
 	// 5.1 — sequential TCs, same topic, shared groupId.
@@ -39,8 +43,8 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const tc1 = testCase("TC1", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				pub.publish("t-5-1", { i: 1 });
-				sub.waitMessage("t-5-1").assert((msg) => {
+				pub.publish(topicOf("t-5-1"), { i: 1 });
+				sub.waitMessage(topicOf("t-5-1")).assert((msg) => {
 					expect(msg.payload).toEqual({ i: 1 });
 					return true;
 				});
@@ -48,8 +52,8 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const tc2 = testCase("TC2", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				pub.publish("t-5-1", { i: 2 });
-				sub.waitMessage("t-5-1").assert((msg) => {
+				pub.publish(topicOf("t-5-1"), { i: 2 });
+				sub.waitMessage(topicOf("t-5-1")).assert((msg) => {
 					expect(msg.payload).toEqual({ i: 2 });
 					return true;
 				});
@@ -79,14 +83,14 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const tcA = testCase("topic-a", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				pub.publish("t-5-2-a", { which: "a" });
-				sub.waitMessage("t-5-2-a").assert((msg) => msg.payload?.which === "a");
+				pub.publish(topicOf("t-5-2-a"), { which: "a" });
+				sub.waitMessage(topicOf("t-5-2-a")).assert((msg) => isDeepStrictEqual(msg.payload, { which: "a" }));
 			});
 			const tcB = testCase("topic-b", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				pub.publish("t-5-2-b", { which: "b" });
-				sub.waitMessage("t-5-2-b").assert((msg) => msg.payload?.which === "b");
+				pub.publish(topicOf("t-5-2-b"), { which: "b" });
+				sub.waitMessage(topicOf("t-5-2-b")).assert((msg) => isDeepStrictEqual(msg.payload, { which: "b" }));
 			});
 
 			const result = await scenario.run([tcA, tcB]);
@@ -96,43 +100,41 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 		}
 	});
 
-	// 5.3 — parallel TCs, same topic, shared groupId. Kafka partition-assignment
-	//        semantics: each message lands on exactly one consumer.
-	it("5.3 parallel TCs on same topic with shared groupId share messages (Kafka semantics)", async () => {
-		const kafka = getKafkaConfig();
+	// 5.3 — two subscribers in one group. Kafka gives each partition to one of them, so a message
+	// reaches exactly one. Who gets which partition is not defined.
+	it("5.3 subscribers with a shared groupId share the messages of a topic", async () => {
+		const { brokers } = getKafkaConfig();
 		const adapter = new KafkaAdapter({
-			brokers: kafka.brokers,
+			brokers,
 			clientId: uniq("5_3"),
-			defaultSubscribeParams: { groupId: uniq("shared-5_3"), fromBeginning: true },
+			defaultSubscribeParams: { groupId: uniq("shared-5_3") },
 			testMode: true,
 		});
+		const topic = uniq("t-5-3");
+		await createTopics(brokers, [topic], 2);
 		try {
-			const publisher = new Publisher("pub", { adapter });
-			const subscriber = new Subscriber("sub", { adapter });
-			const scenario = new TestScenario({ name: "5.3", components: [subscriber, publisher] });
+			const publisher = await adapter.createPublisher();
+			const seen: unknown[][] = [[], []];
+			for (const messages of seen) {
+				const subscriber = await adapter.createSubscriber();
+				subscriber.onMessage(async (_, { payload }) => messages.push(payload) > 0);
+				await subscriber.subscribe(topic);
+			}
 
-			const tcA = testCase("parallel-A", (test) => {
-				const pub = test.use(publisher);
-				const sub = test.use(subscriber);
-				pub.publish("t-5-3", { id: "A" });
-				sub.waitMessage("t-5-3").timeout(8000);
-			});
-			const tcB = testCase("parallel-B", (test) => {
-				const pub = test.use(publisher);
-				const sub = test.use(subscriber);
-				pub.publish("t-5-3", { id: "B" });
-				sub.waitMessage("t-5-3").timeout(8000);
-			});
+			// Both are in the group now. The keys reach both partitions.
+			const keys = Array.from({ length: 20 }, (_, index) => `key-${index}`);
+			await Promise.all(keys.map((key) => publisher.publish(topic, key, { key })));
 
-			const result = await scenario.run(tcA, tcB);
-			expect(result.passed, result.error).toBe(true);
+			await vi.waitFor(() => expect(seen.flat().length).toBeGreaterThanOrEqual(keys.length), { timeout: 10_000 });
+			expect(seen.flat().sort()).toEqual(keys.sort());
+			expect(Math.min(...seen.map((messages) => messages.length))).toBeGreaterThan(0);
 		} finally {
 			await adapter.dispose();
 		}
 	});
 
-	// 5.4 — parallel TCs, DISJOINT topics, shared groupId.
-	it("5.4 parallel TCs on disjoint topics with shared groupId both deliver", async () => {
+	// 5.4 — the assignment of a group covers only the topics of the member that makes it.
+	it("5.4 parallel TCs on disjoint topics with shared groupId are refused", async () => {
 		const kafka = getKafkaConfig();
 		const adapter = new KafkaAdapter({
 			brokers: kafka.brokers,
@@ -144,22 +146,27 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const publisher = new Publisher("pub", { adapter });
 			const subscriber = new Subscriber("sub", { adapter });
 			const scenario = new TestScenario({ name: "5.4", components: [subscriber, publisher] });
-
-			const tcA = testCase("disjoint-A", (test) => {
-				const pub = test.use(publisher);
-				const sub = test.use(subscriber);
-				pub.publish("t-5-4-a", { which: "a" });
-				sub.waitMessage("t-5-4-a").assert((msg) => msg.payload?.which === "a");
-			});
-			const tcB = testCase("disjoint-B", (test) => {
-				const pub = test.use(publisher);
-				const sub = test.use(subscriber);
-				pub.publish("t-5-4-b", { which: "b" });
-				sub.waitMessage("t-5-4-b").assert((msg) => msg.payload?.which === "b");
+			const cases = ["a", "b"].map((which) => {
+				const topic = uniq(`t-5-4-${which}`);
+				return testCase(`disjoint-${which}`, (test) => {
+					test.use(publisher).publish(topic, { which });
+					test
+						.use(subscriber)
+						.waitMessage(topic)
+						.assert((msg) => isDeepStrictEqual(msg.payload, { which }));
+				});
 			});
 
-			const result = await scenario.run(tcA, tcB);
-			expect(result.passed, result.error).toBe(true);
+			const result = await scenario.run(...cases);
+			const codes = result.testCases.map(({ failure }) => failure?.code);
+			expect(
+				codes.filter((code) => code === "ERR_SUBSCRIBE"),
+				result.error
+			).toHaveLength(1);
+			expect(
+				codes.filter((code) => code === undefined),
+				result.error
+			).toHaveLength(1);
 		} finally {
 			await adapter.dispose();
 		}
@@ -187,7 +194,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				sub.subscribe(topic, { fromBeginning: true });
 				sub
 					.waitMessage(topic)
-					.assert((msg) => msg.payload?.stamp === "first")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "first" }))
 					.timeout(8000);
 			});
 
@@ -219,7 +226,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				pub.publish(topic, { stamp: "before-wait" });
 				sub
 					.waitMessage(topic)
-					.assert((msg) => msg.payload?.stamp === "before-wait")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "before-wait" }))
 					.timeout(8000);
 			});
 
@@ -247,11 +254,11 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const tc = testCase("imperative subscribe activates delivery", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				sub.subscribe("t-5-8");
-				pub.publish("t-5-8", { stamp: "ok" });
+				sub.subscribe(topicOf("t-5-8"));
+				pub.publish(topicOf("t-5-8"), { stamp: "ok" });
 				sub
-					.waitMessage("t-5-8")
-					.assert((msg) => msg.payload?.stamp === "ok")
+					.waitMessage(topicOf("t-5-8"))
+					.assert((msg) => isDeepStrictEqual(msg.payload, { stamp: "ok" }))
 					.timeout(8000);
 			});
 
@@ -262,35 +269,43 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 		}
 	});
 
-	// 5.13 — explicit shared groupId opt-out via defaultSubscribeParams.
+	// 5.13 — explicit shared groupId opt-out via defaultSubscribeParams. A message goes to one of the
+	// test cases, and which one depends on the partitions. Only all of them together see everything.
 	it("5.13 explicit shared groupId is honored across parallel TCs", async () => {
-		const kafka = getKafkaConfig();
+		const { brokers } = getKafkaConfig();
+		const groupId = uniq("shared-5_13");
 		const adapter = new KafkaAdapter({
-			brokers: kafka.brokers,
+			brokers,
 			clientId: uniq("5_13"),
-			defaultSubscribeParams: { groupId: uniq("shared-5_13"), fromBeginning: true },
+			defaultSubscribeParams: { groupId, fromBeginning: true },
 			testMode: true,
 		});
+		const topic = uniq("t-5-13");
 		try {
 			const publisher = new Publisher("pub", { adapter });
 			const subscriber = new Subscriber("sub", { adapter });
 			const scenario = new TestScenario({ name: "5.13", components: [subscriber, publisher] });
+			const seen = new Set<unknown>();
+			const cases = ["A", "B"].map((x) =>
+				testCase(`shared-group ${x}`, (test) => {
+					const pub = test.use(publisher);
+					test
+						.use(subscriber)
+						.onMessage(topic)
+						.assert((msg) => seen.add(msg.payload));
+					pub.publish(topic, x);
+					// Neither test case may end, and leave the group, before all messages were seen
+					pub.publish(uniq("done"), async () => {
+						await vi.waitFor(() => expect(seen.size).toBe(2), { timeout: 10_000 });
+						return {};
+					});
+				})
+			);
 
-			const tcA = testCase("shared-group A", (test) => {
-				const pub = test.use(publisher);
-				const sub = test.use(subscriber);
-				pub.publish("t-5-13", { x: "A" });
-				sub.waitMessage("t-5-13").timeout(8000);
-			});
-			const tcB = testCase("shared-group B", (test) => {
-				const pub = test.use(publisher);
-				const sub = test.use(subscriber);
-				pub.publish("t-5-13", { x: "B" });
-				sub.waitMessage("t-5-13").timeout(8000);
-			});
-
-			const result = await scenario.run(tcA, tcB);
+			const result = await scenario.run(...cases);
 			expect(result.passed, result.error).toBe(true);
+			expect([...seen].sort()).toEqual(["A", "B"]);
+			expect(await groupsOfTopic(brokers, topic)).toEqual([groupId]);
 		} finally {
 			await adapter.dispose();
 		}
@@ -313,15 +328,15 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const tc = testCase("three onMessage hooks one batch", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				sub.onMessage("t-5-14-a");
-				sub.onMessage("t-5-14-b");
-				sub.onMessage("t-5-14-c");
-				pub.publish("t-5-14-a", { which: "a" });
-				pub.publish("t-5-14-b", { which: "b" });
-				pub.publish("t-5-14-c", { which: "c" });
-				sub.waitMessage("t-5-14-a").timeout(8000);
-				sub.waitMessage("t-5-14-b").timeout(8000);
-				sub.waitMessage("t-5-14-c").timeout(8000);
+				sub.onMessage(topicOf("t-5-14-a"));
+				sub.onMessage(topicOf("t-5-14-b"));
+				sub.onMessage(topicOf("t-5-14-c"));
+				pub.publish(topicOf("t-5-14-a"), { which: "a" });
+				pub.publish(topicOf("t-5-14-b"), { which: "b" });
+				pub.publish(topicOf("t-5-14-c"), { which: "c" });
+				sub.waitMessage(topicOf("t-5-14-a")).timeout(8000);
+				sub.waitMessage(topicOf("t-5-14-b")).timeout(8000);
+				sub.waitMessage(topicOf("t-5-14-c")).timeout(8000);
 			});
 
 			const start = Date.now();
@@ -354,10 +369,10 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 			const tc = testCase("two conflicting explicit subscribes", (test) => {
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
-				sub.subscribe("t-5-15", { fromBeginning: true });
-				sub.subscribe("t-5-15", { fromBeginning: false });
-				pub.publish("t-5-15", { x: "ok" });
-				sub.waitMessage("t-5-15").timeout(8000);
+				sub.subscribe(topicOf("t-5-15"), { fromBeginning: true });
+				sub.subscribe(topicOf("t-5-15"), { fromBeginning: false });
+				pub.publish(topicOf("t-5-15"), { x: "ok" });
+				sub.waitMessage(topicOf("t-5-15")).timeout(8000);
 			});
 
 			await scenario.run(tc);
@@ -423,16 +438,16 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				const pub = test.use(publisher);
 				const sub = test.use(subscriber);
 				// Phase 1 registers waitMessage's hook → topic enters _hookDerivedTopics
-				// → Phase 1.5 auto-subscribes "t-5-22" with undefined (no opinion recorded).
+				// → Phase 1.5 auto-subscribes topicOf("t-5-22") with undefined (no opinion recorded).
 				// Phase 2 then runs the two explicit subscribes (first-on-auto records the
 				// opinion; second conflicts and warns) before publish + waitMessage at the
 				// end. waitMessage MUST be last — see BUG-004: step-executor awaits each
 				// step sequentially, so a leading waitMessage would block the subsequent
 				// subscribes from running.
-				sub.subscribe("t-5-22", { fromBeginning: true }); // first-explicit-on-auto — no warn
-				sub.subscribe("t-5-22", { fromBeginning: false }); // second-explicit-conflict — WARN
-				pub.publish("t-5-22", { ok: true });
-				sub.waitMessage("t-5-22").timeout(8000);
+				sub.subscribe(topicOf("t-5-22"), { fromBeginning: true }); // first-explicit-on-auto — no warn
+				sub.subscribe(topicOf("t-5-22"), { fromBeginning: false }); // second-explicit-conflict — WARN
+				pub.publish(topicOf("t-5-22"), { ok: true });
+				sub.waitMessage(topicOf("t-5-22")).timeout(8000);
 			});
 
 			await scenario.run(tc);
@@ -488,7 +503,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				sub.subscribe(topicA, { fromBeginning: true });
 				sub
 					.waitMessage(topicA)
-					.assert((msg) => msg.payload?.age === "old-a")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { age: "old-a" }))
 					.timeout(10_000);
 				// Explicit subscribe to a NEW topic while running → triggers
 				// restartConsumerWithTopics. The restart must preserve
@@ -498,7 +513,7 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 				pub.publish(topicB, { age: "new-b" });
 				sub
 					.waitMessage(topicB)
-					.assert((msg) => msg.payload?.age === "new-b")
+					.assert((msg) => isDeepStrictEqual(msg.payload, { age: "new-b" }))
 					.timeout(10_000);
 			});
 
@@ -513,23 +528,6 @@ describe.skipIf(!isKafkaAvailable())("Subscriber Per-Test-Case Isolation (Kafka)
 // =============================================================================
 // Tests that DO NOT require a Kafka broker (use FakeMQAdapter).
 // =============================================================================
-
-/**
- * Build a Step manually for the persistent-hook throw tests. Bypasses the
- * normal step-builder/TestScenario lifecycle so we can probe the
- * `Subscriber.registerHook` precondition directly with `testCaseId: undefined`.
- */
-function buildScenarioLevelStep(type: "onMessage" | "waitMessage", topic: string, component: Subscriber): Step {
-	return {
-		id: `manual-${type}`,
-		type,
-		component,
-		params: { topic, topics: [topic] },
-		handlers: [],
-		mode: type === "waitMessage" ? "wait" : "hook",
-		testCaseId: undefined,
-	};
-}
 
 describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 	// 5.5 — imperative single + array form + empty-array shortcut.
@@ -552,11 +550,11 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 			// Hook-derived topics: 'a' and 'b'. Hooks already in place from Phase 1.
 			sub
 				.waitMessage("a")
-				.assert((msg) => msg.payload?.which === "a")
+				.assert((msg) => isDeepStrictEqual(msg.payload, { which: "a" }))
 				.timeout(1000);
 			sub
 				.waitMessage("b")
-				.assert((msg) => msg.payload?.which === "b")
+				.assert((msg) => isDeepStrictEqual(msg.payload, { which: "b" }))
 				.timeout(1000);
 
 			// Unsubscribe all currently-held — empty-array shortcut.
@@ -573,6 +571,14 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		const publisher = new Publisher("pub", { adapter });
 		const subscriber = new Subscriber("sub", { adapter });
 		const scenario = new TestScenario({ name: "5.9", components: [subscriber, publisher] });
+		// Read before the scenario disposes the adapter
+		let connected: boolean[] = [];
+		scenario.addReporter({
+			name: "adapters",
+			onTestCaseComplete: () => {
+				connected = adapter.getSubscriberAdapters().map(({ isConnected }) => isConnected);
+			},
+		});
 
 		const tc = testCase("TC creates an entry", (test) => {
 			const pub = test.use(publisher);
@@ -584,9 +590,7 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		expect(result.passed, result.error).toBe(true);
 
 		// Exactly one subscriber adapter was materialized (per-TC) and is now closed.
-		const created = adapter.getSubscriberAdapters();
-		expect(created.length).toBe(1);
-		expect(created[0].isConnected).toBe(false);
+		expect(connected).toEqual([false]);
 	});
 
 	// 5.19 — per-TC adapter error attribution (component-level smoke).
@@ -618,6 +622,14 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		const adapter = createFakeMQAdapter();
 		const subscriber = new Subscriber("sub", { adapter });
 		const scenario = new TestScenario({ name: "5.20", components: [subscriber] });
+		// Read before the scenario disposes the adapter
+		let connected: boolean[] = [];
+		scenario.addReporter({
+			name: "adapters",
+			onTestCaseComplete: () => {
+				connected = adapter.getSubscriberAdapters().map(({ isConnected }) => isConnected);
+			},
+		});
 
 		const tc = testCase("timeout-then-cleanup", (test) => {
 			const sub = test.use(subscriber);
@@ -626,30 +638,32 @@ describe("Subscriber Per-Test-Case Isolation (Fake adapter)", () => {
 		const result = await scenario.run(tc);
 		expect(result.passed).toBe(false); // timeout — expected
 		// Adapter created and closed even though the TC failed.
-		const created = adapter.getSubscriberAdapters();
-		expect(created.length).toBe(1);
-		expect(created[0].isConnected).toBe(false);
+		expect(connected).toEqual([false]);
 	});
 
-	// 5.21a — persistent-hook throw at scenario-level.
-	it("5.21a Subscriber hook outside a testCase body throws at registerHook", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
-		const step = buildScenarioLevelStep("onMessage", "t-5-21a", subscriber);
-		await expect(subscriber.registerHook(step)).rejects.toThrow(/inside testCase\(\) bodies/);
+	// 5.21a — the call outside of a test case throws.
+	it("5.21a Subscriber hook outside a testCase body throws at the call", async () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
+		const scenario = new TestScenario({ name: "5.21a", components: [subscriber] });
+		scenario.init((test) => {
+			test.use(subscriber).onMessage("t-5-21a");
+		});
+		const result = await scenario.run(testCase("not reached", (test) => test.use(subscriber).subscribe("t-5-21a")));
+		expect(result.passed).toBe(false);
+		expect(result.error).toMatch(/inside testCase\(\) bodies/);
 	});
 
-	// 5.24 — doStop blocks new materialization.
-	it("5.24 doStop sets _isStopping; later clearHooks is a safe idempotent no-op", async () => {
-		const adapter = createFakeMQAdapter();
-		const subscriber = new Subscriber("sub", { adapter });
+	// 5.24 — a start after a stop accepts test cases again.
+	it("5.24 works again after a stop; clearHooks of an unknown test case does nothing", async () => {
+		const subscriber = new Subscriber("sub", { adapter: createFakeMQAdapter() });
 
-		// Exercise the lifecycle directly via BaseComponent.start/stop — no
-		// scenario needed for this internal-state assertion.
 		await subscriber.start();
 		await subscriber.stop();
-
-		// After stop, clearHooks for an unmaterialized TC is safe (idempotent path).
 		await expect(Promise.resolve(subscriber.clearHooks("late-tc-id"))).resolves.toBeUndefined();
+
+		const result = await new TestScenario({ name: "5.24", components: [subscriber] }).run(
+			testCase("after a stop", (test) => test.use(subscriber).subscribe("t-5-24"))
+		);
+		expect(result.passed, result.error).toBe(true);
 	});
 });

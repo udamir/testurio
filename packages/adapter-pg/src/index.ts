@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import { DataSource } from "testurio";
+ * import { DataSource, testCase } from "testurio";
  * import { PostgresAdapter } from "@testurio/adapter-pg";
  *
  * const db = new DataSource("postgres", {

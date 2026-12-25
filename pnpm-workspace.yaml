@@ -1,2 +1,12 @@
 packages:
   - 'packages/*'
+  - 'packages/*/bench'
+  - 'docs-site'
+
+# Install scripts of these packages are not needed: esbuild takes its binary from a platform package,
+# protobufjs only prints a version warning, ssh2 and cpu-features fall back to plain JavaScript.
+allowBuilds:
+  cpu-features: false
+  esbuild: false
+  protobufjs: false
+  ssh2: false
