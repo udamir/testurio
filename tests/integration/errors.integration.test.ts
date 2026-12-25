@@ -7,6 +7,7 @@
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
+import { getFreePort } from "../helpers/free-port";
 
 // ============================================================================
 // Message Type Definitions
@@ -95,7 +96,7 @@ describe("Error Scenarios Integration Tests", () => {
 	// ============================================================
 	describe("6.1 Connection Errors", () => {
 		it("should handle connection to non-existent server", async () => {
-			const apiClient = createWsClient("api", 59999);
+			const apiClient = createWsClient("api", await getFreePort());
 
 			const scenario = new TestScenario({
 				name: "Connection Error Test",
