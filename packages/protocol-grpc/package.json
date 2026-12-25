@@ -1,6 +1,6 @@
 {
   "name": "@testurio/protocol-grpc",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "gRPC protocol for testurio - unary and streaming support",
   "keywords": [
     "testurio",
