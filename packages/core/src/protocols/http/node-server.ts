@@ -9,7 +9,7 @@ import { pipeline } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TlsConfig } from "../base";
-import { serverTls } from "../tls";
+import { ServerSockets, serverTls } from "../tls";
 import type { HeaderList, WireHandler, WireServer } from "./wire.types";
 
 /** Many parallel test cases connect at once */
@@ -75,18 +75,11 @@ export function startNodeServer(options: NodeServerOptions, handler: WireHandler
 	};
 	const server = tls ? https.createServer(serverTls(tls), listener) : http.createServer(listener);
 
-	// server.closeAllConnections() does not know connections that are still in the TLS handshake
-	const sockets = new Set<Socket>();
-	const track = (socket: Socket) => {
-		sockets.add(socket);
-		socket.on("close", () => {
-			sockets.delete(socket);
-			idle.delete(socket);
-		});
-	};
-	server.on("connection", track);
+	const sockets = new ServerSockets(server);
 	// Requests over TLS arrive on a socket of their own
-	server.on("secureConnection", track);
+	server.on(tls ? "secureConnection" : "connection", (socket: Socket) => {
+		socket.on("close", () => idle.delete(socket));
+	});
 
 	/**
 	 * A client learns with a delay that a connection is closed. A request sent in between fails, even when a
@@ -104,7 +97,7 @@ export function startNodeServer(options: NodeServerOptions, handler: WireHandler
 		await closeIdle();
 		await new Promise<void>((resolve) => {
 			server.close(() => resolve());
-			for (const socket of sockets) socket.destroy();
+			sockets.destroy();
 		});
 	};
 

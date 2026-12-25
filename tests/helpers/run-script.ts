@@ -26,12 +26,16 @@ export async function runScript(name: string, args: string[], timeout = 20_000):
 			format: "esm",
 			silent: true,
 			external: ["kafkajs"],
-			noExternal: [/^@?testurio/],
+			noExternal: [/^@?testurio/, "ws"],
+			// ws is CommonJS and loads modules of Node
+			banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
 			esbuildOptions: (options) => {
 				options.alias = {
 					"testurio/internal": path.join(ROOT_DIR, "packages/core/src/internal.ts"),
 					testurio: path.join(ROOT_DIR, "packages/core/src"),
 					"@testurio/adapter-kafka": path.join(ROOT_DIR, "packages/adapter-kafka/src"),
+					"@testurio/protocol-tcp": path.join(ROOT_DIR, "packages/protocol-tcp/src"),
+					"@testurio/protocol-ws": path.join(ROOT_DIR, "packages/protocol-ws/src"),
 				};
 			},
 		});

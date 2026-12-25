@@ -7,7 +7,7 @@
 import { once } from "node:events";
 import * as http from "node:http";
 import * as https from "node:https";
-import type { AddressInfo, Socket } from "node:net";
+import type { AddressInfo } from "node:net";
 import {
 	type Address,
 	type ClientProtocolConfig,
@@ -20,7 +20,16 @@ import {
 	type Message,
 	type ServerProtocolConfig,
 } from "testurio";
-import { checkTls, createError, encodeValue, formatAddress, generateId, serverTls, toError } from "testurio/internal";
+import {
+	checkTls,
+	createError,
+	encodeValue,
+	formatAddress,
+	generateId,
+	ServerSockets,
+	serverTls,
+	toError,
+} from "testurio/internal";
 import { WebSocket, WebSocketServer } from "ws";
 import { closeFrame, endingOf, faultOf } from "./ending";
 import {
@@ -72,7 +81,7 @@ export class WsServerAdapter implements IAsyncServerAdapter {
 		private readonly server: http.Server | https.Server,
 		private readonly webSockets: WebSocketServer,
 		/** Also those that have not finished their handshake */
-		private readonly sockets: ReadonlySet<Socket>,
+		private readonly sockets: ServerSockets,
 		options: WsAdapterOptions
 	) {
 		webSockets.on("connection", (socket, request) => {
@@ -92,11 +101,7 @@ export class WsServerAdapter implements IAsyncServerAdapter {
 		const { host, port, path } = config.listenAddress;
 		const tls = checkTls(config.tls, { server: true });
 		const server = tls ? https.createServer(serverTls(tls), refuseRequest) : http.createServer(refuseRequest);
-		const sockets = new Set<Socket>();
-		server.on("connection", (socket: Socket) => {
-			sockets.add(socket);
-			socket.on("close", () => sockets.delete(socket));
-		});
+		const sockets = new ServerSockets(server);
 
 		try {
 			server.listen({ host, port });
@@ -133,7 +138,7 @@ export class WsServerAdapter implements IAsyncServerAdapter {
 			this.webSockets.close(() => resolve());
 			for (const socket of this.webSockets.clients) socket.close();
 		});
-		for (const socket of this.sockets) socket.destroy();
+		this.sockets.destroy();
 		await stopped;
 	}
 }

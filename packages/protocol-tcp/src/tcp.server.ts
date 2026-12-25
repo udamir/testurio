@@ -1,5 +1,6 @@
 import net from "node:net";
 import tls from "node:tls";
+import { ServerSockets } from "testurio/internal";
 import { TcpSocket } from "./tcp.socket";
 import type { ISocket } from "./types";
 
@@ -45,7 +46,7 @@ export class TcpServer {
 	/** Also those that have ended and still wait for the other side */
 	private readonly unclosed = new Set<TcpSocket>();
 	/** Also those whose TLS handshake is not done */
-	private readonly rawSockets = new Set<net.Socket>();
+	private connections: ServerSockets | null = null;
 	private listening = false;
 
 	private onConnection?: SocketHandler;
@@ -134,10 +135,7 @@ export class TcpServer {
 				this.server = net.createServer(connectionHandler);
 			}
 
-			this.server.on("connection", (socket: net.Socket) => {
-				this.rawSockets.add(socket);
-				socket.on("close", () => this.rawSockets.delete(socket));
-			});
+			this.connections = new ServerSockets(this.server);
 
 			this.server.on("error", (err: Error) => {
 				if (!this.listening) {
@@ -166,7 +164,7 @@ export class TcpServer {
 
 		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
 		await Promise.all([...this.unclosed].map((socket) => socket.close()));
-		for (const socket of this.rawSockets) socket.destroy();
+		this.connections?.destroy();
 		await closed;
 	}
 
