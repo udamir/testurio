@@ -9,7 +9,7 @@ import { isObject, pathBelow } from "testurio/internal";
 import type { RunnerTestFile, RunnerTestSuite, SuiteCollector, TestContext } from "vitest";
 // A namespace: a name that another version does not have must not fail before the check of the version
 import * as vitest from "vitest";
-import type { ResultArtifact, StepArtifact, TesturioSettings } from "./messages";
+import type { CommandSettings, ResultArtifact, StepArtifact, TesturioSettings } from "./messages";
 import { checkVersion } from "./version";
 
 const manifest: unknown = createRequire(import.meta.url)("vitest/package.json");
@@ -106,6 +106,30 @@ export function workerSettings(): WorkerSettings | undefined {
 /** What the reporter of testurio wants. undefined: there is none */
 export function reporterSettings(): TesturioSettings | undefined {
 	return vitest.inject("testurio");
+}
+
+/** What `testurio run` wants. undefined: Vitest was started in another way */
+export function commandSettings(): CommandSettings | undefined {
+	return vitest.inject("testurioCommand");
+}
+
+/**
+ * Calls back when the user stops the run. A signal does not reach a thread, and maybe only the main process.
+ *
+ * @returns Ends it
+ */
+export function onUserCancel(callback: () => void): (() => void) | undefined {
+	const state: unknown = Reflect.get(globalThis, "__vitest_worker__");
+	if (!isObject(state) || typeof state.onCancel !== "function") return undefined;
+	// Another reason is a failed test with --bail
+	return state.onCancel((reason: unknown) => {
+		if (reason === "keyboard-input") callback();
+	});
+}
+
+/** Whether nobody else shows a warning on the terminal */
+export function printsWarnings(): boolean {
+	return !reporterSettings() || commandSettings()?.printsWarnings === true;
 }
 
 /** Number of the try that runs, from 1 */

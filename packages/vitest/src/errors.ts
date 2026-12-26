@@ -21,20 +21,20 @@ export const VITEST_ERRORS = {
 	ERR_NESTED_DESCRIBE: ['"{name}" is inside of test.describe("{outer}").', "  Fix: put it beside it."],
 	ERR_VITEST_VERSION: [
 		"@testurio/vitest needs Vitest 5.1.1 or later of version 5, found {found}.",
-		"  Fix: pnpm add -D vitest@5",
+		"  Fix: install vitest@5",
 	],
 	ERR_KEPT_ISOLATED: [
 		'{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.',
-		'  Fix: add these lines to "test" in vitest.config.ts, or use lifetime: "file".',
-		"    fileParallelism: false,",
-		"    isolate: false,",
+		'  Fix: {fix}, or use lifetime: "file".',
+		"    {parallelism}",
+		"    {isolation}",
 		"    {pool}",
 	],
 	ERR_KEPT_PARALLEL: [
 		'{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.',
-		'  Fix: add these lines to "test" in vitest.config.ts, or use lifetime: "file".',
-		"    fileParallelism: false,",
-		"    isolate: false,",
+		'  Fix: {fix}, or use lifetime: "file".',
+		"    {parallelism}",
+		"    {isolation}",
 		"    {pool}",
 	],
 	ERR_KEPT_PROCESSES: [

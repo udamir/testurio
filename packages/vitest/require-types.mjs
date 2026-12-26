@@ -5,7 +5,11 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
-const FILES = { "dist/index.d.ts": "dist/require.d.ts", "dist/reporter.d.ts": "dist/reporter.require.d.ts" };
+const FILES = {
+	"dist/index.d.ts": "dist/require.d.ts",
+	"dist/reporter.d.ts": "dist/reporter.require.d.ts",
+	"dist/run.d.ts": "dist/run.require.d.ts",
+};
 
 for (const [source, target] of Object.entries(FILES)) {
 	const types = readFileSync(source, "utf8");

@@ -2,13 +2,10 @@
  * A mock server and its client, and a record of what happens in which order.
  */
 
-import { appendFileSync } from "node:fs";
 import { Client, HttpProtocol, type Lifetime, Server, type TestCaseBuilder } from "testurio";
+import { record } from "./record";
 
-/** The tests read these lines with run-vitest.ts */
-export function record(event: string): void {
-	if (process.env.RECORD) appendFileSync(process.env.RECORD, `${JSON.stringify({ event, pid: process.pid })}\n`);
-}
+export { record };
 
 interface WorkApi {
 	work: {

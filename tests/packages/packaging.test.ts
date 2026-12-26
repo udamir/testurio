@@ -1,5 +1,5 @@
 /**
- * Builds and packs the packages, and uses the archives like a project that installs them from npm.
+ * Packs the built packages (pnpm build), and uses the archives like a project that installs them from npm.
  */
 
 import { execFile } from "node:child_process";
@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SmokeOutput } from "../fixtures/packages/smoke";
 import { NOT_STRICT, REGISTRIES } from "../helpers/mq-registry";
-import { cleanEnv } from "../helpers/run-vitest";
+import { checkBuilt, cleanEnv } from "../helpers/run-vitest";
 
 const run = promisify(execFile);
 
@@ -100,8 +100,7 @@ async function runSmoke(dir: string): Promise<SmokeOutput> {
 
 beforeAll(async () => {
 	mkdirSync(ARCHIVES_DIR, { recursive: true });
-	// With coverage other tests use the built packages at this time, so they are built before the run
-	if (!process.env.NODE_V8_COVERAGE) await runIn(ROOT_DIR, "pnpm", "build");
+	checkBuilt(folders.map((folder) => path.basename(folder)));
 	await runIn(ROOT_DIR, "pnpm", "--recursive", "--filter", "./packages/*", "pack", "--pack-destination", ARCHIVES_DIR);
 }, 180_000);
 
@@ -238,7 +237,7 @@ describe("Packed packages", () => {
 		const output = isReal ? await runTests(dir) : await load().catch(({ stderr }) => String(stderr));
 
 		expect(output).toContain(`@testurio/vitest needs Vitest 5.1.1 or later of version 5, found ${version}.`);
-		expect(output).toContain("Fix: pnpm add -D vitest@5");
+		expect(output).toContain("Fix: install vitest@5");
 	});
 
 	it("T-PKG-02: a package without its dist fails", { timeout: 180_000 }, async () => {

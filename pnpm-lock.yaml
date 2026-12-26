@@ -463,6 +463,9 @@ importers:
       orval:
         specifier: 8.55.0
         version: 8.55.0(zod@4.6.7)
+      package-manager-detector:
+        specifier: ^1.10.0
+        version: 1.10.0
       picocolors:
         specifier: ^1.1.0
         version: 1.1.1
@@ -479,6 +482,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.4.7
         version: 2.4.15
+      '@testurio/vitest':
+        specifier: workspace:*
+        version: link:../vitest
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5

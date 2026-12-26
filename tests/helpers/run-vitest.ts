@@ -2,9 +2,9 @@
  * Runs files of tests/fixtures/vitest in a Vitest of its own and tells what happened.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -42,6 +42,10 @@ export interface RunOptions {
 	config?: string;
 	/** Beside the one of JSON. Default: verbose */
 	reporter?: string;
+	/** With `testurio run`. Its own reporter prints */
+	command?: boolean;
+	/** Default: the fixtures */
+	cwd?: string;
 }
 
 interface Report {
@@ -82,10 +86,10 @@ const RUN_LIMIT = 55_000;
 
 /**
  * On a loaded computer Vitest itself, also without testurio, sometimes ends like this after its last test: a library
- * of Vite in machine code fails at the exit. Such a run is repeated, see
- * repeatAfterCrash().
+ * of Vite in machine code fails at the exit, now and then in two threads at once, which mix their lines. Such a run is
+ * repeated, see repeatAfterCrash().
  */
-const NATIVE_CRASH = /^memory allocation of \d+ bytes failed/m;
+const NATIVE_CRASH = /^memory allocation of .*\d+ bytes failed/m;
 
 const MAX_REPEATS = 2;
 
@@ -105,15 +109,22 @@ export function runVitest(args: string[], options?: RunOptions): Promise<VitestR
 	return repeatAfterCrash(() => runOnce(args, options));
 }
 
-async function runOnce(args: string[], { env, config, reporter = "verbose" }: RunOptions = {}): Promise<VitestRun> {
+async function runOnce(args: string[], options: RunOptions = {}): Promise<VitestRun> {
+	const { env, config, reporter = "verbose" } = options;
 	mkdirSync(TEMP, { recursive: true });
 	const base = path.join(TEMP, randomUUID());
 	const [reportFile, recordFile] = [`${base}.json`, `${base}.jsonl`];
 	const configFile = path.join(FIXTURES, config ?? "vitest.config.ts");
-	const reporters = [`--reporter=${reporter}`, "--reporter=json", `--outputFile.json=${reportFile}`];
-	const command = args[0] === "list" ? args : ["run", ...args, ...reporters];
-	const variables = { RECORD: recordFile, ...env };
-	const { exitCode, output } = await runNode([VITEST, ...command, "--config", configFile], variables);
+	const json = ["--reporter=json", `--outputFile.json=${reportFile}`];
+	const command = args[0] === "list" ? args : ["run", ...args, `--reporter=${reporter}`, ...json];
+	const variables = { RECORD: recordFile, ...(options.command && COMMAND_ENV), ...env };
+	const { exitCode, output } = await runNode(
+		options.command
+			? commandArguments(args, [...json, "--config", configFile])
+			: vitestArguments([...command, "--config", configFile]),
+		variables,
+		{ cwd: options.cwd }
+	);
 
 	const report: Report = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, "utf8")) : { testResults: [] };
 	const records = readRecords(recordFile);
@@ -140,6 +151,36 @@ async function runOnce(args: string[], { env, config, reporter = "verbose" }: Ru
 	};
 }
 
+/** For Node: Vitest itself */
+export function vitestArguments(args: readonly string[]): string[] {
+	return [VITEST, ...args];
+}
+
+/** The command loads the built packages, and the tests must have the same */
+export const COMMAND_ENV = { TESTURIO_DIST: "1" };
+
+/** For Node: `testurio run` with these arguments, and more options of Vitest behind `--` */
+export function commandArguments(args: readonly string[], more: readonly string[] = []): string[] {
+	checkBuilt(["cli", "vitest"]);
+	const bin = path.join(ROOT, "packages/cli/dist/bin.js");
+	return [bin, "run", ...args, ...(more.length > 0 && !args.includes("--") ? ["--"] : []), ...more];
+}
+
+/** No test builds the packages: others use them at the same time */
+export function checkBuilt(names: readonly string[]): void {
+	for (const name of names) {
+		const [built, changed] = ["dist", "src"].map((folder) => newestFile(path.join(ROOT, "packages", name, folder)));
+		if (built < changed) throw new Error(`packages/${name}/dist is older than its sources. Run: pnpm build`);
+	}
+}
+
+/** Time of its last change. 0: there is no file */
+function newestFile(folder: string): number {
+	if (!existsSync(folder)) return 0;
+	const files = readdirSync(folder, { recursive: true, encoding: "utf8" }).map((file) => path.join(folder, file));
+	return Math.max(0, ...files.map((file) => statSync(file).mtimeMs));
+}
+
 /** Runs a script of the fixtures that uses Vitest itself */
 export async function runScript(
 	name: string,
@@ -153,17 +194,47 @@ export async function runScript(
 	});
 }
 
+const children = new Set<ChildProcess>();
+
+/** Its limit ends with this process, and a child that hangs would stay */
+function endWithTests(child: ChildProcess): void {
+	if (children.size === 0) {
+		process.on("exit", endChildren);
+		process.on("SIGTERM", endChildrenAndProcess);
+	}
+	children.add(child);
+	child.once("close", () => {
+		children.delete(child);
+		if (children.size > 0) return;
+		process.off("exit", endChildren);
+		process.off("SIGTERM", endChildrenAndProcess);
+	});
+}
+
+function endChildren(): void {
+	for (const child of children) child.kill("SIGKILL");
+}
+
+function endChildrenAndProcess(signal: NodeJS.Signals): void {
+	endChildren();
+	process.off(signal, endChildrenAndProcess);
+	process.kill(process.pid, signal);
+}
+
 /** Fails when a signal has ended the process, or when it takes too long */
 export async function runNode(
 	args: string[],
 	env: Record<string, string | undefined> = {},
-	limit = RUN_LIMIT
+	{ limit = RUN_LIMIT, cwd = FIXTURES }: { limit?: number; cwd?: string } = {}
 ): Promise<Pick<VitestRun, "exitCode" | "output">> {
 	const child = spawn(process.execPath, args, {
-		cwd: FIXTURES,
+		cwd,
 		env: { ...cleanEnv(), ...COVERAGE, NO_COLOR: "1", ...env },
 		timeout: limit,
+		// The command takes the first SIGTERM as a wish
+		killSignal: "SIGKILL",
 	});
+	endWithTests(child);
 	let output = "";
 	for (const stream of [child.stdout, child.stderr]) {
 		stream.setEncoding("utf8").on("data", (text: string) => {
@@ -182,10 +253,10 @@ export async function runNode(
 }
 
 /** Lines that record() of the fixtures has written */
-function readRecords(file: string): Array<{ event: string; pid: number }> {
+export function readRecords(file: string, { keep = false } = {}): Array<{ event: string; pid: number }> {
 	if (!existsSync(file)) return [];
 	const lines = readFileSync(file, "utf8").trim().split("\n");
-	rmSync(file);
+	if (!keep) rmSync(file);
 	return lines.map((line) => JSON.parse(line));
 }
 

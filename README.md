@@ -20,6 +20,7 @@ A declarative E2E/integration testing framework for distributed systems with mul
 - **Expected Disconnects** - State why a server ends a connection, for example the gRPC status of a stream
 - **Flexible Mocking** - Mock responses, add delays, drop messages, or proxy through
 - **Clear Failures** - Every error has a [code](https://udamir.github.io/testurio/api/errors) and says what arrived instead; warnings name mocks that were never used
+- **Test Runner** - Run test cases with Vitest or `testurio run`: filter, retries, reports, cleanup on Ctrl+C
 - **Schema Generation CLI** - Auto-generate Zod schemas and service interfaces from OpenAPI and `.proto` files
 
 ## Installation
@@ -94,7 +95,7 @@ console.log(result.passed); // true
 | [`@testurio/vitest`](https://www.npmjs.com/package/@testurio/vitest)                         | Test cases as tests of Vitest        |
 | [`@testurio/reporter-allure`](https://www.npmjs.com/package/@testurio/reporter-allure)       | Allure reporter                      |
 | [`@testurio/codec-protobuf`](https://www.npmjs.com/package/@testurio/codec-protobuf)         | Protobuf codec for message queues    |
-| [`@testurio/cli`](https://www.npmjs.com/package/@testurio/cli)                               | CLI for schema generation            |
+| [`@testurio/cli`](https://www.npmjs.com/package/@testurio/cli)                               | CLI: schema generation, `testurio run` |
 
 ## Roadmap
 

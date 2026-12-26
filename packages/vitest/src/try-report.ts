@@ -15,7 +15,14 @@ import {
 	stepMessage,
 	type TesturioSettings,
 } from "./messages";
-import { annotate, currentAttempt, reporterSettings, sendArtifact, type TestContext } from "./vitest-api";
+import {
+	annotate,
+	currentAttempt,
+	printsWarnings,
+	reporterSettings,
+	sendArtifact,
+	type TestContext,
+} from "./vitest-api";
 
 /** Only the first one is told: the others have the same reason */
 let hasFailed = false;
@@ -129,7 +136,7 @@ export class TryReport {
 		const { shown, places } = this.options;
 		if (shown.has(text)) return;
 		shown.add(text);
-		let isShown = this.settings !== undefined;
+		let isShown = !printsWarnings();
 		try {
 			await annotate(this.context, text, places);
 		} catch {

@@ -96,6 +96,16 @@ describe('Orders', () => {
 });
 ```
 
+### testurio run
+
+[`npx testurio run`](/guide/test-runner#the-command) needs no settings: it finds the files with a `'run'` component and gives them one process.
+
+- It looks for `lifetime: 'run'` in the code of your test files and of what they import, not in `node_modules`. A value from a variable is not found: set `isolate: false` in `vitest.config.ts` then.
+- All test files of the project share this process. Files of other [projects](https://vitest.dev/guide/projects) stay isolated.
+- `--parallel` and a kept component exclude each other when there is more than one file.
+
+### Vitest and Editors
+
 `'run'` needs one process for all files, and [`TesturioReporter`](/api/vitest#testurioreporter) checks that:
 
 ```typescript
@@ -116,11 +126,13 @@ Without the two lines above it, every scenario with the component fails with [`E
 
 The files that use the component have to be in one project of Vitest and have one environment. Several projects with `isolate: false`, or a file with `// @vitest-environment`, need more processes: [`ERR_KEPT_PROCESSES`](/api/errors#err_kept_processes).
 
+### Limits
+
 Without the reporter only the first process that Vitest starts may use the component, and tests in the others fail. Then nobody checks projects and environments: the component stops and starts again without an error.
 
 The files share module state, module mocks, globals and fake timers. Put tests that need isolation into a [project](https://vitest.dev/guide/projects) of their own.
 
-When a `'file'` component does not stop, its file fails. When a `'run'` component does not stop, the reason is written to stderr, and the exit code of Vitest stays as it is.
+When a `'file'` component does not stop, its file fails. When a `'run'` component does not stop, the reason is written to stderr. The exit code of `vitest` stays as it is, that of `testurio run` is `1`, also when the process ends before the component has stopped.
 
 ## What Is Kept
 

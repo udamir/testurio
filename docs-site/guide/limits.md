@@ -11,10 +11,12 @@ With [`@testurio/vitest`](/guide/test-runner):
 
 - `test()`, `test.describe()` and `scenarioTest()` have to be called while the file is loaded, not in a test or in a promise that nobody awaits.
 - `scenarioTest()` has to be called in the test file, not in a module that several files import.
-- Ctrl+C in `vitest run` ends the process without `after()` and `stop`, see [Ctrl+C](/guide/test-runner#ctrl-c).
+- Ctrl+C in `vitest run` ends the process without `after()` and `stop`, in `testurio run` it does not, see [Ctrl+C](/guide/test-runner#ctrl-c).
 - A component with `lifetime: 'run'` needs one process: one project for the files that use it, and one environment, see [Several Test Files](/guide/kept-components#several-test-files).
 - The reporters of [`TesturioReporter`](/api/vitest#testurioreporter) get the results of testurio only. Ordinary tests in Allure need [a run of their own](/api/reporter-allure#ordinary-tests-of-vitest).
 - With the reporter `blob` the payloads of all test files stay in memory until the end of the run, because Vitest writes them into its file then.
+- Ctrl+C in `testurio run` ends ordinary tests of Vitest at once, without `afterAll()`, and test files that call `scenario.run()` themselves without `after()` and `stop()`.
+- With `testurio run --watch` a changed `testurio.config.ts` counts after a new start.
 - `expect.requireAssertions` in the config of Vitest counts only its own `expect()`. A test without one fails, also when all checks of testurio have passed.
 - `toMatchSnapshot()` of Vitest does not work in test cases that run at the same time.
 - **Editors:** a config in a variable, `scenarioTest(config)`, shows an entry `config` that is no test. Write the object into the call.

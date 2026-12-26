@@ -105,14 +105,14 @@ export default defineConfig({
 |---|---|---|---|
 | `verbose` | `boolean` | `false` | Print the steps of all tests, and one line for each payload |
 | `reporters` | `TestReporter[]` | `[]` | [Reporters of testurio](/guide/reporting). Each is one object for all test files |
-| `view` | `'auto' \| 'live' \| 'plain'` | `'auto'` | Whether the terminal shows the [running test cases](/guide/test-runner#live-view). `'auto'`: in a terminal, but not in CI |
+| `view` | `'auto' \| 'live' \| 'plain'` | `'auto'` | Whether the terminal shows the [running test cases](/guide/test-runner#live-view). `'auto'`: in a terminal, but not in CI. `--view` and `run.view` of `testurio run` win |
 
 - `new TesturioReporter()` checks its options when it compiles. With the name in a list, `["@testurio/vitest/reporter", { verbose: true }]`, a wrong option is found only at the start: Vitest accepts any object there.
 - The reporters get a test case when Vitest has its final result: after its retries, and with errors of `afterEach()`. Skipped tests are not reported.
 - Reporters that are added to a scenario with `addReporter()` still run in the process of the test file.
 - The reporter also checks that a component with `lifetime: 'run'` has [one process](/guide/kept-components#several-test-files).
 
-On the command line: `vitest run --reporter=@testurio/vitest/reporter`.
+On the command line: `vitest run --reporter=@testurio/vitest/reporter`. [`testurio run`](/guide/test-runner#the-command) has the reporter already. If it is in the config, its options count too, and a class that extends it is used itself.
 
 ## Errors
 

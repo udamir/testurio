@@ -50,6 +50,7 @@ import { Output, type Terminal } from "./live/streams";
 import { isLive, type ReporterView, VIEWS } from "./live/view";
 import { hiddenWarnings, type ResultMessage } from "./messages";
 import { oneProcessProject } from "./processes";
+import { reporterStates } from "./reporter-options";
 import { checkVersion } from "./version";
 
 export interface TesturioReporterOptions {
@@ -86,12 +87,13 @@ type SummaryArguments = Parameters<VerboseReporter["reportTestSummary"]>;
 
 export class TesturioReporter extends VerboseReporter {
 	/** With what the messages of all steps contain */
-	private readonly showsAll: boolean;
-	private readonly reporters: readonly TestReporter[];
+	private showsAll = false;
+	private reporters: readonly TestReporter[] = [];
 	private bridge = new Bridge([]);
+	/** Those of this run whose lines are printed */
+	private ended = new WeakSet<TestCase>();
 	/** For the summary: each text of a test counts once */
 	private warningCount = 0;
-	private readonly view: ReporterView;
 	/** Set when the live view was chosen and has not failed */
 	private output?: Output;
 	/** Only during a run */
@@ -102,9 +104,7 @@ export class TesturioReporter extends VerboseReporter {
 		checkOptions("TesturioReporter", options, OPTION_RULES);
 		// Without the window of Vitest: it would write to the same lines, and a plain view has none
 		super({ summary: false });
-		this.showsAll = options.verbose === true;
-		this.reporters = [...(options.reporters ?? [])];
-		this.view = options.view ?? "auto";
+		reporterStates.set(this, { options: { ...options, reporters: [...(options.reporters ?? [])] } });
 	}
 
 	override onInit(vitest: Vitest): void {
@@ -119,9 +119,10 @@ export class TesturioReporter extends VerboseReporter {
 	/** undefined: the view is plain */
 	private chooseOutput(vitest: Vitest): Output | undefined {
 		const { logger, config } = vitest;
+		const view = reporterStates.get(this)?.options.view ?? "auto";
 		const terminal: Terminal = logger.outputStream;
-		if (!isLive(this.view, terminal, process.env)) {
-			if (this.view === "live") this.log("The live view needs a terminal.");
+		if (!isLive(view, terminal, process.env)) {
+			if (view === "live") this.log("The live view needs a terminal.");
 			return undefined;
 		}
 		const other = secondReporter(config.reporters, this);
@@ -138,8 +139,13 @@ export class TesturioReporter extends VerboseReporter {
 
 	/** Vitest waits for it before it starts the tests */
 	override async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
+		const state = reporterStates.get(this);
+		await state?.beforeTests?.(specifications);
 		super.onTestRunStart(specifications);
+		this.showsAll = state?.options.verbose === true;
+		this.reporters = state?.options.reporters ?? [];
 		this.bridge = new Bridge(this.reporters, this.hasBlob());
+		this.ended = new WeakSet();
 		this.warningCount = 0;
 		await this.startLive();
 		const steps = this.live !== undefined;
@@ -186,6 +192,9 @@ export class TesturioReporter extends VerboseReporter {
 	}
 
 	override onTestCaseResult(test: TestCase): void {
+		// After Ctrl+C Vitest tells the results of a file once more, also of tests that have passed
+		if (this.ended.has(test)) return;
+		if (test.result().state !== "pending") this.ended.add(test);
 		this.tellLive((live) => live.testEnded(test));
 		if (!this.isFilteredOut(test)) super.onTestCaseResult(withShortTexts(test));
 		if (!homeOf(test)) return;

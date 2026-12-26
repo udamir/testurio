@@ -746,36 +746,40 @@ Class `UsageError`, thrown when the test is defined.
 
 ```text
 @testurio/vitest needs Vitest 5.1.1 or later of version 5, found {found}.
-  Fix: pnpm add -D vitest@5
+  Fix: install vitest@5
 ```
 
 Class `UsageError`, thrown when the package is loaded.
 
 ### ERR_KEPT_ISOLATED
 
-A component is to run for all test files, but Vitest gives each file its own process. The last line is there only for the pools `vmForks` and `vmThreads`.
+A component is to run for all test files, but Vitest gives each file its own process.
 
 ```text
 {componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.
-  Fix: add these lines to "test" in vitest.config.ts, or use lifetime: "file".
-    fileParallelism: false,
-    isolate: false,
+  Fix: {fix}, or use lifetime: "file".
+    {parallelism}
+    {isolation}
     {pool}
 ```
+
+The fix is [`testurio run`](/guide/kept-components#testurio-run), or `fileParallelism: false` and `isolate: false` in `vitest.config.ts`. `testurio run` needs a setting only when the config has `isolate: true` or the lifetime comes from a variable. The pools `vmForks` and `vmThreads` also need `pool: "forks"`.
 
 Class `UsageError`, thrown when the scenario starts.
 
 ### ERR_KEPT_PARALLEL
 
-A component is to run for all test files, but the files run at the same time. The last line is there only for the pools `vmForks` and `vmThreads`.
+A component is to run for all test files, but the files run at the same time.
 
 ```text
 {componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.
-  Fix: add these lines to "test" in vitest.config.ts, or use lifetime: "file".
-    fileParallelism: false,
-    isolate: false,
+  Fix: {fix}, or use lifetime: "file".
+    {parallelism}
+    {isolation}
     {pool}
 ```
+
+The fix is `--no-parallel` for `testurio run`, and the same lines as above for Vitest.
 
 Class `UsageError`, thrown when the scenario starts.
 
@@ -855,6 +859,21 @@ The output is a folder or cannot be written, two inputs write one output file, o
 
 ```text
 Cannot write {output}: {reason}.
+```
+
+Class `CliError`, exit code `1`.
+
+### CLI_RUN
+
+`testurio run` cannot start the tests: a package is missing, or a flag or an option of Vitest is wrong. Or no test has run, because of `-t` or `--tagsFilter`.
+
+```text
+testurio run needs @testurio/vitest and vitest.
+  Fix: pnpm add -D @testurio/vitest vitest
+```
+
+```text
+No test matches -t "Usres > Get user". Fix: names are joined with " > ", as in the output. --pass-with-no-tests accepts an empty run.
 ```
 
 Class `CliError`, exit code `1`.
