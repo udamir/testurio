@@ -32,6 +32,6 @@
     "@types/node": "^24.19.5",
     "get-port": "^7.1.0",
     "testurio": "workspace:*",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }

@@ -16,6 +16,7 @@ const TEMP_DIR = path.join(CLI_DIR, "temp/cli-config");
 const PACKAGE_DIR = path.join(TEMP_DIR, "node_modules/@testurio/cli");
 const WORK_DIR = path.join(TEMP_DIR, "work");
 const WITHOUT_TYPESCRIPT = path.join(TEMP_DIR, "without-typescript.mjs");
+const WITH_TYPESCRIPT_5 = path.join(TEMP_DIR, "with-typescript-5.mjs");
 
 const API = `openapi: 3.0.3
 info: { title: T, version: "1" }
@@ -45,7 +46,8 @@ async function node(...args: string[]): Promise<Outcome> {
 }
 
 const BIN = path.join(PACKAGE_DIR, "bin.js");
-const generate = (...args: string[]) => node(BIN, "generate", ...args);
+const generate = (...args: string[]) =>
+	node("--import", pathToFileURL(WITH_TYPESCRIPT_5).href, BIN, "generate", ...args);
 const generateWithoutTypeScript = (...args: string[]) =>
 	node("--import", pathToFileURL(WITHOUT_TYPESCRIPT).href, BIN, "generate", ...args);
 
@@ -87,15 +89,18 @@ describe("config of the testurio command", () => {
 			silent: true,
 		});
 		await writeFile(path.join(PACKAGE_DIR, "package.json"), '{ "name": "@testurio/cli", "main": "index.js" }');
-		// The repository has TypeScript, so the import must start where nothing is installed
-		await writeFile(
-			WITHOUT_TYPESCRIPT,
-			`import { registerHooks } from "node:module";
+		const replaceTypeScript = (file: string, name: string, parentURL: string) =>
+			writeFile(
+				file,
+				`import { registerHooks } from "node:module";
 registerHooks({
 	resolve: (name, context, next) =>
-		next(name, name === "typescript" ? { ...context, parentURL: "file:///nowhere/x.js" } : context),
+		name === "typescript" ? next("${name}", { ...context, parentURL: "${parentURL}" }) : next(name, context),
 });`
-		);
+			);
+		// The repository has TypeScript 7, so the import must start where nothing is installed
+		await replaceTypeScript(WITHOUT_TYPESCRIPT, "typescript", "file:///nowhere/x.js");
+		await replaceTypeScript(WITH_TYPESCRIPT_5, "typescript-5", import.meta.url);
 	});
 
 	beforeEach(async () => {

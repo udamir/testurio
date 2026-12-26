@@ -8,11 +8,17 @@
 
 import { existsSync, globSync, readFileSync } from "node:fs";
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import * as is from "typescript/ast/is";
+import { createFileSystemLayer } from "typescript/fs";
+import { API, flattenDiagnosticMessage } from "typescript/sync";
 
 export const ROOT_DIR = path.resolve(import.meta.dirname, "../..");
 /** Modules that the documentation imports and that do not exist here, for example generated files */
 const SUPPORT_DIR = path.join(import.meta.dirname, "modules");
+
+/** The process of the compiler ends together with this one */
+const api = new API();
 
 export interface Block {
 	/** Path of the page below the project */
@@ -79,43 +85,42 @@ export function modulesOf(page: string, blocks = blocksOf(page)): SnippetModule[
 }
 
 function namesOf(code: string) {
-	const file = ts.createSourceFile("block.ts", code, ts.ScriptTarget.ESNext, true);
+	const file = api.createSourceFile("block.ts", code).sourceFile;
 	const used = new Set<string>();
 	const declared = new Set<string>();
 	const exported = new Set<string>();
 	const types = new Set<string>();
 
 	const visit = (node: ts.Node): void => {
-		if (ts.isIdentifier(node)) used.add(node.text);
-		ts.forEachChild(node, visit);
+		if (is.isIdentifier(node)) used.add(node.text);
+		node.forEachChild(visit);
 	};
 	visit(file);
 
 	const addBinding = (name: ts.BindingName, names: Set<string>): void => {
-		if (ts.isIdentifier(name)) names.add(name.text);
-		else for (const element of name.elements) if (ts.isBindingElement(element)) addBinding(element.name, names);
+		if (is.isIdentifier(name)) names.add(name.text);
+		else for (const element of name.elements) if (element.name) addBinding(element.name, names);
 	};
 	for (const statement of file.statements) {
-		if (ts.isVariableStatement(statement)) {
+		if (is.isVariableStatement(statement)) {
 			for (const { name } of statement.declarationList.declarations) {
 				addBinding(name, declared);
 				if (statement.modifiers?.some(isExport)) addBinding(name, exported);
 			}
-		} else if (ts.isImportDeclaration(statement)) {
+		} else if (is.isImportDeclaration(statement)) {
 			const { importClause: clause } = statement;
 			const names = clause?.namedBindings;
-			const locals = names && ts.isNamedImports(names) ? names.elements.map((element) => element) : [];
+			const locals = names && is.isNamedImports(names) ? names.elements.map((element) => element) : [];
 			for (const { name, isTypeOnly } of locals) {
 				declared.add(name.text);
-				if (isTypeOnly || clause?.isTypeOnly) types.add(name.text);
+				if (isTypeOnly || clause?.phaseModifier === ts.SyntaxKind.TypeKeyword) types.add(name.text);
 			}
-			if (names && ts.isNamespaceImport(names)) declared.add(names.name.text);
+			if (names && is.isNamespaceImport(names)) declared.add(names.name.text);
 			if (clause?.name) declared.add(clause.name.text);
 		} else if (isNamedDeclaration(statement) && statement.name) {
 			declared.add(statement.name.text);
-			if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) types.add(statement.name.text);
-			if (ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(isExport))
-				exported.add(statement.name.text);
+			if (is.isInterfaceDeclaration(statement) || is.isTypeAliasDeclaration(statement)) types.add(statement.name.text);
+			if (is.canHaveModifiers(statement) && statement.modifiers?.some(isExport)) exported.add(statement.name.text);
 		}
 	}
 	return { used, declared, exported, types };
@@ -125,54 +130,44 @@ const isExport = (modifier: ts.ModifierLike) => modifier.kind === ts.SyntaxKind.
 
 function isNamedDeclaration(node: ts.Statement) {
 	return (
-		ts.isFunctionDeclaration(node) ||
-		ts.isClassDeclaration(node) ||
-		ts.isInterfaceDeclaration(node) ||
-		ts.isTypeAliasDeclaration(node)
+		is.isFunctionDeclaration(node) ||
+		is.isClassDeclaration(node) ||
+		is.isInterfaceDeclaration(node) ||
+		is.isTypeAliasDeclaration(node)
 	);
 }
 
 /** Compile the modules against the packages. Returns `page:line: error` for each error. */
 export function compile(modules: SnippetModule[]): string[] {
 	const configFile = path.join(ROOT_DIR, "tsconfig.json");
-	const { options } = ts.parseJsonConfigFileContent(
-		ts.readConfigFile(configFile, ts.sys.readFile).config,
-		ts.sys,
-		ROOT_DIR
-	);
+	const { options } = api.parseConfigFile(configFile);
 	Object.assign(options, { noUnusedLocals: false, noUnusedParameters: false, noImplicitReturns: false });
 	const virtual = new Map(modules.map((module) => [path.join(import.meta.dirname, `${module.name}.ts`), module]));
 
-	const host = ts.createCompilerHost(options);
-	const { fileExists, readFile, getSourceFile } = host;
-	host.fileExists = (file) => virtual.has(file) || fileExists(file);
-	host.readFile = (file) => virtual.get(file)?.source ?? readFile(file);
-	host.getSourceFile = (file, target, ...rest) => {
-		const module = virtual.get(file);
-		return module ? ts.createSourceFile(file, module.source, target) : getSourceFile(file, target, ...rest);
-	};
-	const packages = globSync("packages/*/package.json", { cwd: ROOT_DIR }).map((file) => path.join(ROOT_DIR, file));
-	host.resolveModuleNameLiterals = (literals, containingFile) =>
-		literals.map(({ text }) => {
+	const packages = globSync("packages/*", { cwd: ROOT_DIR }).map((folder) => path.join(ROOT_DIR, folder));
+	const standard = api.createModuleResolver(options);
+	const moduleResolver = api.createModuleResolver(options, {
+		resolveModuleName: (text, directory, mode, { snapshot }) => {
 			// The packages bring what an example of them needs, such as @grpc/grpc-js
-			const origins = virtual.has(containingFile) ? [containingFile, ...packages] : [containingFile];
+			const origins = directory === import.meta.dirname ? [directory, ...packages] : [directory];
 			for (const origin of origins) {
-				const result = ts.resolveModuleName(text, origin, options, host);
-				if (result.resolvedModule) return result;
+				const { resolvedModule } = standard.resolveModuleName(text, origin, mode, { snapshot });
+				if (resolvedModule) return resolvedModule;
 			}
 			const support = path.join(SUPPORT_DIR, `${path.basename(text)}.ts`);
-			if (!virtual.has(containingFile) || !existsSync(support)) return { resolvedModule: undefined };
-			return { resolvedModule: { resolvedFileName: support, extension: ts.Extension.Ts } };
-		});
-
-	const program = ts.createProgram([...virtual.keys()], options, host);
-	return [...virtual].flatMap(([file, module]) => {
-		const sourceFile = program.getSourceFile(file);
-		return [...program.getSyntacticDiagnostics(sourceFile), ...program.getSemanticDiagnostics(sourceFile)].map(
-			({ start = 0, messageText }) => {
-				const line = module.source.slice(0, start).split("\n").length - module.offset + module.line - 1;
-				return `${module.page}:${line}: ${ts.flattenDiagnosticMessageText(messageText, "\n").split("\n").slice(0, 4).join(" | ")}`;
-			}
-		);
+			return directory === import.meta.dirname && existsSync(support) ? { resolvedFileName: support } : undefined;
+		},
 	});
+
+	const { operation } = api.createSnapshot({
+		createPrograms: [{ rootFiles: [...virtual.keys()], compilerOptions: options, options: { moduleResolver } }],
+		fileSystem: createFileSystemLayer([...virtual].map(([file, { source }]) => [file, source])),
+	});
+	const [program] = operation.createdPrograms;
+	return [...virtual].flatMap(([file, module]) =>
+		[...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)].map((diagnostic) => {
+			const line = module.source.slice(0, diagnostic.pos).split("\n").length - module.offset + module.line - 1;
+			return `${module.page}:${line}: ${flattenDiagnosticMessage(diagnostic, "\n").split("\n").slice(0, 4).join(" | ")}`;
+		})
+	);
 }

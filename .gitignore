@@ -16,5 +16,6 @@ temp
 bin
 poc
 coverage
+.vitest
 
 CLAUDE.md
