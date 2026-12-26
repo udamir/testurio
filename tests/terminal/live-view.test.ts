@@ -126,9 +126,12 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 			/ × live\/states\.test\.ts > Orders > Check an order <time> \(retry x1\)\n( {3}→ Assertion "check is done" failed: the predicate returned false\n){2} {5}✓ 1 Request work\n/
 		);
 		// T-129: in the colour of Vitest, with the whole text at the end
-		expect(run.output).toContain(
-			'\u001b[31m   → Assertion "check is done" failed: the predicate returned false\u001b[39m'
-		);
+		// The terminal of Windows writes the codes of colours in its own way
+		if (process.platform !== "win32") {
+			expect(run.output).toContain(
+				'\u001b[31m   → Assertion "check is done" failed: the predicate returned false\u001b[39m'
+			);
+		}
 		expect(text.split("Failed Tests")[1]).toMatch(
 			/Assertion failed: check is done\n[\s\S]*?At: test case "Check an order"/
 		);
