@@ -62,7 +62,7 @@ An event may return a promise. The next event comes when it has settled, and `ru
 | `assertions` | `{ passed, description, expected, actual, error, sourceLocation }` of each check |
 | `metadata` | Payloads of the step: `request`, `response`, `message` or `payload`. Their values are `unknown` |
 
-Passwords, tokens and other secrets in `metadata` and in error texts are already replaced by `***`. With `addReporter()`, an object of a class in a payload is the real object, with its secrets: hide them before you write it anywhere.
+Passwords, tokens and other secrets in `metadata` and in error texts are already replaced by `***`, in bytes by a `*` for each byte. With `addReporter()`, an object of a class in a payload is the real object, with its secrets: hide them before you write it anywhere.
 
 ```typescript
 const payloadReporter: TestReporter = {

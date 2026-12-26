@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readable } from "../helpers/readable";
 import { type ReportedRun, runReported } from "../helpers/reported";
 import { lineOf, runVitest, TEMP } from "../helpers/run-vitest";
 
@@ -66,7 +67,7 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(text).toMatch(/password\\*": \\*"\*{3}/);
 			expect(text).toContain("port is busy");
 			expect(text).toContain("still in use");
-			expect(text).not.toContain("s3cret");
+			expect(readable(text)).not.toContain("s3cret");
 			// F5: what toJSON() gives, not the fields of the class
 			expect(text).toContain("10.5 EUR");
 		});
@@ -79,7 +80,7 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(text).toMatch(/Map/);
 			expect(text).toContain("refused: password=***");
 			expect(text).toContain("10.5 EUR");
-			expect(text).not.toContain("s3cret");
+			expect(readable(text)).not.toContain("s3cret");
 		}
 	});
 

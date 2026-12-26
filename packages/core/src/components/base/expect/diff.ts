@@ -12,6 +12,7 @@
  * Whole-diff cap so that the failure message stays below 4 kB.
  */
 
+import { isSecretField, redactFieldPair, redactPair, type ValuePair } from "../../../errors/redact";
 import { isDeepEqual } from "./deep-equal";
 import { safeStringify, safeStringifyMultiline } from "./safe-stringify";
 
@@ -24,11 +25,12 @@ const INDENT = "  ";
 const MAX_DEPTH = 6;
 const MAX_LEAF_BYTES = 256;
 const MAX_DIFF_BYTES = 2400;
+const SAME_TEXT = "(differs in a part that is not shown)";
 
 export function renderDiff(expected: unknown, actual: unknown): string {
 	let out: string;
 	if (!isStructured(expected) || !isStructured(actual)) {
-		out = [`  ${red(`- ${prettyValue(expected, 1)}`)}`, `  ${green(`+ ${prettyValue(actual, 1)}`)}`].join("\n");
+		out = leafLines(redactPair(expected, actual), INDENT, "", 1).join("\n");
 	} else {
 		const lines: string[] = [];
 		walkDiff(expected, actual, 0, lines);
@@ -60,8 +62,7 @@ function walkDiff(e: unknown, a: unknown, depth: number, lines: string[]): void 
 				lines.push(`${pad}${INDENT}[${i}]:`);
 				walkDiff(ev, av, depth + 1, lines);
 			} else {
-				lines.push(`${pad}${INDENT}${red(`- [${i}]: ${prettyValue(ev, depth + 1)}`)}`);
-				lines.push(`${pad}${INDENT}${green(`+ [${i}]: ${prettyValue(av, depth + 1)}`)}`);
+				lines.push(...leafLines(redactPair(ev, av), pad + INDENT, `[${i}]: `, depth + 1));
 			}
 		}
 		lines.push(`${pad}]`);
@@ -76,12 +77,11 @@ function walkDiff(e: unknown, a: unknown, depth: number, lines: string[]): void 
 			const av = a[k];
 			if (isDeepEqual(ev, av, { strict: false })) {
 				lines.push(`${pad}${INDENT}${dim(`${k}: (equal)`)}`);
-			} else if (isStructured(ev) && isStructured(av)) {
+			} else if (isStructured(ev) && isStructured(av) && !isSecretField(e, k) && !isSecretField(a, k)) {
 				lines.push(`${pad}${INDENT}${k}:`);
 				walkDiff(ev, av, depth + 1, lines);
 			} else {
-				lines.push(`${pad}${INDENT}${red(`- ${k}: ${prettyValue(ev, depth + 1)}`)}`);
-				lines.push(`${pad}${INDENT}${green(`+ ${k}: ${prettyValue(av, depth + 1)}`)}`);
+				lines.push(...leafLines(redactFieldPair(e, a, k), pad + INDENT, `${k}: `, depth + 1));
 			}
 		}
 		lines.push(`${pad}}`);
@@ -89,8 +89,14 @@ function walkDiff(e: unknown, a: unknown, depth: number, lines: string[]): void 
 	}
 
 	// Type mismatch between structured/unstructured at this level — emit leaf form.
-	lines.push(`${pad}${red(`- ${prettyValue(e, depth + 1)}`)}`);
-	lines.push(`${pad}${green(`+ ${prettyValue(a, depth + 1)}`)}`);
+	lines.push(...leafLines(redactPair(e, a), pad, "", depth + 1));
+}
+
+function leafLines({ expected, actual }: ValuePair, pad: string, name: string, depth: number): string[] {
+	const [before, after] = [prettyValue(expected, depth), prettyValue(actual, depth)];
+	// For example a long text that is cut, or bytes in a Set
+	const hint = before === after ? ` ${SAME_TEXT}` : "";
+	return [`${pad}${red(`- ${name}${before}`)}`, `${pad}${green(`+ ${name}${after}${hint}`)}`];
 }
 
 function isStructured(v: unknown): v is object {
@@ -101,6 +107,7 @@ function isStructured(v: unknown): v is object {
 		!(v instanceof RegExp) &&
 		!(v instanceof Map) &&
 		!(v instanceof Set) &&
+		!(v instanceof Uint8Array) &&
 		!(v instanceof Error)
 	);
 }

@@ -41,6 +41,13 @@ describe("Login", () => {
 		logIn((body) => expect(body).toEqual({ user: "ann", token: wanted }))
 	);
 	test(
+		"In bytes",
+		logIn(() => {
+			const [actual, expected] = [given, wanted].map((secret) => ({ data: Buffer.from(`token=${secret}`) }));
+			expect(actual).toEqual(expected);
+		})
+	);
+	test(
 		"Passes",
 		logIn(({ user }) => expect(user).toBe("ann"))
 	);

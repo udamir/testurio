@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { readable } from "../helpers/readable";
 import { runReported } from "../helpers/reported";
 import { firstPlace, lineOf, runVitest, TEMP, type VitestRun } from "../helpers/run-vitest";
 
@@ -84,12 +85,13 @@ describe("Failed test cases", { timeout: 60_000 }, () => {
 		rmSync(env.ALLURE_DIR, { recursive: true });
 
 		expect(secrets.named("passed")).toEqual(["Login > Passes"]);
-		expect(secrets.named("failed")).toHaveLength(2);
+		expect(secrets.named("failed")).toHaveLength(3);
 		for (const [name, text] of Object.entries(reports)) {
 			expect(text, name).toContain("***");
-			expect(text, name).not.toContain("s3cret");
+			expect(readable(text), name).not.toContain("s3cret");
 		}
 		expect(reports.lines).toContain('-   "token": "***",\n+   "token": "*** (other value)",');
+		expect(reports.lines).toContain(`"hex": "${Buffer.from("token=").toString("hex")}*** (other value)"`);
 		expect(reports.lines).toContain('"authorization":"***"');
 		expect(reports.lines).toContain("refused: password=***");
 	});

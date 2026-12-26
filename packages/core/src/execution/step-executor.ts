@@ -13,7 +13,7 @@ import type { Step, StepMetadata, StepType } from "../components/base/step.types
 import { stepOperation } from "../components/base/wait-message";
 import { createError } from "../errors/create-error";
 import type { TestPlace } from "../errors/place";
-import { redactValue } from "../errors/redact";
+import { redactPair, redactValue } from "../errors/redact";
 import type { TimeoutError } from "../errors/testurio-error";
 import type {
 	AssertionResult,
@@ -489,8 +489,14 @@ export function toTestStepResult(result: StepExecutionResult, index: number): Te
 		error: result.error && errorText(result.error),
 		stackTrace: result.error?.stack,
 		metadata: redactValue(metadata) as typeof metadata,
-		assertions: redactValue(assertions) as typeof assertions,
+		assertions: assertions?.map(redactAssertion),
 	};
+}
+
+/** Hides both values together, so that a secret that is not the expected one has its mark */
+function redactAssertion({ expected, actual, ...rest }: AssertionResult): AssertionResult {
+	const result = redactValue(rest) as AssertionResult;
+	return expected === undefined && actual === undefined ? result : { ...result, ...redactPair(expected, actual) };
 }
 
 function statusOf({ status, passed }: StepExecutionResult): TestStepStatus {
