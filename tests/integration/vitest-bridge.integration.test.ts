@@ -55,7 +55,7 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 					.of("onStart")
 					.map(({ name }) => name)
 					.sort()
-			).toEqual([...Array(2).fill("Shop"), ...Array(4).fill("Users")]);
+			).toEqual([...Array(2).fill("Shop"), ...Array(2).fill("one > Users"), ...Array(2).fill("two > Users")]);
 			expect(new Set(run.of("onStart").map(({ id }) => id)).size).toBe(6);
 			expect(run.of("onComplete").map(({ passedTests }) => passedTests)).toEqual(Array(6).fill(2));
 		});
@@ -65,8 +65,8 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 		const passed = await runReported(["reports/hidden-steps", "-t", "Pay"], { env: { STEPS: "1" } });
 		expect(passed.story("Shop")).toEqual([
 			"onStart Shop",
-			"onTestCaseStart Pay",
-			"onTestCaseComplete Pay passed",
+			"onTestCaseStart Checkout > Pay",
+			"onTestCaseComplete Checkout > Pay passed",
 			"onComplete Shop",
 		]);
 		const [{ steps }] = passed.of("onTestCaseComplete");
@@ -77,7 +77,7 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 
 		const failed = await runReported(["reports/hidden-steps", "-t", "Pay"], { env: { FAIL: "Order" } });
 		const [result] = failed.of("onTestCaseComplete");
-		expect(result).toMatchObject({ name: "Pay", status: "failed", failure: { step: 6 } });
+		expect(result).toMatchObject({ name: "Checkout > Pay", status: "failed", failure: { step: 6 } });
 		expect(result.steps).toHaveLength(6);
 		expect(result.error).toMatch(/^"Order", which runs before "Pay" in "Checkout", failed: /);
 	});

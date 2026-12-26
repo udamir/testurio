@@ -3,7 +3,7 @@
  */
 
 import type { EventRef, TestCaseResult, TestReporter, TestWarning } from "testurio";
-import { composeResult, ReporterQueue } from "testurio/internal";
+import { composeResult, executionId, ReporterQueue } from "testurio/internal";
 import type { TestCase, TestModule, TestSuite } from "vitest/node";
 import {
 	type ErrorMessage,
@@ -23,7 +23,18 @@ interface Run {
 	home: Home;
 	ref: EventRef;
 	startTime: number;
+	/** Its start gave no error */
+	hasStarted: boolean;
 	results: TestCaseResult[];
+	/** By the id of the test */
+	names: Map<string, TestName>;
+}
+
+interface TestName {
+	/** With the describe() calls between the scenario and the test: `Admin > Get user` */
+	name: string;
+	/** The same in every run */
+	key: string;
 }
 
 /** The describe() or file with the scenario of a test. undefined: it is no test of testurio */
@@ -106,14 +117,16 @@ export class Bridge {
 		if (!home) return;
 		this.reported.add(test);
 		const sent = sentResult(test);
-		this.report(home, finalResult(test, sent?.result), sent);
+		this.report(test, home, finalResult(test, sent?.result), sent);
 		if (this.keepsPayloads) return;
 		for (const artifact of test.artifacts().filter(isResult)) artifact.result = withoutPayloads(artifact.result);
 	}
 
-	private report(home: Home, result: TestCaseResult, sent?: ResultArtifact): void {
-		const run = this.runs.get(home.id) ?? this.open(home, sent?.startTime ?? result.startTime, sent?.startErrors);
-		const { name, steps } = result;
+	private report(test: TestCase, home: Home, ended: TestCaseResult, sent?: ResultArtifact): void {
+		const run = this.runs.get(home.id) ?? this.open(home, sent?.startTime ?? ended.startTime, sent?.startErrors);
+		const { name, key } = run.names.get(test.id) ?? { name: ended.name, key: test.id };
+		const result = { ...ended, name, testCaseId: executionId(key, ended.startTime) };
+		const { steps } = result;
 		const ref = { ...run.ref, testCase: { id: result.testCaseId, name } };
 		this.queue.send("onTestCaseStart", { name, ...ref });
 		for (const step of steps) {
@@ -167,7 +180,7 @@ export class Bridge {
 			const startTime = test.diagnostic()?.startTime ?? Date.now();
 			const error = errorFrom({ name: "Error", message: "The process of the test file has ended during this test." });
 			const result = passedResult(test.name, startTime, Date.now() - startTime);
-			this.report(home, failedResult({ ...result, testCaseId: `${test.id}:${startTime}` }, error));
+			this.report(test, home, failedResult(result, error));
 		}
 		const isWaiting = !isCancelled && tests.some((test) => test.result().state === "pending");
 		const run = this.runs.get(home.id) ?? (isWaiting ? this.open(home, Date.now()) : undefined);
@@ -177,8 +190,16 @@ export class Bridge {
 
 	private open(home: Home, startTime: number, startErrors: readonly ErrorMessage[] = []): Run {
 		const name = home.meta().testurio?.scenario ?? "";
-		const ref: EventRef = { scenario: { id: home.id, name, file: fileOf(home) } };
-		const run: Run = { home, ref, startTime, results: [] };
+		const id = stableId(home, name);
+		const ref: EventRef = { scenario: { id, name, file: fileOf(home) } };
+		const run: Run = {
+			home,
+			ref,
+			startTime,
+			hasStarted: startErrors.length === 0,
+			results: [],
+			names: namesIn(home, id),
+		};
 		this.runs.set(home.id, run);
 		this.queue.send("onStart", { name, startTime, ...ref });
 		for (const error of startErrors) this.queue.send("onError", errorFrom(error), ref);
@@ -186,12 +207,18 @@ export class Bridge {
 	}
 
 	/** @param errors - All that Vitest has for the scenario, also those of testurio */
-	private close({ home, ref, startTime, results }: Run, end: ScenarioEnd | undefined, errors: ErrorMessage[]): void {
+	private close(
+		{ home, ref, startTime, hasStarted, results }: Run,
+		end: ScenarioEnd | undefined,
+		errors: ErrorMessage[]
+	): void {
 		this.runs.delete(home.id);
 		// Those of testurio come with their class; the others are from hooks of the user, or from a crash
 		const others = errors.filter(({ message }) => !hasLines(end?.error, message));
-		for (const error of [...(end?.stopErrors ?? []), ...others]) this.queue.send("onError", errorFrom(error), ref);
-		const texts = [end?.error, ...others.map(({ message }) => message)].filter(Boolean);
+		// Hooks of the user fail before the scenario stops, or it has stopped without an error
+		for (const error of [...others, ...(end?.stopErrors ?? [])]) this.queue.send("onError", errorFrom(error), ref);
+		const theirs = others.map(({ message }) => message);
+		const texts = (hasStarted ? [...theirs, end?.error] : [end?.error, ...theirs]).filter(Boolean);
 		const result = composeResult({
 			name: ref.scenario.name,
 			startTime,
@@ -199,7 +226,7 @@ export class Bridge {
 			testCases: results,
 			warnings: end?.warnings ?? [],
 			error: texts.join("\n") || undefined,
-			stackTrace: end?.stackTrace ?? others[0]?.stack,
+			stackTrace: (hasStarted ? others[0]?.stack : undefined) ?? end?.stackTrace ?? others[0]?.stack,
 		});
 		this.queue.send("onComplete", { ...result, ...ref });
 	}
@@ -210,6 +237,34 @@ function fileOf(home: Home): string {
 	const { relativeModuleId } = home.type === "module" ? home : home.module;
 	const { name } = home.project;
 	return name ? `${name}: ${relativeModuleId}` : relativeModuleId;
+}
+
+/**
+ * The same in every run: Vitest knows all scenarios of a file, also those that a filter leaves out. Scenarios with
+ * equal names in one file have a number, in the order of the file.
+ */
+function stableId(home: Home, name: string): string {
+	const file = home.type === "module" ? home : home.module;
+	const namesakes = [...homesIn(file)].filter((other) => other.meta().testurio?.scenario === name);
+	const index = namesakes.findIndex(({ id }) => id === home.id);
+	return `${fileOf(home)}${index > 0 ? `#${index + 1}` : ""}: ${name}`;
+}
+
+/** Of all tests that Vitest has collected. Equal names have a number in their key, in the order of the file. */
+function namesIn(home: Home, scenarioId: string): Map<string, TestName> {
+	const counts = new Map<string, number>();
+	const names = new Map<string, TestName>();
+	for (const test of testsOf(home)) {
+		const path = [test.name];
+		for (let { parent } = test; parent.type === "suite" && parent.id !== home.id; { parent } = parent) {
+			path.unshift(parent.name);
+		}
+		const name = path.join(" > ");
+		const index = counts.get(name) ?? 0;
+		counts.set(name, index + 1);
+		names.set(test.id, { name, key: JSON.stringify([scenarioId, name, index]) });
+	}
+	return names;
 }
 
 /** Whether the lines of `part` stand in the text, not only a piece of a line */
@@ -245,8 +300,7 @@ const CHECKS = ["AssertionError", "AssertionFailedError", "ExpectAssertionError"
 function finalResult(test: TestCase, sent: ResultMessage | undefined): TestCaseResult {
 	const attempt = test.attempts()[decidingTry(test) - 1];
 	const { startTime = Date.now(), duration = 0 } = attempt ?? {};
-	const testCaseId = `${test.id}:${sent?.startTime ?? startTime}`;
-	const result = { ...(sent ? withError(sent) : passedResult(test.name, startTime, duration)), testCaseId };
+	const result = sent ? withError(sent) : passedResult(test.name, startTime, duration);
 	const { state, errors = [] } = test.result();
 	if (state !== "failed") {
 		return { ...result, status: "passed", passed: true, error: undefined, stackTrace: undefined, failure: undefined };

@@ -195,6 +195,84 @@ describe("results", () => {
 		expect(reporters[1].getOutput()).not.toContain("\n");
 	});
 
+	it("T-122: JsonReporter hides secrets in objects of a class, and does not change them", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		class Account {
+			constructor(
+				readonly user: string,
+				readonly password: string | null
+			) {}
+			get address() {
+				return `https://${this.user}:${this.password}@host`;
+			}
+		}
+		class Order {
+			readonly buyer = new Account("ann", "s3cret-1");
+			readonly guest = new Account("guest", null);
+			readonly url = "postgres://ann:s3cret-2@host/db";
+			readonly tls = { cert: "public", key: "s3cret-3" };
+			readonly token = { value: "s3cret-4" };
+			readonly key = "order-1";
+			get secret() {
+				return "s3cret-5";
+			}
+		}
+		class Session {
+			toJSON() {
+				return { id: 1, token: "s3cret-6" };
+			}
+		}
+		class Strict {
+			readonly name = "strict";
+			constructor() {
+				const get = () => {
+					throw new Error("closed");
+				};
+				Object.defineProperty(this, "password", { enumerable: true, get });
+			}
+		}
+		const message = {
+			order: new Order(),
+			list: [new Account("bob", "s3cret-7")],
+			map: new Map([["a", new Account("cid", "s3cret-8")]]),
+			session: new Session(),
+			strict: new Strict(),
+		};
+		const expected = new Account("ann", "s3cret-9");
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [probe] }).run(
+			testCase("t", (test) => test.use(probe).run("work"))
+		);
+		const [step] = result.testCases[0].steps;
+		step.metadata = { message };
+		step.assertions = [{ passed: false, expected, actual: { password: "*** (other value)" } }];
+		const json = new JsonReporter();
+		json.onComplete(result);
+
+		const text = json.getOutput();
+		expect(text).not.toContain("s3cret");
+		const printed = JSON.parse(text).testCases[0].steps[0];
+		expect(printed.metadata.message).toEqual({
+			order: {
+				buyer: { user: "ann", password: "***" },
+				guest: { user: "guest", password: null },
+				url: "postgres://ann:***@host/db",
+				tls: { cert: "public", key: "***" },
+				token: "***",
+				key: "order-1",
+			},
+			list: [{ user: "bob", password: "***" }],
+			map: { __type: "Map", entries: [["a", { user: "cid", password: "***" }]] },
+			session: { id: 1, token: "***" },
+			strict: { name: "strict", password: "***" },
+		});
+		expect(printed.assertions[0]).toMatchObject({
+			expected: { user: "ann", password: "***" },
+			actual: { password: "*** (other value)" },
+		});
+		expect(message.order.buyer.password).toBe("s3cret-1");
+	});
+
 	it("T-RPT-03: JsonReporter writes what JSON does not know in every place", () => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		const none = { toJSON: () => undefined };

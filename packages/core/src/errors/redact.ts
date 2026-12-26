@@ -76,6 +76,17 @@ export function isSecretField(holder: object, name: string): boolean {
 	return SECRET_NAME.test(name) || (name === "key" && ("cert" in holder || "ca" in holder));
 }
 
+/** Whether it still has to be hidden: an empty one, or one that says that it is another one, stays */
+export function isOpenSecret(holder: object, name: string): boolean {
+	if (!isSecretField(holder, name)) return false;
+	try {
+		const secret: unknown = Reflect.get(holder, name);
+		return secret != null && keepMark(secret) !== secret;
+	} catch {
+		return true;
+	}
+}
+
 /** The same for the entries of a Map */
 export function isSecretKey(map: ReadonlyMap<unknown, unknown>, key: unknown): boolean {
 	if (typeof key !== "string") return false;

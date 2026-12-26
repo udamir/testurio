@@ -106,6 +106,19 @@ describe("Kept components", { timeout: 60_000 }, () => {
 		expect(kept(others).sort()).toEqual(["start file", "start file", "stop file", "stop file"]);
 	});
 
+	it('T-120: a "file" component stops also when an afterAll() of its file fails', async () => {
+		const files = ["kept/broken/a.test.ts", "kept/broken/b.test.ts"];
+		const [one, isolated] = await Promise.all([
+			runVitest([...files, ...ONE_PROCESS]),
+			runVitest(files.slice(0, 1), { env: { STOP_ERROR: "file" } }),
+		]);
+		expect(kept(one)).toEqual([...perFile, ...perFile]);
+		expect(one.named("passed")).toEqual(["one", "two"]);
+		expect(kept(isolated)).toEqual(perFile);
+		expect(isolated.output).toContain("afterAll is broken");
+		expect(isolated.output).toContain('Server "file server" did not stop cleanly: still in use.');
+	});
+
 	it('T-97: a "file" component that fails to stop fails its file', async () => {
 		const run = await runVitest([...FILES, ...ONE_PROCESS], { env: { STOP_ERROR: "file" } });
 		expect(run.exitCode).toBe(1);

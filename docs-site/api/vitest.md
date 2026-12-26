@@ -35,13 +35,13 @@ describe('Users', () => {
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `components` | `Component[]` | `[]` | Started before the first test, stopped after the last |
-| `name` | `string` | Name of the `describe()` or file | For reports and errors |
+| `name` | `string` | Names of the `describe()` calls around it, `v1 > Users`, or of the file | For reports and errors |
 | `concurrent` | `boolean` | `false` | Test cases and groups run at the same time |
 | `init` | `(t) => void` | - | Steps before all test cases, like `scenario.init()` |
 | `stop` | `(t) => void` | - | Steps after all test cases, like `scenario.stop()` |
 | `timeout`, `stopTimeout`, `failOnWarnings`, `description`, `metadata` | | | As in [`scenario()`](/api/core) |
 
-When the start fails, each test of the scenario fails with its reason. When `stop` or the stop of a component fails, the `describe()` fails and its tests stay passed.
+When the start fails, each test of the scenario fails with its reason. When `stop` or the stop of a component fails, the `describe()` fails and its tests stay passed. The components stop also when one of your hooks fails; its error is shown first.
 
 ### test(name, declare, metadata?)
 
