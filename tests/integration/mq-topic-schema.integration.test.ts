@@ -47,7 +47,7 @@ const BROKERS: Array<[string, boolean, () => IMQAdapter<QueueMessage>]> = [
 	[
 		"Redis",
 		isRedisAvailable(),
-		() => new RedisPubSubAdapter({ host: getRedisConfig().host, port: getRedisConfig().port }),
+		() => new RedisPubSubAdapter({ host: getRedisConfig().host, port: getRedisConfig().port, envelope: true }),
 	],
 ];
 

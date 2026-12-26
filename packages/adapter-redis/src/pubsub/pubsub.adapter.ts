@@ -11,6 +11,7 @@ import {
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	type IMQSubscriberAdapter,
+	type PublishOptions,
 	type QueueMessage,
 } from "testurio";
 import { checkBoolean, checkObject, checkOptions, createError } from "testurio/internal";
@@ -25,7 +26,7 @@ import {
 } from "../connection";
 import { RedisPubSubPublisherAdapter } from "./pubsub.publisher.adapter";
 import { RedisPubSubSubscriberAdapter } from "./pubsub.subscriber.adapter";
-import type { RedisPubSubAdapterConfig } from "./pubsub.types";
+import type { RedisEnvelopeBatchMessage, RedisPubSubAdapterConfig } from "./pubsub.types";
 
 /**
  * Redis Pub/Sub adapter for testurio MQ components.
@@ -54,7 +55,7 @@ import type { RedisPubSubAdapterConfig } from "./pubsub.types";
  * // Subscribe to patterns via patternSub.onMessage("events:*")
  * ```
  */
-export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
+export class RedisPubSubAdapter implements IMQAdapter<QueueMessage, PublishOptions, RedisEnvelopeBatchMessage> {
 	readonly type = "redis-pubsub";
 	private readonly config: RedisPubSubAdapterConfig;
 	/** Shared by all publishers */
@@ -70,6 +71,7 @@ export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 			...rules,
 			redisOptions: checkObject,
 			usePatterns: checkBoolean,
+			envelope: checkBoolean,
 		});
 		this.config = config;
 	}
@@ -97,14 +99,16 @@ export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 		}
 	}
 
-	async createPublisher(codec: Codec = defaultJsonCodec): Promise<IMQPublisherAdapter> {
+	async createPublisher(
+		codec: Codec = defaultJsonCodec
+	): Promise<IMQPublisherAdapter<PublishOptions, RedisEnvelopeBatchMessage>> {
 		let client: Redis;
 		try {
 			client = await this.publisherConnection();
 		} catch (cause) {
 			throw this.startError(cause);
 		}
-		const adapter = new RedisPubSubPublisherAdapter(client, codec);
+		const adapter = new RedisPubSubPublisherAdapter(client, codec, this.config.envelope);
 		await adapter.connect();
 		return adapter;
 	}
@@ -118,7 +122,7 @@ export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 			const { address, reason } = this.startError(cause).details;
 			throw createError("ERR_SUBSCRIBE", { reason: `no connection to ${address}: ${reason}` }, { cause });
 		}
-		const adapter = new RedisPubSubSubscriberAdapter(client, codec, this.config.usePatterns ?? false);
+		const adapter = new RedisPubSubSubscriberAdapter(client, codec, this.config.usePatterns, this.config.envelope);
 		await adapter.connect();
 		return adapter;
 	}

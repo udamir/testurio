@@ -260,7 +260,7 @@ export const ERRORS = {
 	ERR_VALIDATION: {
 		type: "ValidationError",
 		text: [
-			'{kind} failed: {direction} "{operation}" of {componentType} "{component}" does not match its schema.',
+			'{kind} failed: {direction} "{operation}" ({schemaOf}) of {componentType} "{component}" does not match its schema.',
 			"  {issues}",
 			"  Received: {actual}",
 		],

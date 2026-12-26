@@ -246,7 +246,9 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 	it("T-MQ-12: with autoAck: false each message is settled after its handler", async () => {
 		const queue = uniq("ack");
 		const channel = await broker.createChannel();
-		await channel.assertQueue(queue, { durable: true });
+		const dead = uniq("dead");
+		await channel.assertQueue(dead, { durable: true });
+		await channel.assertQueue(queue, { durable: true, deadLetterExchange: "", deadLetterRoutingKey: dead });
 		const [publisher, subscriber] = createPair({ autoAck: false, prefetch: 1 });
 		const seen: unknown[] = [];
 		const result = await scenario({ name: "s", components: [publisher, subscriber] }).run(
@@ -271,7 +273,11 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 		expect(errorOf(result)).toContain("handler failed");
 		expect(seen).toEqual([1, 2, 3]);
 		expect(await messagesIn(queue)).toBe(0);
+		const refused = await channel.get(dead, { noAck: true });
+		expect(Object(refused).content?.toString()).toBe('{"n":2}');
+		expect(await messagesIn(dead)).toBe(0);
 		await channel.deleteQueue(queue);
+		await channel.deleteQueue(dead);
 		await channel.close();
 	});
 

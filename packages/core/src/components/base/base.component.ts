@@ -27,7 +27,7 @@ import type {
 import { sleep, untilAborted } from "./base.utils";
 import { checkComponentName } from "./component-options";
 import { isKept } from "./component-roles";
-import type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./dispatch.types";
+import type { Dispatch, DispatchOptions, HookDecision, HookOutcome, StepContext } from "./dispatch.types";
 import { ANSWERS, CHANGES } from "./handler-types";
 import type { Hook } from "./hook.types";
 import { HookIndex, type HookMatcher } from "./hook-index";
@@ -462,9 +462,9 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		return callUser(run, functionOf(step, name));
 	}
 
-	/** The value of a step, or what its factory returns */
-	protected async resolve<T>(step: Step, value: ValueOrFactory<T>): Promise<T> {
-		return typeof value === "function" ? this.callUser(step, "factory", () => resolveValue(value)) : value;
+	/** The value of a step, or what its factory returns. `name` tells which one of the step it is. */
+	protected async resolve<T>(step: Step, value: ValueOrFactory<T>, name = "factory"): Promise<T> {
+		return typeof value === "function" ? this.callUser(step, name, () => resolveValue(value)) : value;
 	}
 
 	/** Registered schema of an operation; a component with schemas overrides it */
@@ -482,14 +482,15 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 *
 	 * An error of an observer belongs to its test case and does not stop the others; an error of the
 	 * deciding hook is thrown when all have run. A wait gets the message, and its step runs the handlers,
-	 * unless the wait decides or `runWait` is set.
+	 * unless the wait decides or `runWait` is set. The result tells whether one of them has failed.
 	 */
 	protected async runHooks<TMessage, TContext = unknown>(
 		{ hooks, deciding, wait }: Dispatch,
 		message: TMessage,
 		options: { context?: TContext; runWait?: boolean; cut?: boolean } = {}
-	): Promise<HookDecision<TMessage>> {
+	): Promise<HookOutcome<TMessage>> {
 		let result: HookDecision<TMessage> = { decision: "none", message };
+		let failed = false;
 		let failure: { error: unknown } | undefined;
 
 		for (const hook of hooks) {
@@ -502,6 +503,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 				}
 				this.resolveHook(hook, message);
 			} catch (reason) {
+				failed = true;
 				const error = reason instanceof Error ? reason : this.thrownValue(hook, reason);
 				if (hook === wait) this.rejectHook(hook, error);
 				else if (!decides) this.trackHookError(error, hook);
@@ -510,7 +512,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		}
 
 		if (failure) throw failure.error;
-		return result;
+		return failed ? { ...result, failed } : result;
 	}
 
 	/** Something that is no Error was thrown */
@@ -546,8 +548,10 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		const wait = matching.find((hook) => hook.pending);
 		const hooks = matching.filter((hook) => !hook.pending || hook === wait);
 		for (const hook of hooks) hook.callCount = (hook.callCount ?? 0) + 1;
-		if (type !== undefined) this.noteArrival(type, testCaseId ?? own[0]?.testCaseId, payloadOf(message));
-		if (wait) this.noteTaken(wait);
+		if (type !== undefined) {
+			this.noteArrival(type, testCaseId ?? own[0]?.testCaseId, payloadOf(message), options.names);
+		}
+		if (wait) this.noteTaken(wait, type);
 
 		const deciding = hooks.find((hook) => canDecide(hook, proxy));
 		const observers = hooks.filter((hook) => hook !== deciding && hook !== wait);
@@ -696,28 +700,32 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		this.noteArrival(messageType, testCaseId, payload);
 	}
 
-	private noteArrival(type: string, testCaseId: string | undefined, payload: unknown): void {
+	private noteArrival(type: string, testCaseId: string | undefined, payload: unknown, names?: readonly string[]): void {
 		for (const id of testCaseId === undefined ? this.hooks.testCaseIds() : [testCaseId]) {
 			let log = this.arrived.get(id);
 			if (!log) {
 				log = new ArrivalLog();
 				this.arrived.set(id, log);
 			}
-			log.note(type, payload);
+			log.note(type, payload, names);
 		}
 	}
 
 	/** @internal */
 	describeWait(step: Step, steps: readonly Step[] = []): ErrorDetails | undefined {
 		const hook = this.findHookByStepId(step.id);
-		return hook && describeWait(hook, this.arrived.get(hook.testCaseId), steps);
+		return hook && describeWait(hook, this.arrived.get(hook.testCaseId), steps, this.waitHint(step));
+	}
+
+	/** What to do when the message of a wait did not arrive, if the component knows more than its name */
+	protected waitHint(_step: Step): string | undefined {
+		return undefined;
 	}
 
 	/** A wait step has got its message, no other one will reach it */
-	private noteTaken(hook: Hook): void {
+	private noteTaken(hook: Hook, type = stepOperation(hook.step)): void {
 		hook.taken = true;
 		hook.takenAt ??= performance.now();
-		const type = stepOperation(hook.step);
 		if (type !== undefined) this.arrived.get(hook.testCaseId)?.noteTaken(type, hook.step);
 	}
 

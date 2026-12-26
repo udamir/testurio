@@ -9,6 +9,8 @@ import type { Codec } from "../../codecs";
 import { defaultJsonCodec } from "../../codecs";
 import { checkBoolean, checkCodec, checkTopicSchemas, isObject } from "../../errors/checks";
 import { createError, createWarning, type TestWarning } from "../../errors/create-error";
+import { describeValue } from "../../errors/shorten";
+import { ValidationError } from "../../errors/testurio-error";
 import { patience, withLimit } from "../../execution/time-limit";
 import type { MQValidationOptions } from "../../protocols/base";
 import { toError } from "../../utils";
@@ -22,15 +24,7 @@ import type { Hook } from "../base/hook.types";
 import { typedMatcher } from "../base/hook-index";
 import { validatePayload } from "../base/payload-validation";
 import type { Handler, Step } from "../base/step.types";
-import type {
-	DefaultTopics,
-	IMQAdapter,
-	IMQSubscriberAdapter,
-	QueueMessage,
-	Topic,
-	TopicSchemas,
-	Topics,
-} from "../mq.base";
+import type { DefaultTopics, IMQAdapter, IMQSubscriberAdapter, QueueMessage, TopicSchemas, Topics } from "../mq.base";
 import { queueError } from "../mq.base/queue-error";
 import { SubscriberStepBuilder } from "./subscriber.step-builder";
 
@@ -62,6 +56,8 @@ export interface SubscriberOptions<T extends Topics<T> = DefaultTopics, TMessage
 interface TestCaseSubscription<TMessage, P> {
 	adapter: IMQSubscriberAdapter<TMessage, P>;
 	topics: Set<string>;
+	/** Every name that was subscribed, also when it is not any more */
+	named: Set<string>;
 	/** Calls of subscribe() and unsubscribe() that have not ended. The adapter may reconnect for them. */
 	changes: number;
 	/** The connection ended during such a call */
@@ -73,6 +69,10 @@ interface TestCaseSubscription<TMessage, P> {
 interface Delivery<TMessage> {
 	/** Topic */
 	type: string;
+	/** Names that a hook can use for it */
+	names: readonly string[];
+	/** Names whose schemas describe the payload when the topic has none */
+	schemaNames: readonly string[];
 	payload: unknown;
 	message: TMessage;
 }
@@ -81,6 +81,24 @@ interface HookParams<TMessage> {
 	topics: string[];
 	matcher?: (message: TMessage) => boolean;
 	timeout?: number;
+}
+
+/**
+ * Names of a message for hooks and schemas.
+ *
+ * A hook for the real topic also gets a message that came for a pattern. When the test case subscribed to
+ * the topic itself, that subscription decides, also after its end.
+ */
+function namesOf(
+	topic: string,
+	{ topics, named }: { topics: ReadonlySet<string>; named: ReadonlySet<string> },
+	subscriptions: readonly string[] | "all" = [topic]
+): Pick<Delivery<unknown>, "names" | "schemaNames"> {
+	const isForAll = subscriptions === "all";
+	const held = isForAll ? [...topics] : subscriptions;
+	const names = held.length === 0 || named.has(topic) ? held : [...held, topic];
+	// Where every name gets every message, a name says nothing about the payload
+	return { names, schemaNames: isForAll ? [] : held };
 }
 
 /**
@@ -103,6 +121,8 @@ export class Subscriber<
 
 	/** By test case, from the moment on in which the adapter is asked for a subscriber */
 	private readonly subscriptions = new Map<string, Promise<TestCaseSubscription<TMessage, P>>>();
+	/** The same, as soon as they are there */
+	private readonly opened = new Map<string, TestCaseSubscription<TMessage, P>>();
 	/** Topics that the hooks of a test case name */
 	private readonly hookTopics = new Map<string, Set<string>>();
 	/** Messages of topics that no hook of the test case names, counted by topic */
@@ -159,11 +179,15 @@ export class Subscriber<
 		const subscription: TestCaseSubscription<TMessage, P> = {
 			adapter,
 			topics: new Set(),
+			named: new Set(),
 			changes: 0,
 			disconnected: false,
 			closed: false,
 		};
-		adapter.onMessage((topic, message) => this.handleMessage(testCaseId, subscription, topic, message));
+		this.opened.set(testCaseId, subscription);
+		adapter.onMessage((topic, message, subscriptions) =>
+			this.handleMessage(testCaseId, subscription, topic, message, subscriptions)
+		);
 		adapter.onError((error) => this.trackUnhandledError(toError(error), testCaseId));
 		adapter.onDisconnect(() => this.handleDisconnect(testCaseId, subscription));
 		return subscription;
@@ -177,7 +201,10 @@ export class Subscriber<
 		if (topics.length === 0) return;
 		const { subscribeParams } = Object(step?.params) as { subscribeParams?: Partial<P> };
 		await this.change(testCaseId, topics, step, async (subscription) => {
-			for (const topic of topics) subscription.topics.add(topic);
+			for (const topic of topics) {
+				subscription.topics.add(topic);
+				subscription.named.add(topic);
+			}
 			await subscription.adapter.subscribe(topics, subscribeParams);
 		});
 	}
@@ -235,6 +262,7 @@ export class Subscriber<
 		// Who asked for the adapter gets the error when it could not be opened
 		const subscription = await opening?.catch(() => undefined);
 		if (!subscription) return;
+		if (this.opened.get(testCaseId) === subscription) this.opened.delete(testCaseId);
 		subscription.closed = true;
 		try {
 			await subscription.adapter.close();
@@ -250,30 +278,33 @@ export class Subscriber<
 	/** @returns whether its hooks took it without an error */
 	private async handleMessage(
 		testCaseId: string,
-		{ closed }: TestCaseSubscription<TMessage, P>,
+		subscription: TestCaseSubscription<TMessage, P>,
 		topic: string,
-		message: TMessage
+		message: TMessage,
+		subscriptions?: readonly string[] | "all"
 	): Promise<boolean> {
-		if (closed) return false;
+		if (subscription.closed) return false;
 		const payload = isObject(message) && "payload" in message ? message.payload : message;
-		const delivery: Delivery<TMessage> = { type: topic, payload, message };
-		if (!this.hookTopics.get(testCaseId)?.has(topic)) this.noteUnexpected(testCaseId, topic);
+		const delivery = { type: topic, ...namesOf(topic, subscription, subscriptions), payload, message };
+		const { names } = delivery;
+		const hookTopics = this.hookTopics.get(testCaseId);
+		if (!names.some((name) => hookTopics?.has(name))) this.noteUnexpected(testCaseId, topic);
 
 		try {
-			this.autoValidate(topic, payload);
+			this.autoValidate(delivery);
 		} catch (error) {
 			this.refuse(testCaseId, delivery, toError(error));
 			return false;
 		}
 
 		try {
-			const { hooks, wait } = this.dispatch(delivery, { testCaseId, exclusive: false });
+			const { hooks, wait } = this.dispatch(delivery, { testCaseId, names, exclusive: false });
 			for (const hook of hooks) stampMetadata(hook.step, { message });
 			// The step of the wait runs its handlers. It does not have to wait for those of the hooks.
 			if (wait) this.resolveHook(wait, delivery);
 			const observers = hooks.filter((hook) => hook !== wait);
-			await this.runHooks({ hooks: observers, observers }, message, { context: topic });
-			return true;
+			const { failed } = await this.runHooks({ hooks: observers, observers }, message, { context: delivery });
+			return !failed;
 		} catch (error) {
 			this.trackUnhandledError(toError(error), testCaseId);
 			return false;
@@ -281,10 +312,12 @@ export class Subscriber<
 	}
 
 	/** An invalid message fails the wait that it was for. Without one it still fails the test case. */
-	private refuse(testCaseId: string, { type: topic, payload }: Delivery<TMessage>, error: Error): void {
+	private refuse(testCaseId: string, { type: topic, names, payload }: Delivery<TMessage>, error: Error): void {
 		this.noteUnmatched(topic, testCaseId, payload);
 		this.trackUnhandledError(error, testCaseId);
-		const wait = this.openWaits(testCaseId).find(({ messageTypes }) => messageTypes?.includes(topic));
+		const wait = this.openWaits(testCaseId).find(({ messageTypes }) =>
+			messageTypes?.some((name) => names.includes(name))
+		);
 		if (wait) this.rejectHook(wait, error);
 	}
 
@@ -369,8 +402,8 @@ export class Subscriber<
 		const hook = this.hookOf(step);
 		try {
 			// The message may have arrived already
-			const { type: topic, message } = (await this.awaitHook(hook, timeout, context)) as Delivery<TMessage>;
-			await this.executeHandlers(step, message, topic);
+			const delivery = (await this.awaitHook(hook, timeout, context)) as Delivery<TMessage>;
+			await this.executeHandlers(step, delivery.message, delivery);
 		} finally {
 			this.removeHook(hook.id);
 		}
@@ -411,14 +444,41 @@ export class Subscriber<
 		return [...this._schemas.keys()];
 	}
 
-	private autoValidate(topic: string, payload: unknown): void {
-		const schema = this.lookupSchema(topic);
-		if (!schema || this._validation?.validateMessages === false) return;
-		validatePayload(payload, {
-			place: { ...this.place(), operation: topic, direction: "subscribe", kind: "Auto-validation" },
-			schema,
-			known: [],
-		});
+	private autoValidate({ type: topic, schemaNames, payload }: Delivery<TMessage>): void {
+		if (this._validation?.validateMessages === false) return;
+		const names = this.withSchema(topic, schemaNames);
+		if (names.length === 0) return;
+		this.validateAsOneOf(names, topic, payload, { direction: "subscribe", kind: "Auto-validation" });
+	}
+
+	/** Whose schema describes a payload: the topic, or those of the names that have one */
+	private withSchema(topic: string, names: readonly string[]): readonly string[] {
+		return this._schemas.has(topic) ? [topic] : names.filter((name) => this._schemas.has(name));
+	}
+
+	/** The result of the first schema that accepts the payload. Patterns that overlap may describe different ones. */
+	private validateAsOneOf(
+		names: readonly string[],
+		topic: string,
+		payload: unknown,
+		check: { direction: string; kind?: string }
+	): unknown {
+		const place = { ...this.place(), operation: topic, ...check };
+		const issues: string[] = [];
+		for (const name of names) {
+			const schemaOf = name === topic ? undefined : `schema of "${name}"`;
+			try {
+				return validatePayload(payload, {
+					place: { ...place, schemaOf },
+					schema: this.lookupSchema(name),
+					known: this.schemaNames(),
+				});
+			} catch (error) {
+				if (names.length === 1 || !(error instanceof ValidationError)) throw error;
+				issues.push(`${schemaOf}: ${[error.details.issues ?? error.message].flat().join("; ")}`);
+			}
+		}
+		throw createError("ERR_VALIDATION", { kind: "Validation", ...place, issues, actual: describeValue(payload) });
 	}
 
 	// =========================================================================
@@ -428,9 +488,8 @@ export class Subscriber<
 	protected createHookMatcher(step: Step): (data: unknown) => boolean {
 		const { topics, matcher } = step.params as HookParams<TMessage>;
 		return typedMatcher(topics, (data) => {
-			const { type: topic, message } = data as Delivery<TMessage>;
-			// The adapter tells which subscription the message belongs to, also for a pattern
-			return topics.includes(topic) && (!matcher || matcher(message));
+			const { names, message } = data as Delivery<TMessage>;
+			return topics.some((name) => names.includes(name)) && (!matcher || matcher(message));
 		});
 	}
 
@@ -438,25 +497,36 @@ export class Subscriber<
 	// Handler Execution
 	// =========================================================================
 
-	/** @param topic - Topic of the message, which a wait for several topics does not know before */
-	protected async executeHandler(handler: Handler, step: Step, payload: unknown, topic?: unknown): Promise<unknown> {
+	/** @param delivery - Whose schema is asked for: a wait for several topics or a pattern does not know the topic before */
+	protected async executeHandler(handler: Handler, step: Step, payload: unknown, delivery?: unknown): Promise<unknown> {
 		const { schema } = handler.params as { schema?: SchemaLike };
 		if (handler.type !== "validate" || schema) return this.executeCommonHandler(handler, step, payload);
 
 		// The schema of a topic describes the payload, not the message around it
-		const operation = topic as Topic<T>;
+		const { type: topic, names, schemaNames } = delivery as Delivery<TMessage>;
 		const hasPayload = isObject(payload) && "payload" in payload;
-		const validated = validatePayload(hasPayload ? payload.payload : payload, {
-			place: { ...this.place(), operation, direction: "message" },
-			schema: this.lookupSchema(operation),
-			known: this.schemaNames(),
-		});
+		const own = (step.params as HookParams<TMessage>).topics.filter((name) => names.includes(name));
+		const [ofHook, ofMessage] = [own, schemaNames].map((list) => this.withSchema(topic, list));
+		const found = ofHook.length > 0 ? ofHook : ofMessage;
+		const value = hasPayload ? payload.payload : payload;
+		// Without a schema the topic is the one to ask for
+		const validated = this.validateAsOneOf(found.length > 0 ? found : [topic], topic, value, { direction: "message" });
 		return hasPayload ? { ...payload, payload: validated } : validated;
 	}
 
 	// =========================================================================
 	// Findings
 	// =========================================================================
+
+	/** A name that nobody has subscribed to gets nothing, whatever arrives */
+	protected override waitHint({ testCaseId = "", params }: Step): string | undefined {
+		const held = this.opened.get(testCaseId)?.topics ?? new Set();
+		const missing = (params as HookParams<TMessage>).topics.filter((topic) => !held.has(topic));
+		if (missing.length === 0) return undefined;
+		const [call, list] = [missing, [...held]].map((topics) => topics.map((topic) => `"${topic}"`).join(", "));
+		const known = held.size > 0 ? `subscribed only to ${list}` : "subscribed to nothing";
+		return `subscribe(${missing.length > 1 ? `[${call}]` : call}). The test case has ${known}.`;
+	}
 
 	private noteUnexpected(testCaseId: string, topic: string): void {
 		const counts = this.unexpected.get(testCaseId) ?? new Map<string, number>();

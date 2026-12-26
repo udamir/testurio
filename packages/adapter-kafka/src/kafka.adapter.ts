@@ -19,7 +19,13 @@ import { checkKafkaConfig } from "./kafka.options";
 import { KafkaPublisherAdapter } from "./kafka.publisher.adapter";
 import { KafkaSubscriberAdapter } from "./kafka.subscriber.adapter";
 import { TopicCreation } from "./kafka.topics";
-import type { KafkaAdapterConfig, KafkaConsumerOptions, KafkaSubscribeParams } from "./kafka.types";
+import type {
+	KafkaAdapterConfig,
+	KafkaBatchMessage,
+	KafkaConsumerOptions,
+	KafkaPublishOptions,
+	KafkaSubscribeParams,
+} from "./kafka.types";
 import { randomSuffix, textOf } from "./util";
 
 /** Shorter times of the Kafka client, see `testMode` */
@@ -57,7 +63,9 @@ const TEST_MODE_CONSUMER: KafkaConsumerOptions = {
  * });
  * ```
  */
-export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, KafkaSubscribeParams> {
+export class KafkaAdapter
+	implements IMQAdapter<QueueMessage, KafkaPublishOptions, KafkaBatchMessage, KafkaSubscribeParams>
+{
 	readonly type = "kafka";
 	private readonly config: KafkaAdapterConfig;
 	private readonly publishers = new Set<KafkaPublisherAdapter>();
@@ -77,11 +85,18 @@ export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, 
 		if (groupId !== undefined) this.sharedGroup = new ConsumerGroup(groupId, false);
 	}
 
-	async createPublisher(codec: Codec = defaultJsonCodec): Promise<IMQPublisherAdapter> {
+	async createPublisher(
+		codec: Codec = defaultJsonCodec
+	): Promise<IMQPublisherAdapter<KafkaPublishOptions, KafkaBatchMessage>> {
 		await this.checkBroker("ERR_COMPONENT_START");
+		const { createPartitioner = Partitioners.DefaultPartitioner, ...options } = this.config.producerOptions ?? {};
 		const producer = this.createClient().producer({
-			createPartitioner: Partitioners.DefaultPartitioner,
-			...this.config.producerOptions,
+			...options,
+			createPartitioner: () => {
+				const choose = createPartitioner();
+				// The option `partition` of a message wins, also over a partitioner of the user that does not look at it
+				return (args) => args.message.partition ?? choose(args);
+			},
 		});
 		const publisher = new KafkaPublisherAdapter(producer, codec, () => this.publishers.delete(publisher));
 		await publisher.connect();

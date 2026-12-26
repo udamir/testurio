@@ -41,18 +41,23 @@ export function invalidOption(
 	return createError("ERR_INVALID_OPTION", { owner, path, expected, received: describeValue(value), hint });
 }
 
-/** Check an options object of the user. A key without a rule is an error. */
-export function checkOptions(owner: string, value: unknown, rules: OptionRules): void {
-	if (!isObject(value)) throw invalidOption(owner, "options", "an object", value);
+/**
+ * Check an options object of the user. A key without a rule is an error.
+ *
+ * @param path - Where the object is, when it belongs to a larger one: `messages[1]`
+ */
+export function checkOptions(owner: string, value: unknown, rules: OptionRules, path?: string): void {
+	if (!isObject(value)) throw invalidOption(owner, path ?? "options", "an object", value);
+	const pathOf = (name: string) => (path === undefined ? name : `${path}.${name}`);
 	const known = Object.keys(rules);
 	for (const name of Object.keys(value)) {
 		if (!Object.hasOwn(rules, name))
-			throw invalidOption(owner, name, `one of ${known.join(", ")}`, "an unknown option");
+			throw invalidOption(owner, pathOf(name), `one of ${known.join(", ")}`, "an unknown option");
 	}
 	for (const name of known) {
 		const rule = rules[name];
 		const { check, required } = typeof rule === "function" ? { check: rule, required: false } : rule;
-		if (required || value[name] !== undefined) check(owner, name, value[name]);
+		if (required || value[name] !== undefined) check(owner, pathOf(name), value[name]);
 	}
 }
 
@@ -74,6 +79,15 @@ export function isDuration(value: unknown): value is number {
 
 export function checkDuration(owner: string, path: string, value: unknown): void {
 	if (!isDuration(value)) throw invalidOption(owner, path, DURATION, value);
+}
+
+/** A check for whole numbers from 0 to `max`. `unit` is what they count, for example `milliseconds`. */
+export function wholeNumber(max: number, unit?: string): OptionCheck {
+	const expected = `a whole number${unit ? ` of ${unit}` : ""} from 0 to ${max}`;
+	return (owner, path, value) => {
+		if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max) return;
+		throw invalidOption(owner, path, expected, value);
+	};
 }
 
 export function checkBoolean(owner: string, path: string, value: unknown): void {

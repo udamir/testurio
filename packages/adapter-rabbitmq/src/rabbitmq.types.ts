@@ -72,12 +72,42 @@ export interface RabbitMQAdapterConfig {
 /**
  * Options for publishing a message
  */
-export interface RabbitMQPublishOptions extends PublishOptions {
+export interface RabbitMQPublishOptions extends Omit<PublishOptions, "headers"> {
+	/** A number or a boolean keeps its type */
+	headers?: Record<string, string | number | boolean>;
+
 	/**
 	 * Routing key, or name of the queue without an exchange
 	 * @default the topic
 	 */
 	routingKey?: string;
+
+	/** For example `application/json`. Without it the message has none. */
+	contentType?: string;
+
+	/** For example `gzip`. The codec has to encode it so. */
+	contentEncoding?: string;
+
+	/** Tells which request a reply belongs to */
+	correlationId?: string;
+
+	/** Queue for the reply */
+	replyTo?: string;
+
+	/** After how many milliseconds in a queue the message expires */
+	expiration?: number;
+
+	/** @default a random one */
+	messageId?: string;
+
+	/** What the message is, for example `order.created` */
+	type?: string;
+
+	/** Program that sends the message */
+	appId?: string;
+
+	/** From 0 to 255, for a queue with priorities */
+	priority?: number;
 }
 
 /**
@@ -89,6 +119,32 @@ export interface RabbitMQBatchMessage<TPayload = unknown> extends RabbitMQPublis
 
 /** AMQP has no message key. This header carries it. */
 export const KEY_HEADER = "x-testurio-key";
+
+/** One entry of the header `x-death`, which the broker adds to a dead letter */
+export interface RabbitMQDeath {
+	count: number;
+	reason: "rejected" | "expired" | "maxlen" | "delivery_limit";
+	queue: string;
+	exchange: string;
+	"routing-keys": string[];
+	/** `value` in seconds */
+	time: { "!": "timestamp"; value: number };
+}
+
+/** What a header can hold: every type of AMQP */
+export type RabbitMQHeaderValue =
+	| string
+	| number
+	| boolean
+	| null
+	| Uint8Array
+	| RabbitMQHeaderValue[]
+	| { [name: string]: RabbitMQHeaderValue };
+
+export interface RabbitMQHeaders {
+	"x-death"?: RabbitMQDeath[];
+	[name: string]: RabbitMQHeaderValue | RabbitMQDeath[] | undefined;
+}
 
 /**
  * RabbitMQ message metadata
@@ -123,14 +179,13 @@ export interface RabbitMQMessageMetadata {
 	routingKey: string;
 
 	/**
-	 * Subscription pattern that matched this message.
-	 * For topic exchanges with wildcards (# or *), this is the pattern
-	 * that was used to subscribe, not the actual routing key.
+	 * The first name of the test case that matched this message: for a topic exchange it can be a pattern with
+	 * `#` or `*`. Without one it is the routing key.
 	 */
 	subscriptionPattern: string;
 
 	/**
-	 * Message properties
+	 * Message properties, as they were sent
 	 */
 	properties?: {
 		contentType?: string;
@@ -139,11 +194,14 @@ export interface RabbitMQMessageMetadata {
 		replyTo?: string;
 		expiration?: string;
 		messageId?: string;
+		/** In seconds, as AMQP has it. `message.timestamp` is in milliseconds. */
 		timestamp?: number;
 		type?: string;
 		userId?: string;
 		appId?: string;
 		priority?: number;
+		/** With their own types. `message.headers` has them as texts. */
+		headers: RabbitMQHeaders;
 	};
 }
 

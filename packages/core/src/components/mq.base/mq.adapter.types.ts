@@ -13,7 +13,7 @@ import type { Codec } from "../../codecs";
  *
  * @template TMessage - Adapter-specific message type (e.g., KafkaMessage, RabbitMessage)
  * @template TOptions - Adapter-specific publish options
- * @template TBatchMessage - Adapter-specific batch message type
+ * @template TBatchMessage - Adapter-specific entry of `publishBatch()`: `{ payload, ... }`
  * @template P - Adapter-specific subscribe-time params (e.g., KafkaSubscribeParams).
  */
 export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessage = unknown, P = unknown> {
@@ -51,7 +51,7 @@ export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessag
 	 * **concrete** topic the message actually arrived on. Specifically:
 	 * - Kafka: `payload.topic` (the broker-resolved concrete topic — KafkaJS
 	 *   resolves RegExp subscriptions to concrete topics at delivery).
-	 * - RabbitMQ: `msg.fields.routingKey` (NOT `findMatchingPattern(routingKey)`,
+	 * - RabbitMQ: `msg.fields.routingKey` (NOT one of `subscriptionsFor(routingKey)`,
 	 *   NOT any AMQP wildcard like `"orders.*"`).
 	 * - Redis Pub/Sub: `channel` (NOT `pattern ?? channel`, NOT any glob mask).
 	 *
@@ -85,7 +85,7 @@ export interface PublishResult {
  * Options and batch messages are adapter-specific.
  *
  * @template TOptions - Adapter-specific publish options
- * @template TBatchMessage - Adapter-specific batch message type
+ * @template TBatchMessage - Adapter-specific entry of `publishBatch()`: `{ payload, ... }`
  */
 export interface IMQPublisherAdapter<TOptions = unknown, TBatchMessage = unknown> {
 	/**
@@ -105,10 +105,10 @@ export interface IMQPublisherAdapter<TOptions = unknown, TBatchMessage = unknown
 
 	/**
 	 * Publish multiple messages in a batch.
-	 * Messages are fully adapter-specific.
+	 * An entry is `{ payload, ... }` with the options of the adapter: only its payload is the message.
 	 *
 	 * @param topic - Topic name
-	 * @param messages - Adapter-specific batch messages
+	 * @param messages - Adapter-specific entries
 	 */
 	publishBatch(topic: string, messages: TBatchMessage[]): Promise<void> | Promise<PublishResult>;
 
@@ -190,19 +190,22 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 
 	/**
 	 * Register handler for incoming messages.
-	 * Topic is passed separately from message to allow hook matching.
-	 * Adapter extracts topic from its native format.
 	 *
-	 * **Parameter order**: `(topic, message)`.
+	 * - `topic`: the real topic of the message, never a pattern.
+	 * - `subscriptions`: the names given to `subscribe()` that the message belongs to, or `"all"` when every
+	 *   name gets every message. An adapter with patterns passes all of them, a pattern as it was subscribed.
+	 *   Empty for a message that still arrives after `unsubscribe()`. Without it: the topic.
 	 *
 	 * An adapter that acknowledges messages waits for the promise of the handler, others ignore it. It
 	 * resolves when the hooks have run, with `false` when the message is invalid or a hook failed, and
 	 * it never rejects.
 	 * A wait step does not hold it up, because it may run only after later messages have arrived.
 	 *
-	 * @param handler - Function receiving (topic, message)
+	 * @param handler - Function receiving (topic, message, subscriptions)
 	 */
-	onMessage(handler: (topic: string, message: TMessage) => Promise<boolean>): void;
+	onMessage(
+		handler: (topic: string, message: TMessage, subscriptions?: readonly string[] | "all") => Promise<boolean>
+	): void;
 
 	/**
 	 * Register handler for adapter-level errors.

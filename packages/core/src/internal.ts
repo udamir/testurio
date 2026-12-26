@@ -24,7 +24,13 @@ export { createMessageMatcher, sleep, stampMetadata, withDesc } from "./componen
 export { checkBooleanOrObject } from "./components/base/component-options";
 export { formatAddress, isKept } from "./components/base/component-roles";
 export { connectFailure } from "./components/base/connection-traffic";
-export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
+export type {
+	Dispatch,
+	DispatchOptions,
+	HookDecision,
+	HookOutcome,
+	StepContext,
+} from "./components/base/dispatch.types";
 export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/safe-stringify";
 export { captureSourceFrame, pathBelow } from "./components/base/expect/source-frame";
 export type { Hook } from "./components/base/hook.types";
@@ -44,6 +50,7 @@ export { ArrivalLog, stepLabel, stepOperation } from "./components/base/wait-mes
 export * from "./components/datasource/adapter-options";
 export type { ClientOf, ConfigOf } from "./components/datasource/datasource.types";
 export { connectionError, driverText, hideSecrets, secretsOf } from "./components/datasource/driver-error";
+export * from "./components/mq.base/message-options";
 export type { IsLooseMode } from "./components/mq.base/mq.types";
 export { SyncClientRequestBuilder } from "./components/sync-client/sync-client.step-builder";
 export {

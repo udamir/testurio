@@ -33,9 +33,14 @@ export class PublisherStepBuilder<
 	 *
 	 * @param topic - Topic name (validated against Topics type)
 	 * @param payload - Message payload (typed per topic)
-	 * @param options - Adapter-specific publish options
+	 * @param options - Adapter-specific publish options, or a function that returns them when an earlier step has to
+	 *   end before they are known. It is called after the one of the payload.
 	 */
-	publish<K extends Topic<T>>(topic: K, payload: ValueOrFactory<Payload<T, K>>, options?: TOptions): void {
+	publish<K extends Topic<T>>(
+		topic: K,
+		payload: ValueOrFactory<Payload<T, K>>,
+		options?: ValueOrFactory<TOptions>
+	): void {
 		this.argumentsOf("publish").name("topic", topic);
 		this.registerStep({
 			type: "publish",

@@ -133,4 +133,33 @@ describe("Types of message queue components", () => {
 				});
 		});
 	});
+
+	it("the options of the adapter are checked, as values, in a batch and as a function", () => {
+		const rabbit = new RabbitMQAdapter({ url: "amqp://localhost" });
+		const redis = new RedisPubSubAdapter({ host: "localhost", envelope: true });
+		const toKafka = new Publisher("kafka", { adapter: kafka });
+		const toRabbit = new Publisher("rabbit", { adapter: rabbit });
+		const toRedis = new Publisher("redis", { adapter: redis });
+		declareSteps((test) => {
+			test.use(toKafka).publish("orders", null, { key: "a", partition: 1, timestamp: 5 });
+			test.use(toKafka).publishBatch("orders", [{ payload: null, partition: 1 }]);
+			test.use(toRabbit).publish("orders", 1, () => ({ correlationId: "a", headers: { n: 1 }, expiration: 5 }));
+			test.use(toRedis).publish("orders", 1, { key: "a" });
+
+			// @ts-expect-error a wrong name
+			test.use(toKafka).publish("orders", 1, { Key: "a" });
+			// @ts-expect-error a text is no partition
+			test.use(toKafka).publish("orders", 1, () => ({ partition: "1" }));
+			// @ts-expect-error an entry without a payload
+			test.use(toKafka).publishBatch("orders", [{ key: "a" }]);
+			// @ts-expect-error an option of RabbitMQ
+			test.use(toKafka).publish("orders", 1, { correlationId: "a" });
+			// @ts-expect-error a number of milliseconds
+			test.use(toRabbit).publish("orders", 1, { expiration: "1000" });
+			// @ts-expect-error a table is no header that can be sent
+			test.use(toRabbit).publish("orders", 1, { headers: { a: {} } });
+			// @ts-expect-error a wrong name
+			test.use(toRedis).publishBatch("orders", [{ payload: 1, Key: "a" }]);
+		});
+	});
 });

@@ -11,6 +11,15 @@ import { createError, withLimit } from "testurio/internal";
 import { CLOSE_LIMIT, endOf } from "./rabbitmq.connection";
 import { KEY_HEADER, type RabbitMQMessageMetadata } from "./rabbitmq.types";
 
+/** With `autoAck: false` a message is rejected when it returns false or a promise of it */
+type MessageHandler = (topic: string, message: QueueMessage, subscriptions?: readonly string[] | "all") => unknown;
+
+/** Lists and tables, such as `x-death`, as JSON */
+function headerText(value: unknown): string {
+	if (Buffer.isBuffer(value)) return value.toString();
+	return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
 const EXCHANGE_HINT = "set exchange in the options of RabbitMQAdapter.";
 
 /**
@@ -25,7 +34,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 	private _isConnected = false;
 	private channel: Channel | null = null;
 	private isClosing = false;
-	private messageHandler?: (topic: string, message: QueueMessage) => unknown;
+	private messageHandler?: MessageHandler;
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
 	/** Consumers by their queue */
@@ -189,7 +198,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 	/**
 	 * R1 / R6 (task 034): return the **concrete** routing key the message arrived
 	 * on, for use as the codec dispatch key. MUST be the broker-delivered routing
-	 * key (`msg.fields.routingKey`), NEVER `findMatchingPattern(routingKey)`, the
+	 * key (`msg.fields.routingKey`), NEVER one of `subscriptionsFor(routingKey)`, the
 	 * matched subscription pattern, or any AMQP wildcard string like `"orders.*"`.
 	 *
 	 * Audit handle: grep `keyForCodec` to verify the codec dispatch key is the
@@ -226,9 +235,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 			// Decode headers
 			const headers: Record<string, string> = {};
 			for (const [key, value] of Object.entries(msg.properties.headers ?? {})) {
-				if (value !== undefined && value !== null) {
-					headers[key] = Buffer.isBuffer(value) ? value.toString() : String(value);
-				}
+				if (value !== undefined && value !== null) headers[key] = headerText(value);
 			}
 			const { [KEY_HEADER]: key, ...userHeaders } = headers;
 
@@ -238,9 +245,11 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 			// the codec dispatch key — NEVER a subscription pattern or AMQP wildcard.
 			const decodedPayload = await this.codec.decode(msg.content, this.keyForCodec(msg));
 
-			// Find which subscription pattern matched this routing key
-			const routingKey = msg.fields.routingKey;
-			const matchedPattern = queue ?? this.findMatchingPattern(routingKey) ?? routingKey;
+			const { routingKey } = msg.fields;
+			const timestamp: number | undefined = msg.properties.timestamp;
+			// Without an exchange the queue is the topic
+			const topic = queue ?? routingKey;
+			const subscriptions = queue === undefined ? this.subscriptionsFor(routingKey) : undefined;
 
 			// Build RabbitMQ-specific metadata
 			const metadata: RabbitMQMessageMetadata = {
@@ -249,7 +258,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 				redelivered: msg.fields.redelivered,
 				exchange: msg.fields.exchange,
 				routingKey: routingKey,
-				subscriptionPattern: matchedPattern,
+				subscriptionPattern: (subscriptions !== "all" && subscriptions?.[0]) || topic,
 				properties: {
 					contentType: msg.properties.contentType,
 					contentEncoding: msg.properties.contentEncoding,
@@ -257,26 +266,26 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 					replyTo: msg.properties.replyTo,
 					expiration: msg.properties.expiration,
 					messageId: msg.properties.messageId,
-					timestamp: msg.properties.timestamp,
+					timestamp,
 					type: msg.properties.type,
 					userId: msg.properties.userId,
 					appId: msg.properties.appId,
 					priority: msg.properties.priority,
+					headers: msg.properties.headers ?? {},
 				},
 			};
 
-			// Use matched pattern as topic for hook matching
 			const queueMessage: QueueMessage = {
-				topic: matchedPattern,
+				topic,
 				payload: decodedPayload,
 				key,
 				headers: Object.keys(userHeaders).length > 0 ? userHeaders : undefined,
-				timestamp: msg.properties.timestamp,
+				// AMQP counts in seconds
+				timestamp: timestamp === undefined ? undefined : timestamp * 1000,
 				metadata,
 			};
 
-			// Pass matched pattern as topic for Subscriber hook matching
-			return (await this.messageHandler(matchedPattern, queueMessage)) !== false;
+			return (await this.messageHandler(topic, queueMessage, subscriptions)) !== false;
 		} catch (error) {
 			this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
 			return false;
@@ -284,18 +293,17 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 	}
 
 	/**
-	 * Find which subscription pattern matches the given routing key.
-	 * Supports RabbitMQ topic exchange wildcards:
-	 * - `*` matches exactly one word
-	 * - `#` matches zero or more words
+	 * Subscribed names that a message with this routing key belongs to.
+	 *
+	 * Only a topic exchange knows wildcards: `*` for exactly one word, `#` for none or more. A fanout and
+	 * a headers exchange ignore the routing key, so every name gets every message.
 	 */
-	private findMatchingPattern(routingKey: string): string | undefined {
-		for (const pattern of this.subscribedTopics) {
-			if (this.matchesPattern(pattern, routingKey)) {
-				return pattern;
-			}
-		}
-		return undefined;
+	private subscriptionsFor(routingKey: string): string[] | "all" {
+		if (this.exchangeType === "fanout" || this.exchangeType === "headers") return "all";
+		const hasPatterns = this.exchangeType === "topic";
+		return this.getSubscribedTopics().filter((name) =>
+			hasPatterns ? this.matchesPattern(name, routingKey) : name === routingKey
+		);
 	}
 
 	/**
@@ -367,8 +375,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 		return false;
 	}
 
-	/** With `autoAck: false` a message is rejected when the handler returns false or a promise of it */
-	onMessage(handler: (topic: string, message: QueueMessage) => unknown): void {
+	onMessage(handler: MessageHandler): void {
 		this.messageHandler = handler;
 	}
 

@@ -77,12 +77,17 @@ import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } fro
 /** The "broker": receivers by their topic */
 type Broker = Map<string, Set<(wire: string | Uint8Array) => void>>;
 
+/** One entry of publishBatch() */
+interface MemoryEntry {
+  payload: unknown;
+}
+
 interface MemoryMessage {
   topic: string;
   payload: unknown;
 }
 
-class MemoryPublisher implements IMQPublisherAdapter<undefined, unknown> {
+class MemoryPublisher implements IMQPublisherAdapter<undefined, MemoryEntry> {
   readonly isConnected = true;
 
   constructor(private readonly broker: Broker, private readonly codec: Codec) {}
@@ -94,9 +99,9 @@ class MemoryPublisher implements IMQPublisherAdapter<undefined, unknown> {
     return { receivers: receivers.size };
   }
 
-  async publishBatch(topic: string, messages: unknown[]) {
+  async publishBatch(topic: string, messages: MemoryEntry[]) {
     let receivers = 0;
-    for (const payload of messages) receivers += (await this.publish(topic, payload)).receivers;
+    for (const { payload } of messages) receivers += (await this.publish(topic, payload)).receivers;
     return { receivers };
   }
 
@@ -159,7 +164,7 @@ class MemorySubscriber implements IMQSubscriberAdapter<MemoryMessage> {
   }
 }
 
-export class MemoryQueueAdapter implements IMQAdapter<MemoryMessage, undefined, unknown> {
+export class MemoryQueueAdapter implements IMQAdapter<MemoryMessage, undefined, MemoryEntry> {
   readonly type = 'memory-queue';
   private readonly broker: Broker = new Map();
 

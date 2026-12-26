@@ -6,20 +6,19 @@
  */
 
 import type { Redis } from "ioredis";
-import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import { createError } from "testurio/internal";
+import { type Codec, CodecError, type IMQSubscriberAdapter, type QueueMessage } from "testurio";
+import { createError, isObject } from "testurio/internal";
 import { closeClient, commandFailure, isClosing, withoutSecrets } from "../connection";
 import type { RedisPubSubMessageMetadata } from "./pubsub.types";
 
-/**
- * Message envelope structure used by publisher
- */
-interface MessageEnvelope {
-	payload: unknown;
-	key?: string;
-	headers?: Record<string, string>;
-	timestamp?: number;
+/** What a message of `envelope: true` holds */
+type MessageEnvelope = Pick<QueueMessage, "payload" | "key" | "headers" | "timestamp">;
+
+function isEnvelope(value: unknown): value is MessageEnvelope {
+	return isObject(value) && "payload" in value;
 }
+
+type MessageHandler = (topic: string, message: QueueMessage, subscriptions: readonly string[]) => void;
 
 /**
  * Redis Pub/Sub subscriber adapter implementation.
@@ -30,7 +29,7 @@ interface MessageEnvelope {
 export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage> {
 	readonly id: string;
 	private isClosed = false;
-	private messageHandler?: (topic: string, message: QueueMessage) => void;
+	private messageHandler?: MessageHandler;
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
 	private subscribedTopics: Set<string> = new Set();
@@ -38,7 +37,8 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 	constructor(
 		private readonly redis: Redis,
 		private readonly codec: Codec,
-		private readonly usePatterns: boolean = false
+		private readonly usePatterns: boolean = false,
+		private readonly envelope: boolean = false
 	) {
 		this.id = `redis-sub-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 	}
@@ -148,9 +148,9 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		}
 
 		try {
-			// Decode envelope — pass raw bytes to the codec; the codec normalizes.
+			// Pass raw bytes to the codec; the codec normalizes.
 			// R1: the dispatch key is the CONCRETE channel, never `pattern ?? channel`.
-			const envelope = (await this.codec.decode(rawMessage, this.keyForCodec(channel, pattern))) as MessageEnvelope;
+			const decoded = await this.codec.decode<unknown>(rawMessage, this.keyForCodec(channel, pattern));
 
 			// Build Redis-specific metadata
 			const metadata: RedisPubSubMessageMetadata = {
@@ -159,25 +159,26 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 				isPattern: pattern !== undefined,
 			};
 
-			const queueMessage: QueueMessage = {
-				topic: channel,
-				payload: envelope.payload,
-				key: envelope.key,
-				headers: envelope.headers,
-				timestamp: envelope.timestamp,
-				metadata,
-			};
+			const content = this.envelope ? this.contentOf(decoded) : { payload: decoded };
+			const queueMessage: QueueMessage = { topic: channel, ...content, metadata };
 
-			// Pass pattern as topic for pattern subscriptions, channel otherwise
-			// Adapter normalizes topic to what was subscribed (pattern or exact channel)
-			const topic = pattern ?? channel;
-			this.messageHandler(topic, queueMessage);
+			// Redis sends a message once for each pattern that matches, so there is only one name
+			this.messageHandler(channel, queueMessage, [pattern ?? channel]);
 		} catch (error) {
 			this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
 		}
 	}
 
-	onMessage(handler: (topic: string, message: QueueMessage) => void): void {
+	private contentOf(decoded: unknown): MessageEnvelope {
+		if (!isEnvelope(decoded)) {
+			const reason = "the message is not in the form { payload, key, headers, timestamp } of envelope: true";
+			throw CodecError.decodeError(this.codec.name, new Error(reason), decoded);
+		}
+		const { payload, key, headers, timestamp } = decoded;
+		return { payload, key, headers, timestamp };
+	}
+
+	onMessage(handler: MessageHandler): void {
 		this.messageHandler = handler;
 	}
 

@@ -41,6 +41,9 @@ export { RabbitMQSubscriberAdapter } from "./rabbitmq.subscriber.adapter";
 export type {
 	RabbitMQAdapterConfig,
 	RabbitMQBatchMessage,
+	RabbitMQDeath,
+	RabbitMQHeaders,
+	RabbitMQHeaderValue,
 	RabbitMQMessageMetadata,
 	RabbitMQPublishOptions,
 } from "./rabbitmq.types";

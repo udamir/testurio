@@ -112,14 +112,24 @@ export class Publisher<
 		const params = step.params as {
 			topic: string;
 			payload: ValueOrFactory<unknown>;
-			options?: TOptions;
+			options?: ValueOrFactory<TOptions>;
 		};
 
 		const payload = await this.resolve(step, params.payload);
+		if (payload === undefined) {
+			const hint = "a function has to return the payload. For a message without data use null.";
+			throw new ArgumentCheck(this, step.type).invalid(
+				"payload",
+				"a value or a function that returns one",
+				payload,
+				hint
+			);
+		}
 		stampMetadata(step, { message: payload });
-
 		this.autoValidate(params.topic, payload);
-		await this.send(step, params.topic, (adapter) => adapter.publish(params.topic, payload, params.options));
+
+		const options = await this.resolve(step, params.options, "options");
+		await this.send(step, params.topic, (adapter) => adapter.publish(params.topic, payload, options));
 	}
 
 	private async executePublishBatch(step: Step): Promise<void> {

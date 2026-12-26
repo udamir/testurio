@@ -10,6 +10,7 @@ import { getRedisConfig, isRedisAvailable } from "../containers";
 import { startBrokerProxy, type Trouble } from "../helpers/broker-proxy";
 import { errorOf, expectCleanEnd } from "../helpers/clean-end";
 import { buildQueueScript, type QueueScript } from "../helpers/queue-script";
+import { cutConnections } from "../helpers/redis-client";
 
 const uniq = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -19,7 +20,7 @@ describe.skipIf(!isRedisAvailable())("Redis", () => {
 	it("T-MQ-04: the schema of a topic describes the payload, also with key and headers", async () => {
 		const topic = uniq("orders");
 		const options = {
-			adapter: new RedisPubSubAdapter(address()),
+			adapter: new RedisPubSubAdapter({ ...address(), envelope: true }),
 			schema: { [topic]: z.object({ id: z.number() }) },
 		};
 		const [publisher, subscriber] = [new Publisher("pub", options), new Subscriber("sub", options)];
@@ -91,7 +92,8 @@ describe.skipIf(!isRedisAvailable())("Redis", () => {
 
 	it("T-MQ-07: a subscriber reports the loss, and gets messages again after its reconnect", async () => {
 		const topic = uniq("orders");
-		const adapter = new RedisPubSubAdapter({ ...address(), name: "x" });
+		const name = uniq("connection");
+		const adapter = new RedisPubSubAdapter({ ...address(), name });
 		const admin = new RedisAdapter(address());
 		await admin.init();
 		const [publisher, subscriber] = [await adapter.createPublisher(), await adapter.createSubscriber()];
@@ -100,7 +102,7 @@ describe.skipIf(!isRedisAvailable())("Redis", () => {
 		subscriber.onMessage(async (_, { payload }) => log.push(String(payload)) > 0);
 		await subscriber.subscribe(topic);
 
-		await admin.getClient().call("CLIENT", "KILL", "TYPE", "pubsub");
+		await cutConnections(admin.getClient(), name);
 		await expect.poll(() => log).toEqual(["lost"]);
 		await expect.poll(() => subscriber.isConnected).toBe(true);
 		await expect.poll(async () => Object(await publisher.publish(topic, "again")).receivers).toBe(1);

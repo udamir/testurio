@@ -17,6 +17,8 @@ interface Arrival {
 	sample: string;
 	/** Wait step that took the last one */
 	takenBy?: Step;
+	/** Names under which a hook can wait for it: the type, or patterns that it matches */
+	names: Set<string>;
 }
 
 /** Messages that arrived during one test case, counted by type */
@@ -29,15 +31,21 @@ export class ArrivalLog {
 		return [...this.byType.values()];
 	}
 
-	get(type: string): Arrival | undefined {
-		return this.byType.get(type);
+	/** What arrived first under one of the names */
+	find(names: readonly string[]): Arrival | undefined {
+		return this.arrivals.find((arrival) => names.some((name) => arrival.names.has(name)));
 	}
 
-	note(type: string, payload?: unknown): void {
+	note(type: string, payload?: unknown, names: readonly string[] = [type]): void {
 		const known = this.byType.get(type);
-		if (known) known.count++;
-		else if (this.byType.size >= MAX_TYPES) this.more++;
-		else this.byType.set(type, { type, count: 1, sample: payload === undefined ? "" : describeValue(payload) });
+		if (known) {
+			known.count++;
+			for (const name of names) known.names.add(name);
+		} else if (this.byType.size >= MAX_TYPES) this.more++;
+		else {
+			const sample = payload === undefined ? "" : describeValue(payload);
+			this.byType.set(type, { type, count: 1, sample, names: new Set(names) });
+		}
 	}
 
 	noteTaken(type: string, step: Step): void {
@@ -52,6 +60,14 @@ export function stepOperation({ params }: Step): string | undefined {
 	const { messageType, eventType, topic } = params as Record<string, unknown>;
 	const name = messageType ?? eventType ?? topic;
 	return typeof name === "string" ? name : undefined;
+}
+
+/** Names of the messages that a step can take, more than one for a wait with several topics */
+function waitedNames(step: Step): readonly string[] {
+	const topics: unknown = Object(step.params).topics;
+	if (Array.isArray(topics)) return topics.filter((topic) => typeof topic === "string");
+	const operation = stepOperation(step);
+	return operation === undefined ? [] : [operation];
 }
 
 /** What a step is about: its message, or the link of a connection */
@@ -73,12 +89,21 @@ export function describeAwaited(step: Step): string {
 	return noun.charAt(0).toLowerCase() + noun.slice(1) + (operation === undefined ? "" : ` "${operation}"`);
 }
 
-/** Details of ERR_WAIT_TIMEOUT that name the message, what came instead and why the hook did not take it */
-export function describeWait(hook: Hook, log: ArrivalLog | undefined, steps: readonly Step[] = []): ErrorDetails {
+/**
+ * Details of ERR_WAIT_TIMEOUT that name the message, what came instead and why the hook did not take it.
+ *
+ * @param hint - What the component knows about a message that did not arrive
+ */
+export function describeWait(
+	hook: Hook,
+	log: ArrivalLog | undefined,
+	steps: readonly Step[] = [],
+	hint?: string
+): ErrorDetails {
 	const { step } = hook;
 	const label = stepLabel(step);
 	const type = stepOperation(step);
-	const arrival = type === undefined ? undefined : log?.get(type);
+	const arrival = log?.find(waitedNames(step));
 	const details = { awaited: describeAwaited(step), arrived: describeArrived(log, arrival) };
 
 	if (arrival?.takenBy) {
@@ -100,6 +125,7 @@ export function describeWait(hook: Hook, log: ArrivalLog | undefined, steps: rea
 			...details,
 			hint: `${step.type === "waitRequest" ? "use onRequest(), or " : ""}move ${label} behind step ${steps.indexOf(cause) + 1} ${stepLabel(cause)}, which causes it.`,
 		};
+	if (hint) return { ...details, hint };
 	if (type !== undefined && log?.arrivals.length)
 		return { ...details, hint: "check the name, and that the other side sends it." };
 	return details;

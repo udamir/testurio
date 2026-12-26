@@ -5,6 +5,7 @@
  */
 
 import type { RedisOptions } from "ioredis";
+import type { PublishOptions } from "testurio";
 
 /**
  * Redis Pub/Sub adapter configuration
@@ -52,6 +53,18 @@ export interface RedisPubSubAdapterConfig {
 	 * @default false
 	 */
 	usePatterns?: boolean;
+
+	/**
+	 * Send and read `{ payload, key, headers, timestamp }` instead of the payload alone. Both sides have to
+	 * use it. Needed for keys and headers, which Redis Pub/Sub does not have.
+	 * @default false
+	 */
+	envelope?: boolean;
+}
+
+/** A message of `publishBatch()`. `key` and `headers` need `envelope: true`. */
+export interface RedisEnvelopeBatchMessage<TPayload = unknown> extends PublishOptions {
+	payload: TPayload;
 }
 
 /**

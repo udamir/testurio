@@ -27,6 +27,7 @@
 		"types": [
 			"ConsumerJoinTimeoutDetails",
 			"KafkaAdapterConfig",
+			"KafkaBatchMessage",
 			"KafkaClientOptions",
 			"KafkaConsumerOptions",
 			"KafkaConsumerRetryOptions",
@@ -35,6 +36,7 @@
 			"KafkaMessageMetadata",
 			"KafkaPartitionerArgs",
 			"KafkaProducerOptions",
+			"KafkaPublishOptions",
 			"KafkaRetryOptions",
 			"KafkaSaslMechanism",
 			"KafkaSaslOptions",
@@ -85,6 +87,9 @@
 		"types": [
 			"RabbitMQAdapterConfig",
 			"RabbitMQBatchMessage",
+			"RabbitMQDeath",
+			"RabbitMQHeaderValue",
+			"RabbitMQHeaders",
 			"RabbitMQMessageMetadata",
 			"RabbitMQPublishOptions"
 		]
@@ -104,6 +109,7 @@
 		"types": [
 			"Redis",
 			"RedisAdapterConfig",
+			"RedisEnvelopeBatchMessage",
 			"RedisPubSubAdapterConfig",
 			"RedisPubSubMessageMetadata"
 		]

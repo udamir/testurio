@@ -481,7 +481,7 @@ Class `ExpectAssertionError`, thrown while the test runs.
 A payload does not pass its schema: automatic, or by validate().
 
 ```text
-{kind} failed: {direction} "{operation}" of {componentType} "{component}" does not match its schema.
+{kind} failed: {direction} "{operation}" ({schemaOf}) of {componentType} "{component}" does not match its schema.
   {issues}
   Received: {actual}
 ```

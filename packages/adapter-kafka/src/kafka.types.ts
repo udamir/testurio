@@ -7,6 +7,7 @@
 
 import type { Socket } from "node:net";
 import type { ConnectionOptions } from "node:tls";
+import type { PublishOptions } from "testurio";
 
 /** How often and how long a request is repeated */
 export interface KafkaRetryOptions {
@@ -221,6 +222,30 @@ export interface KafkaAdapterConfig {
 	 * @default 30000 (5000 when `testMode` is enabled)
 	 */
 	groupJoinTimeoutMs?: number;
+}
+
+/**
+ * Options for publishing a message
+ */
+export interface KafkaPublishOptions extends PublishOptions {
+	/**
+	 * Partition of the message. It has to exist.
+	 * @default by the key, or by `createPartitioner` of `producerOptions`
+	 */
+	partition?: number;
+	/**
+	 * Time of the message in milliseconds
+	 * @default now
+	 */
+	timestamp?: number;
+}
+
+/**
+ * A message of `publishBatch()`. With `null` as its payload it is a tombstone, which deletes its key in a
+ * compacted topic.
+ */
+export interface KafkaBatchMessage<TPayload = unknown> extends KafkaPublishOptions {
+	payload: TPayload;
 }
 
 /**
