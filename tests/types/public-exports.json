@@ -438,5 +438,22 @@
 			"Parameter",
 			"TestCaseOrigin"
 		]
+	},
+	"@testurio/vitest": {
+		"values": [
+			"scenarioTest",
+			"scenarioTests"
+		],
+		"types": [
+			"DescribeFunction",
+			"DescribeOptions",
+			"ScenarioTest",
+			"ScenarioTestConfig",
+			"ScenarioTestsOptions",
+			"StepDeclaration",
+			"SyncResult",
+			"TestCaseList",
+			"TestFunction"
+		]
 	}
 }

@@ -186,17 +186,12 @@ Requests and responses are then checked at run time. See [CLI](/guide/cli).
 ## Using with Vitest
 
 ```typescript
-import { describe, expect, it } from 'vitest';
+import { scenarioTests } from '@testurio/vitest';
+import { describe } from 'vitest';
 
 describe('User API', () => {
-  it('gets a user', async () => {
-    const result = await scenario.run(getUser);
-    expect(result.passed, result.testCases[0]?.error ?? result.error).toBe(true);
-  });
-
-  it('creates a user', async () => {
-    const result = await scenario.run(createUser);
-    expect(result.passed, result.testCases[0]?.error ?? result.error).toBe(true);
-  });
+  scenarioTests(scenario, [getUser, createUser]);
 });
 ```
+
+Each test case is a test of its own. See [Test Runner](/guide/test-runner), also for tests that are written with Vitest from the start.

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **`@testurio/vitest`:** each test case is a test of Vitest 5, with a filter, retries, flows and run buttons in VS Code.
 - **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
 - **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
 - **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.

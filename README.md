@@ -91,6 +91,7 @@ console.log(result.passed); // true
 | [`@testurio/adapter-pg`](https://www.npmjs.com/package/@testurio/adapter-pg)                 | PostgreSQL adapter                   |
 | [`@testurio/adapter-mongo`](https://www.npmjs.com/package/@testurio/adapter-mongo)           | MongoDB adapter                      |
 | [`@testurio/adapter-clickhouse`](https://www.npmjs.com/package/@testurio/adapter-clickhouse) | ClickHouse adapter (HTTP)            |
+| [`@testurio/vitest`](https://www.npmjs.com/package/@testurio/vitest)                         | Test cases as tests of Vitest        |
 | [`@testurio/reporter-allure`](https://www.npmjs.com/package/@testurio/reporter-allure)       | Allure reporter                      |
 | [`@testurio/codec-protobuf`](https://www.npmjs.com/package/@testurio/codec-protobuf)         | Protobuf codec for message queues    |
 | [`@testurio/cli`](https://www.npmjs.com/package/@testurio/cli)                               | CLI for schema generation            |

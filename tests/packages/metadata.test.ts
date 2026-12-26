@@ -25,8 +25,8 @@ function entry(name: string) {
 }
 
 describe("package.json", () => {
-	it("T-PKG-03: there are 13 packages", () => {
-		expect(folders).toHaveLength(13);
+	it("T-PKG-03: there are 14 packages", () => {
+		expect(folders).toHaveLength(14);
 	});
 
 	it.each(folders)("T-PKG-03: %s has everything that npm shows and Node needs", (folder) => {
@@ -41,7 +41,27 @@ describe("package.json", () => {
 		});
 	});
 
-	it.each(folders)("T-PKG-03: %s exports types for ES modules and for CommonJS", (folder) => {
+	it("T-55: vitest is a package for Vitest 5, which loads ES modules only", () => {
+		const manifest = manifestOf("vitest");
+		expect(manifest).toMatchObject({
+			name: "@testurio/vitest",
+			type: "module",
+			exports: {
+				// A CommonJS project gets the types of testurio for CommonJS: its classes differ from those for ES modules
+				".": {
+					types: { import: "./dist/index.d.ts", require: "./dist/require.d.ts" },
+					default: "./dist/index.js",
+				},
+				"./package.json": "./package.json",
+			},
+			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.0" },
+		});
+		expect(manifest).not.toHaveProperty("dependencies");
+	});
+
+	it.each(
+		folders.filter((folder) => folder !== "vitest")
+	)("T-PKG-03: %s exports types for ES modules and for CommonJS", (folder) => {
 		const expected =
 			folder === "core" ? { ".": entry("index"), "./internal": entry("internal") } : { ".": entry("index") };
 		expect(manifestOf(folder).exports).toEqual(expected);

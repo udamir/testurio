@@ -63,6 +63,57 @@ try {
 
 `stopKept()` stops the clients first, then the proxies and the servers. It resolves with the errors of components that did not stop. Call it at the end, when no scenario runs: an open port keeps the Node process alive.
 
+## Several Test Files
+
+With [`@testurio/vitest`](/guide/test-runner) nobody has to call `stopKept()`: a `'file'` component stops after the last test of its file, a `'run'` component after the last file. Define it in a module that all files import:
+
+```typescript
+// components.ts
+import { Client, HttpProtocol, Server } from 'testurio';
+
+export const gateway = new Server('gateway', {
+  protocol: new HttpProtocol(),
+  listenAddress: { host: 'localhost', port: 3000 },
+  targetAddress: { host: 'localhost', port: 4000 },
+  lifetime: 'run',
+});
+export const orders = new Client('orders', {
+  protocol: new HttpProtocol(),
+  targetAddress: { host: 'localhost', port: 3000 },
+});
+```
+
+```typescript
+// orders.test.ts, and all other files in the same way
+import { scenarioTest } from '@testurio/vitest';
+import { describe } from 'vitest';
+import { gateway, orders } from './components';
+
+describe('Orders', () => {
+  const test = scenarioTest({ components: [gateway, orders] });
+
+  test('Create an order', (t) => { /* steps */ });
+});
+```
+
+`'run'` needs one process for all files. Without these two lines the first file passes, and the others fail with [`ERR_KEPT_PARALLEL`](/api/errors#err_kept_parallel) or [`ERR_KEPT_ISOLATED`](/api/errors#err_kept_isolated):
+
+```typescript
+// vitest.config.ts
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    fileParallelism: false,
+    isolate: false,
+  },
+});
+```
+
+The files then share module state, module mocks, globals and fake timers. Put tests that need isolation into a [project](https://vitest.dev/guide/projects) of their own.
+
+When a `'file'` component does not stop, its file fails. When a `'run'` component does not stop, the reason is written to stderr, and the exit code of Vitest stays as it is.
+
 ## What Is Kept
 
 | Component | Kept |

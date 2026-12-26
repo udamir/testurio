@@ -143,53 +143,6 @@ export const ERRORS = {
 			"  Fix: {hint|list it in components of the scenario, or call use() inside the test case.}",
 		],
 	},
-	ERR_LATE_TEST: {
-		type: "UsageError",
-		text: [
-			'{method}("{name}") was called after its file was loaded, so it cannot run.',
-			"  Fix: call it directly in the file or in a describe(), and await what comes before it.",
-		],
-	},
-	ERR_TEST_OUTSIDE_SCENARIO: {
-		type: "UsageError",
-		text: [
-			'{method}("{name}") is outside of {suite}, where its scenarioTest() was called.',
-			"  Fix: move the test there, or call scenarioTest() in this describe().",
-		],
-	},
-	ERR_SCENARIO_SUITE: {
-		type: "UsageError",
-		text: [
-			'Scenario "{scenario}" is in the same describe() as scenario "{otherScenario}".',
-			"  Fix: give each its own describe().",
-		],
-	},
-	ERR_NESTED_DESCRIBE: {
-		type: "UsageError",
-		text: ['"{name}" is inside of test.describe("{outer}").', "  Fix: put it beside it."],
-	},
-	ERR_VITEST_VERSION: {
-		type: "UsageError",
-		text: ["@testurio/vitest needs Vitest 5.1 or later of version 5, found {found}.", "  Fix: pnpm add -D vitest@5"],
-	},
-	ERR_KEPT_ISOLATED: {
-		type: "UsageError",
-		text: [
-			'{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.',
-			'  Fix: add these two lines to "test" in vitest.config.ts, or use lifetime: "file".',
-			"    fileParallelism: false,",
-			"    isolate: false,",
-		],
-	},
-	ERR_KEPT_PARALLEL: {
-		type: "UsageError",
-		text: [
-			'{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.',
-			'  Fix: run without --parallel, or use lifetime: "file". For plain Vitest add these two lines to "test" in vitest.config.ts:',
-			"    fileParallelism: false,",
-			"    isolate: false,",
-		],
-	},
 	ERR_KEPT_TARGET: {
 		type: "UsageError",
 		text: [
@@ -466,5 +419,18 @@ export const WARNINGS = {
 	},
 } as const;
 
-export type ErrorCode = keyof typeof ERRORS;
+/** Errors that have their text here */
+export type CatalogueCode = keyof typeof ERRORS;
+
+/** Errors that only @testurio/vitest throws. Their texts are in that package. */
+export type VitestErrorCode =
+	| "ERR_LATE_TEST"
+	| "ERR_TEST_OUTSIDE_SCENARIO"
+	| "ERR_SCENARIO_SUITE"
+	| "ERR_NESTED_DESCRIBE"
+	| "ERR_VITEST_VERSION"
+	| "ERR_KEPT_ISOLATED"
+	| "ERR_KEPT_PARALLEL";
+
+export type ErrorCode = CatalogueCode | VitestErrorCode;
 export type WarningCode = keyof typeof WARNINGS;

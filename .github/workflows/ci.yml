@@ -97,6 +97,57 @@ jobs:
           name: coverage
           path: coverage
 
+  vitest-package:
+    name: "@testurio/vitest: ${{ matrix.name }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          # The first version of "peerDependencies", and the newest one of the same major version
+          - { name: Vitest 5.1.0, os: ubuntu-latest, vitest: 5.1.0 }
+          - { name: newest Vitest 5, os: ubuntu-latest, vitest: 5 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Vitest ${{ matrix.vitest }}
+        if: ${{ matrix.vitest }}
+        run: pnpm -r update vitest@${{ matrix.vitest }} @vitest/coverage-v8@${{ matrix.vitest }}
+
+      - name: Build
+        run: pnpm build
+
+      # The matrix of the job "test" has the containers
+      - name: Tests with the sources
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/types
+
+      - name: Tests with the built packages
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest-
+        env:
+          TESTURIO_DIST: "1"
+
+      # Projects with this version of Vitest
+      - name: Package tests
+        if: ${{ matrix.vitest }}
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/packages/packaging.test.ts
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest

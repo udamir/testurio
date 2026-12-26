@@ -6,11 +6,18 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { ERRORS, WARNINGS } from "testurio/internal";
 import { describe, expect, it } from "vitest";
+import { VITEST_ERRORS } from "../../packages/vitest/src/errors";
 import { blocksOf, compile, documentationPages, modulesOf, ROOT_DIR, readPage } from "./snippets";
 
 const pages = documentationPages();
 /** Pages that show how a test was written before */
 const isHistory = (page: string) => page.startsWith("docs-site/migration/") || page === "docs-site/changelog.md";
+
+/** Text of each code */
+const texts: Array<[code: string, text: readonly string[]]> = [
+	...Object.entries({ ...ERRORS, ...WARNINGS }).map(([code, { text }]): [string, readonly string[]] => [code, text]),
+	...Object.entries(VITEST_ERRORS),
+];
 
 /** Blocks that are no program. This number may only go down. */
 const FRAGMENTS = 3;
@@ -52,7 +59,7 @@ describe("names in the documentation", () => {
 	});
 
 	it("T-PKG-08: every code exists", () => {
-		const codes = new Set([...Object.keys(ERRORS), ...Object.keys(WARNINGS)]);
+		const codes = new Set(texts.map(([code]) => code));
 		const named = pages.flatMap((page) =>
 			(readPage(page).match(/\b(?:ERR|WARN)_[A-Z_]+[A-Z]/g) ?? []).map((code) => ({ page, code }))
 		);
@@ -62,7 +69,7 @@ describe("names in the documentation", () => {
 
 	it("T-PKG-08: the error reference has every code with the text of the code", () => {
 		const page = readPage("docs-site/api/errors.md");
-		const missing = Object.entries({ ...ERRORS, ...WARNINGS }).filter(([code, { text }]) => {
+		const missing = texts.filter(([code, text]) => {
 			const section = page.split(`### ${code}\n`)[1]?.split("\n### ")[0] ?? "";
 			// `{name|text}` has a text of its own for the usual case, and the page shows that one
 			const shown = text.join("\n").replaceAll(/\{\w+\|([^}]*)\}/g, "$1");

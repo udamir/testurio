@@ -213,32 +213,6 @@ An `AsyncClient` keeps its connection, but the server it connects to, directly o
 
 Class `UsageError`, thrown when the scenario starts.
 
-### ERR_KEPT_ISOLATED
-
-A component is to run for all test files, but Vitest gives each file its own process.
-
-```text
-{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.
-  Fix: add these two lines to "test" in vitest.config.ts, or use lifetime: "file".
-    fileParallelism: false,
-    isolate: false,
-```
-
-Class `UsageError`, thrown when the scenario starts.
-
-### ERR_KEPT_PARALLEL
-
-A component is to run for all test files, but the files run at the same time.
-
-```text
-{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.
-  Fix: run without --parallel, or use lifetime: "file". For plain Vitest add these two lines to "test" in vitest.config.ts:
-    fileParallelism: false,
-    isolate: false,
-```
-
-Class `UsageError`, thrown when the scenario starts.
-
 ## Life cycle
 
 ### ERR_INIT_FAILED
@@ -720,7 +694,7 @@ Class `ConsumerJoinTimeoutError`, thrown while the test runs.
 
 ## Vitest
 
-Codes of the package `@testurio/vitest`, which is planned for version 0.10.
+Codes of the package [`@testurio/vitest`](/api/vitest).
 
 ### ERR_LATE_TEST
 
@@ -776,6 +750,34 @@ Class `UsageError`, thrown when the test is defined.
 ```
 
 Class `UsageError`, thrown when the package is loaded.
+
+### ERR_KEPT_ISOLATED
+
+A component is to run for all test files, but Vitest gives each file its own process. The last line is there only for the pools `vmForks` and `vmThreads`.
+
+```text
+{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.
+  Fix: add these lines to "test" in vitest.config.ts, or use lifetime: "file".
+    fileParallelism: false,
+    isolate: false,
+    {pool}
+```
+
+Class `UsageError`, thrown when the scenario starts.
+
+### ERR_KEPT_PARALLEL
+
+A component is to run for all test files, but the files run at the same time. The last line is there only for the pools `vmForks` and `vmThreads`.
+
+```text
+{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.
+  Fix: add these lines to "test" in vitest.config.ts, or use lifetime: "file".
+    fileParallelism: false,
+    isolate: false,
+    {pool}
+```
+
+Class `UsageError`, thrown when the scenario starts.
 
 ## Command line
 

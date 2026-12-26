@@ -4,7 +4,7 @@ Ideas for later versions, without dates.
 
 ## CLI Test Runner
 
-`testurio run` would find and run test files, with the options of `testurio.config.ts`, several reporters and exit codes for CI. Until then use a test runner such as [Vitest](/getting-started/quick-start).
+`testurio run` would find and run test files, with the options of `testurio.config.ts`, several reporters and exit codes for CI. Until then use [Vitest](/guide/test-runner).
 
 ## Live Progress
 
