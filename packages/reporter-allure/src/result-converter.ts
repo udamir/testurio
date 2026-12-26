@@ -269,8 +269,8 @@ export function convertStep(
 export interface TestCaseOrigin {
 	/** Name of the scenario */
 	scenario?: string;
-	/** Test file of the scenario, when it is known */
-	file?: string;
+	/** Id of the scenario with its test file, when that is known. It is the same in every run. */
+	id?: string;
 	/** Number of test cases with this name that started before in the same run (default: 0) */
 	index?: number;
 }
@@ -290,18 +290,18 @@ export function convertTestCase(
 	testCase: TestCaseResult,
 	options: AllureReporterOptions,
 	writer?: AllureWriter,
-	{ scenario, file, index = 0 }: TestCaseOrigin = {}
+	{ scenario, id: scenarioId, index = 0 }: TestCaseOrigin = {}
 ): AllureTestResult {
 	const { name, testCaseMetadata: metadata } = testCase;
 	// Without a file as in 0.9: Allure finds the history of the results by it
-	const id = md5(JSON.stringify([...(file === undefined ? [] : [file]), scenario, name, index]));
+	const id = md5(JSON.stringify([scenarioId ?? scenario, name, index]));
 
 	const result: AllureTestResult = {
 		uuid: randomUUID(),
 		historyId: id,
 		testCaseId: id,
 		name,
-		fullName: [file, scenario, name].filter((part) => part !== undefined).join(": "),
+		fullName: [scenarioId ?? scenario, name].filter((part) => part !== undefined).join(": "),
 		description: describeTestCase(testCase),
 		status: convertStatus(testCase),
 		statusDetails: convertStatusDetails(testCase.error, testCase.stackTrace) ?? { message: undefined },

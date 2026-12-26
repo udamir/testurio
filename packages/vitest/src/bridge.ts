@@ -23,6 +23,8 @@ interface Run {
 	home: Home;
 	ref: EventRef;
 	startTime: number;
+	/** Its start gave no error */
+	hasStarted: boolean;
 	results: TestCaseResult[];
 }
 
@@ -177,8 +179,8 @@ export class Bridge {
 
 	private open(home: Home, startTime: number, startErrors: readonly ErrorMessage[] = []): Run {
 		const name = home.meta().testurio?.scenario ?? "";
-		const ref: EventRef = { scenario: { id: home.id, name, file: fileOf(home) } };
-		const run: Run = { home, ref, startTime, results: [] };
+		const ref: EventRef = { scenario: { id: stableId(home, name), name, file: fileOf(home) } };
+		const run: Run = { home, ref, startTime, hasStarted: startErrors.length === 0, results: [] };
 		this.runs.set(home.id, run);
 		this.queue.send("onStart", { name, startTime, ...ref });
 		for (const error of startErrors) this.queue.send("onError", errorFrom(error), ref);
@@ -186,12 +188,18 @@ export class Bridge {
 	}
 
 	/** @param errors - All that Vitest has for the scenario, also those of testurio */
-	private close({ home, ref, startTime, results }: Run, end: ScenarioEnd | undefined, errors: ErrorMessage[]): void {
+	private close(
+		{ home, ref, startTime, hasStarted, results }: Run,
+		end: ScenarioEnd | undefined,
+		errors: ErrorMessage[]
+	): void {
 		this.runs.delete(home.id);
 		// Those of testurio come with their class; the others are from hooks of the user, or from a crash
 		const others = errors.filter(({ message }) => !hasLines(end?.error, message));
-		for (const error of [...(end?.stopErrors ?? []), ...others]) this.queue.send("onError", errorFrom(error), ref);
-		const texts = [end?.error, ...others.map(({ message }) => message)].filter(Boolean);
+		// Hooks of the user fail before the scenario stops, or it has stopped without an error
+		for (const error of [...others, ...(end?.stopErrors ?? [])]) this.queue.send("onError", errorFrom(error), ref);
+		const theirs = others.map(({ message }) => message);
+		const texts = (hasStarted ? [...theirs, end?.error] : [end?.error, ...theirs]).filter(Boolean);
 		const result = composeResult({
 			name: ref.scenario.name,
 			startTime,
@@ -199,7 +207,7 @@ export class Bridge {
 			testCases: results,
 			warnings: end?.warnings ?? [],
 			error: texts.join("\n") || undefined,
-			stackTrace: end?.stackTrace ?? others[0]?.stack,
+			stackTrace: (hasStarted ? others[0]?.stack : undefined) ?? end?.stackTrace ?? others[0]?.stack,
 		});
 		this.queue.send("onComplete", { ...result, ...ref });
 	}
@@ -210,6 +218,17 @@ function fileOf(home: Home): string {
 	const { relativeModuleId } = home.type === "module" ? home : home.module;
 	const { name } = home.project;
 	return name ? `${name}: ${relativeModuleId}` : relativeModuleId;
+}
+
+/**
+ * The same in every run: Vitest knows all scenarios of a file, also those that a filter leaves out. Scenarios with
+ * equal names in one file have a number, in the order of the file.
+ */
+function stableId(home: Home, name: string): string {
+	const file = home.type === "module" ? home : home.module;
+	const namesakes = [...homesIn(file)].filter((other) => other.meta().testurio?.scenario === name);
+	const index = namesakes.findIndex(({ id }) => id === home.id);
+	return `${fileOf(home)}${index > 0 ? `#${index + 1}` : ""}: ${name}`;
 }
 
 /** Whether the lines of `part` stand in the text, not only a piece of a line */

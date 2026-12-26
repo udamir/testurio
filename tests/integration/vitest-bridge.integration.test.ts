@@ -57,7 +57,7 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 					.of("onStart")
 					.map(({ name }) => name)
 					.sort()
-			).toEqual([...Array(2).fill("Shop"), ...Array(4).fill("Users")]);
+			).toEqual([...Array(2).fill("Shop"), ...Array(2).fill("one > Users"), ...Array(2).fill("two > Users")]);
 			expect(new Set(run.of("onStart").map(({ id }) => id)).size).toBe(6);
 			expect(run.of("onComplete").map(({ passedTests }) => passedTests)).toEqual(Array(6).fill(2));
 		});
