@@ -2,7 +2,7 @@
  * Fills the templates of the catalogue.
  */
 
-import { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./catalogue";
+import { type CatalogueCode, ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./catalogue";
 import { isSecretField, redactText } from "./redact";
 import { describeValue, shorten, shortList } from "./shorten";
 
@@ -50,7 +50,8 @@ function renderLine(line: string, details: ErrorDetails): { text: string; isEmpt
 	return { text, isEmpty: fields > 0 && filled === 0 };
 }
 
-function render([first, ...rest]: readonly string[], details: ErrorDetails): string {
+/** A template of the catalogue or of another package, filled with `details` */
+export function renderText([first, ...rest]: readonly string[], details: ErrorDetails): string {
 	const others = rest.map((line) => renderLine(line, details)).filter((line) => !line.isEmpty);
 	const lines = [renderLine(first, details).text.replace(/^[:\s]+/, ""), ...others.map((line) => line.text)];
 	const text = lines
@@ -61,12 +62,17 @@ function render([first, ...rest]: readonly string[], details: ErrorDetails): str
 	return shorten(redactText(text.trimEnd()), MAX_MESSAGE_LENGTH);
 }
 
+function isInCatalogue(code: ErrorCode): code is CatalogueCode {
+	return Object.hasOwn(ERRORS, code);
+}
+
+/** Empty for a code whose text is in another package */
 export function renderError(code: ErrorCode, details: ErrorDetails): string {
-	return render(ERRORS[code].text, details);
+	return isInCatalogue(code) ? renderText(ERRORS[code].text, details) : "";
 }
 
 export function renderWarning(code: WarningCode, details: ErrorDetails): string {
-	return render(WARNINGS[code].text, details);
+	return renderText(WARNINGS[code].text, details);
 }
 
 /**

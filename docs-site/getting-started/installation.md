@@ -80,17 +80,16 @@ npm install @testurio/reporter-allure
 
 ## Test Runner
 
-Testurio is test-runner agnostic. You can use it with any test runner, but it works especially well with [Vitest](https://vitest.dev):
+`scenario.run()` works in every test runner. For [Vitest](https://vitest.dev) 5 there is a package that makes each test case a test:
 
 ```bash
-npm install vitest --save-dev
+npm install @testurio/vitest vitest --save-dev
 ```
 
-Example with Vitest:
-
 ```typescript
-import { describe, it, expect } from 'vitest';
-import { TestScenario, testCase, Client, Server, HttpProtocol } from 'testurio';
+import { describe } from 'vitest';
+import { scenarioTest } from '@testurio/vitest';
+import { Client, HttpProtocol, Server } from 'testurio';
 
 interface UserService {
   getUsers: {
@@ -110,29 +109,23 @@ describe('User API', () => {
     listenAddress: { host: 'localhost', port: 3000 },
   });
 
-  const scenario = new TestScenario({
-    name: 'User API',
-    components: [server, client],
-  });
+  const test = scenarioTest({ components: [server, client] });
 
-  it('should return users', async () => {
-    const tc = testCase('get users', (test) => {
-      const api = test.use(client);
-      const mock = test.use(server);
+  test('should return users', (t) => {
+    const api = t.use(client);
+    const mock = t.use(server);
 
-      api.request('getUsers', { method: 'GET', path: '/users' });
-      mock.onRequest('getUsers', { method: 'GET', path: '/users' }).mockResponse(() => ({
-        code: 200,
-        body: [{ id: 1, name: 'Alice' }],
-      }));
-      api.onResponse('getUsers').assert((res) => res.body.length === 1);
-    });
-
-    const result = await scenario.run(tc);
-    expect(result.passed, result.testCases[0]?.error ?? result.error).toBe(true);
+    api.request('getUsers', { method: 'GET', path: '/users' });
+    mock.onRequest('getUsers', { method: 'GET', path: '/users' }).mockResponse(() => ({
+      code: 200,
+      body: [{ id: 1, name: 'Alice' }],
+    }));
+    api.onResponse('getUsers').assert((res) => res.body.length === 1);
   });
 });
 ```
+
+See [Test Runner](/guide/test-runner).
 
 ## Next Steps
 

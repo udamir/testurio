@@ -6,6 +6,17 @@
 - A proxy with a function as `targetAddress` that leads back to itself is not found before the start. Such a ring ends with the timeout of the test case.
 - A topic of a message queue is a string of your topic type. Patterns are resolved by the broker, see [RabbitMQ](/api/adapter-rabbitmq) and [Redis](/api/adapter-redis).
 
+## Vitest
+
+With [`@testurio/vitest`](/guide/test-runner):
+
+- `test()`, `test.describe()` and `scenarioTest()` have to be called while the file is loaded, not in a test or in a promise that nobody awaits.
+- `scenarioTest()` has to be called in the test file, not in a module that several files import.
+- Ctrl+C in `vitest run` ends the process without `after()` and `stop`, see [Ctrl+C](/guide/test-runner#ctrl-c).
+- A component with `lifetime: 'run'` needs one process for all files, see [Several Test Files](/guide/kept-components#several-test-files).
+- **Editors:** a config in a variable, `scenarioTest(config)`, shows an entry `config` that is no test. Write the object into the call. Vitest 5.1.0 shows such an entry also for an object, until the first run: use 5.1.1 or later.
+- **Editors:** `testCase()` with `scenarioTests()` has its own button only in the same file. When it stands outside of the `describe()`, the first click runs nothing.
+
 ## HTTP
 
 - HTTP/1.1 only.

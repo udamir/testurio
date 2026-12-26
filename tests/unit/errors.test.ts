@@ -6,10 +6,10 @@ import * as testurio from "testurio";
 import { TesturioError } from "testurio";
 import {
 	addPlace,
+	type CatalogueCode,
 	createError,
 	createWarning,
 	ERRORS,
-	type ErrorCode,
 	redactText,
 	redactValue,
 	WARNINGS,
@@ -30,7 +30,7 @@ const classes = {
 	TimeoutError,
 	RetryTimeoutError,
 };
-const codes = Object.keys(ERRORS) as ErrorCode[];
+const codes = Object.keys(ERRORS) as CatalogueCode[];
 const warnings = Object.keys(WARNINGS) as WarningCode[];
 
 /** A value for every field that the text of a code shows */

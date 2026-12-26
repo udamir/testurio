@@ -5,7 +5,7 @@ This guide walks you through writing your first Testurio test — a simple HTTP 
 ## Step 1: Install Testurio
 
 ```bash
-npm install testurio --save-dev
+npm install testurio @testurio/vitest vitest --save-dev
 ```
 
 ## Step 2: Define Your Service Types
@@ -13,17 +13,13 @@ npm install testurio --save-dev
 Create a TypeScript file for your test. Start by defining the API operations you want to test:
 
 ```typescript
-import { Client, Server, HttpProtocol, TestScenario, testCase } from 'testurio';
+import { Client, HttpProtocol, Server } from 'testurio';
 
 // Define the API operations
 interface UserApi {
   getUser: {
     request: { method: 'GET'; path: '/users/{id}' };
     response: { code: 200; body: { id: number; name: string; email: string } };
-  };
-  createUser: {
-    request: { method: 'POST'; path: '/users'; body: { name: string; email: string } };
-    response: { code: 201; body: { id: number; name: string; email: string } };
   };
 }
 ```
@@ -48,75 +44,57 @@ const client = new Client('api', {
 });
 ```
 
-## Step 4: Create a Scenario
+## Step 4: Write a Test
 
-Group your components into a `TestScenario`. List servers before clients — Testurio starts them in order:
-
-```typescript
-const scenario = new TestScenario({
-  name: 'User API Test',
-  components: [server, client],  // servers first
-});
-```
-
-## Step 5: Write a Test Case
-
-Use `testCase()` to declare the message flow. Steps are written in the order messages travel through the system:
+`scenarioTest()` makes a scenario of the components and returns the function that declares its test cases. List servers before clients, because Testurio starts them in order. Steps are written in the order messages travel through the system:
 
 ```typescript
-const getUserTest = testCase('Get user by ID', (test) => {
-  const api = test.use(client);
-  const backend = test.use(server);
+import { scenarioTest } from '@testurio/vitest';
+import { describe } from 'vitest';
 
-  // 1. Client sends a GET request
-  api.request('getUser', { method: 'GET', path: '/users/1' });
+describe('User API', () => {
+  const test = scenarioTest({ components: [server, client] });
 
-  // 2. Server mock handles the request and returns a response
-  backend.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
-    .mockResponse(() => ({
-      code: 200,
-      body: { id: 1, name: 'Alice', email: 'alice@example.com' },
-    }));
+  test('Get user by ID', (t) => {
+    const api = t.use(client);
+    const backend = t.use(server);
 
-  // 3. Client asserts on the response
-  api.onResponse('getUser').assert((res) => {
-    return res.code === 200 && res.body.name === 'Alice';
+    // 1. Client sends a GET request
+    api.request('getUser', { method: 'GET', path: '/users/1' });
+
+    // 2. Server mock handles the request and returns a response
+    backend.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+      .mockResponse(() => ({
+        code: 200,
+        body: { id: 1, name: 'Alice', email: 'alice@example.com' },
+      }));
+
+    // 3. Client asserts on the response
+    api.onResponse('getUser').assert('is Alice', (res) => res.body.name === 'Alice');
   });
 });
 ```
 
 ::: info How it works
-Inside `testCase()`, you only declare steps — no imperative code runs. Testurio collects all steps, registers hooks first (Phase 1), then executes action steps in order (Phase 2). This ensures mock handlers are ready before any request is sent.
+Inside `test()`, you only declare steps — no imperative code runs. Testurio collects all steps, registers hooks first (Phase 1), then executes action steps in order (Phase 2). This ensures mock handlers are ready before any request is sent.
 :::
 
-## Step 6: Run the Test
+## Step 5: Run the Test
 
-```typescript
-const result = await scenario.run(getUserTest);
-console.log(result.passed); // true
+Save the code of the steps 2 to 4 as `users.test.ts`:
+
+```bash
+npx vitest run
 ```
 
-## Complete Example
+```text
+ ✓ users.test.ts > User API > Get user by ID
+```
+
+Groups, parallel tests and editors are described in [Test Runner](/guide/test-runner). Without Vitest, `scenario.run()` returns the result of the test cases:
 
 ```typescript
-import { Client, Server, HttpProtocol, TestScenario, testCase } from 'testurio';
-
-interface UserApi {
-  getUser: {
-    request: { method: 'GET'; path: '/users/{id}' };
-    response: { code: 200; body: { id: number; name: string; email: string } };
-  };
-}
-
-const server = new Server('backend', {
-  protocol: new HttpProtocol<UserApi>(),
-  listenAddress: { host: 'localhost', port: 3000 },
-});
-
-const client = new Client('api', {
-  protocol: new HttpProtocol<UserApi>(),
-  targetAddress: { host: 'localhost', port: 3000 },
-});
+import { TestScenario, testCase } from 'testurio';
 
 const scenario = new TestScenario({
   name: 'User API Test',
@@ -128,20 +106,16 @@ const getUserTest = testCase('Get user by ID', (test) => {
   const backend = test.use(server);
 
   api.request('getUser', { method: 'GET', path: '/users/1' });
-
   backend.onRequest('getUser', { method: 'GET', path: '/users/{id}' })
     .mockResponse(() => ({
       code: 200,
       body: { id: 1, name: 'Alice', email: 'alice@example.com' },
     }));
-
-  api.onResponse('getUser').assert((res) => {
-    return res.code === 200 && res.body.name === 'Alice';
-  });
+  api.onResponse('getUser').assert((res) => res.body.name === 'Alice');
 });
 
 const result = await scenario.run(getUserTest);
-console.log(`Test: ${result.passed ? 'PASSED' : 'FAILED'}`);
+console.log(result.passed); // true
 ```
 
 ## Adding Payload Validation

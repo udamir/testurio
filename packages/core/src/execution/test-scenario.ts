@@ -150,6 +150,11 @@ export class TestScenario {
 		return run;
 	}
 
+	/** @internal */
+	get name(): string {
+		return this.config.name;
+	}
+
 	private get owner(): string {
 		return `scenario "${this.config.name}"`;
 	}
