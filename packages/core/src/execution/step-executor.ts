@@ -9,7 +9,7 @@
 
 import type { Component } from "../components/base/base.types";
 import type { Hook } from "../components/base/hook.types";
-import type { Step, StepMetadata } from "../components/base/step.types";
+import type { Step, StepMetadata, StepType } from "../components/base/step.types";
 import { stepOperation } from "../components/base/wait-message";
 import { createError } from "../errors/create-error";
 import type { TestPlace } from "../errors/place";
@@ -445,9 +445,24 @@ function toStepInfo(step: Step): StepInfo {
 	};
 }
 
+/**
+ * The type of a step for a reporter. A component of the user works also when it has not declared its types
+ * in `CustomStepTypes`: a reporter gets the name then, but cannot compare with it.
+ */
+function reportedType(type: string): StepType;
+function reportedType(type: string): string {
+	return type;
+}
+
 function describeStep(step: Step, index: number): Omit<TestStepStart, "startTime"> {
 	const { type, componentName, description, messageType } = toStepInfo(step);
-	return { stepNumber: index + 1, type, description: description || type, componentName, messageType };
+	return {
+		stepNumber: index + 1,
+		type: reportedType(type),
+		description: description || type,
+		componentName,
+		messageType,
+	};
 }
 
 /**
@@ -462,7 +477,7 @@ export function toTestStepResult(result: StepExecutionResult, index: number): Te
 	const { metadata, assertions } = splitMetadataAssertions(result.step.metadata);
 	return {
 		stepNumber: index + 1,
-		type: result.step.type,
+		type: reportedType(result.step.type),
 		description: result.step.description || result.step.type,
 		componentName: result.step.componentName,
 		messageType: result.step.messageType,

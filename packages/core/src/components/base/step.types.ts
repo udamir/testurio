@@ -66,7 +66,22 @@ export interface Handler<TType extends string = string, TParams = unknown> {
 // Step
 // =============================================================================
 
-/** Steps of the components of testurio */
+/**
+ * Step types of your own components. Declare each one once, then a reporter can compare with it:
+ *
+ * @example
+ * ```typescript
+ * declare module "testurio" {
+ *   interface CustomStepTypes {
+ *     query: true;
+ *   }
+ * }
+ * ```
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: users add the fields
+export interface CustomStepTypes {}
+
+/** Steps of the components of testurio, and those of `CustomStepTypes` */
 export type StepType =
 	| "request"
 	| "onRequest"
@@ -91,7 +106,8 @@ export type StepType =
 	| "publishBatch"
 	| "subscribe"
 	| "unsubscribe"
-	| "exec";
+	| "exec"
+	| Extract<keyof CustomStepTypes, string>;
 
 /**
  * What a step has sent and received, for reporters.

@@ -78,9 +78,9 @@ const result = await scenario.run(getUser);
 | `passed` | `true` when it has passed |
 | `status` | `"passed"`, `"failed"` (a check did not pass) or `"broken"` (another error) |
 | `error`, `stackTrace` | Text of the first error with its place in the test, then the further errors |
-| `failure` | The first error as an object: `code`, `label`, `error`, `step`, `component`, `expected`, `actual`, `sourceLocation` |
+| `failure` | The first error as an object: `code`, `label`, `error`, `step`, `component`, `expected`, `actual`, `sourceLocation`. `code` is an `ErrorCode`, or a `WarningCode` with `failOnWarnings` |
 | `warnings` | `{ code, message, details }` of each warning |
-| `steps` | Results of the steps: `stepNumber`, `type`, `description`, `componentName`, `messageType`, `status`, `duration`, `error`, `metadata`, `assertions` |
+| `steps` | Results of the steps: `stepNumber`, `type`, `description`, `componentName`, `messageType`, `status`, `duration`, `error`, `metadata`, `assertions`. `type` is a `StepType` |
 | `totalSteps`, `passedSteps`, `failedSteps`, `skippedSteps` | Numbers of steps |
 | `duration`, `startTime`, `endTime` | Times in ms |
 | `testCaseMetadata` | What `.id()`, `.tags()` and the others have set |

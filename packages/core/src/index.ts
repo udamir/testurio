@@ -85,7 +85,7 @@ export {
 } from "./components/base/expect/expect";
 export type { AssertPredicate } from "./components/base/hook-builder";
 export type { RetryOptions, RetryPredicate } from "./components/base/retry.types";
-export type { StepMetadata, StepType, ValueOrFactory } from "./components/base/step.types";
+export type { CustomStepTypes, StepMetadata, StepType, ValueOrFactory } from "./components/base/step.types";
 export { DataSource } from "./components/datasource/datasource.component";
 export type { DataSourceHookBuilder } from "./components/datasource/datasource.hook-builder";
 export type { DataSourceStepBuilder } from "./components/datasource/datasource.step-builder";

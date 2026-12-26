@@ -8,6 +8,7 @@ import {
 	type AsyncClientOptions,
 	AsyncServer,
 	Client,
+	type CustomStepTypes,
 	DataSource,
 	type ErrorCode,
 	HttpProtocol,
@@ -17,14 +18,19 @@ import {
 	type StepMetadata,
 	type StepType,
 	Subscriber,
+	scenario,
 	stopKept,
+	type TestFailure,
 	type TestReporter,
 	type TestStepResult,
 	type TesturioError,
+	testCase,
+	type WarningCode,
 } from "testurio";
 import { type Step, stampMetadata } from "testurio/internal";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { idleComponents } from "../helpers/all-components";
+import { Probe } from "../helpers/probe-component";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
@@ -190,23 +196,54 @@ describe("what a reporter reads", () => {
 		expect(step.metadata).toEqual({ smokeQuery: 1, respnse: 1 });
 	});
 
-	it("T-110: types of steps and codes are known names, and others are possible", () => {
-		const known: Array<TestStepResult["type"]> = ["onResponse" satisfies StepType, "stepOfMyComponent"];
-		// @ts-expect-error not a step of testurio
-		const wrong: StepType = "stepOfMyComponent";
-		// @ts-expect-error not a text
-		const number: TestStepResult["type"] = 1;
-		expect([...known, wrong, number]).toHaveLength(4);
-
-		const texts: string[] = known;
-		expect(texts).toHaveLength(2);
+	it("T-110: the code of a failure is a known one", () => {
 		const reporter: TestReporter = {
 			name: "r",
 			onTestCaseComplete({ failure }) {
-				if (failure?.code === ("ERR_WAIT_TIMEOUT" satisfies ErrorCode)) return;
+				if (failure?.code === "ERR_WAIT_TIMEOUT" || failure?.code === "WARN_UNUSED_HOOK") return;
+				// @ts-expect-error no such code
+				if (failure?.code === "ERR_WAIT_TIMEOT") return;
 			},
 		};
+		expectTypeOf<TestFailure["code"]>().toEqualTypeOf<ErrorCode | WarningCode | undefined>();
 		expect(reporter.name).toBe("r");
+	});
+
+	it("T-110: the type of a step is a known one, or one that a component of the user has declared", () => {
+		const names = (steps: Array<Pick<TestStepResult, "type">>) =>
+			steps.map(({ type }) => {
+				// @ts-expect-error no such step
+				if (type === "requst") return "typo";
+				switch (type) {
+					case "request":
+						return "known";
+					case "smokeStep": // declared in tests/fixtures/packages/smoke.ts
+						return "own";
+					// @ts-expect-error not declared
+					case "query":
+						return "not declared";
+					default:
+						return "other";
+				}
+			});
+		// @ts-expect-error not declared
+		expect(names([{ type: "request" }, { type: "smokeStep" }, { type: "query" }])).toHaveLength(3);
+		const text: string = names([{ type: "exec" }])[0];
+		expect(text).toBe("other");
+	});
+
+	it("T-110: an undeclared step type works in the component, and a reporter gets its name", async () => {
+		const seen: string[] = [];
+		const reporter: TestReporter = {
+			name: "r",
+			onStepStart: ({ type }) => void seen.push(type),
+			onStepComplete: ({ type }) => void seen.push(type),
+		};
+		const probe = new Probe("probe");
+		const run = scenario({ name: "S", components: [probe] }).addReporter(reporter);
+		const result = await run.run(testCase("own step", (test) => test.use(probe).run("anything")));
+		expect(result.passed, result.testCases[0].error).toBe(true);
+		expect([...seen, result.testCases[0].steps[0].type]).toEqual(["run", "run", "run"]);
 	});
 
 	it("T-110: StepType names all methods of the builders that declare a step", () => {
@@ -217,6 +254,6 @@ describe("what a reporter reads", () => {
 		type MethodsOf<T> = T extends unknown
 			? Exclude<keyof T, "name" | "requests" | "responseStep" | "waitMessageFrom">
 			: never;
-		expectTypeOf<MethodsOf<Builder>>().toEqualTypeOf<StepType>();
+		expectTypeOf<MethodsOf<Builder>>().toEqualTypeOf<Exclude<StepType, keyof CustomStepTypes>>();
 	});
 });

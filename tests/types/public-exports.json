@@ -202,6 +202,7 @@
 			"CodecOperation",
 			"ComponentState",
 			"ConnectionOptions",
+			"CustomStepTypes",
 			"DataSourceAdapter",
 			"DataSourceAdapterEvents",
 			"DataSourceHookBuilder",

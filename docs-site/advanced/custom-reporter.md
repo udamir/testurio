@@ -53,7 +53,7 @@ An event may return a promise. The next event comes when it has settled, and `ru
 
 | Field | Description |
 |---|---|
-| `stepNumber`, `type`, `description` | For example `3`, `"onResponse"`, and a text |
+| `stepNumber`, `type`, `description` | For example `3`, `"onResponse"`, and a text. `type` is a `StepType` |
 | `componentName`, `messageType` | The component, and the operation, message or topic |
 | `status` | `"passed"`, `"failed"`, `"broken"` or `"skipped"` |
 | `passed` | `true` for `"passed"` |
@@ -85,22 +85,27 @@ const responseReporter: TestReporter = {
 };
 ```
 
-A component of your own can add fields to `metadata`. Declare them once, then every reporter knows them:
+A component of your own can have its own step types and fields of `metadata`. Declare them once, then every reporter knows them:
 
 ```typescript
 declare module 'testurio' {
   interface StepMetadata {
     query?: string;
   }
+  interface CustomStepTypes {
+    runQuery: true;
+  }
 }
 
 const queryReporter: TestReporter = {
   name: 'queries',
-  onStepComplete({ metadata }) {
-    if (metadata?.query) console.log(metadata.query);
+  onStepComplete({ type, metadata }) {
+    if (type === 'runQuery') console.log(metadata?.query);
   },
 };
 ```
+
+Without the declaration the component works as well, but a comparison with an unknown name does not compile. Keep a `default` in a `switch` over `type`: a reporter also gets steps that nobody has declared.
 
 ## Publishing
 

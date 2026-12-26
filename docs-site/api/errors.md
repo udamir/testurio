@@ -1,6 +1,6 @@
 # Errors and Warnings
 
-Every error has a stable `code`, the values of its text in `details` and, if there is one, the original error in `cause`. Compare the code: the texts may change between versions.
+Every error has a stable `code`, the values of its text in `details` and, if there is one, the original error in `cause`. Compare the code: the texts may change between versions. A comparison with a code that does not exist does not compile.
 
 <!-- snippet
 import { Client, HttpProtocol, TestScenario, testCase } from 'testurio';

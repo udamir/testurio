@@ -5,7 +5,7 @@
  */
 
 import type { Step, StepMetadata, StepType } from "../components/base/step.types";
-import type { ErrorCode } from "../errors/catalogue";
+import type { ErrorCode, WarningCode } from "../errors/catalogue";
 import type { TestWarning } from "../errors/create-error";
 
 // =============================================================================
@@ -30,9 +30,6 @@ export interface StepInfo {
 	metadata?: Step["metadata"];
 }
 
-/** Any other text. The editor still offers the known names of a union with it. */
-type OtherName = string & Record<never, never>;
-
 /** The fields of an interface as an object type, which a function that takes any record accepts as well */
 type FieldsOf<T> = { [Name in keyof T]: T[Name] };
 
@@ -40,8 +37,8 @@ type FieldsOf<T> = { [Name in keyof T]: T[Name] };
 export interface TestFailure {
 	/** "failed": a check of the test did not pass; "broken": everything else */
 	status: "failed" | "broken";
-	/** Code of the error; missing for errors that are not from testurio */
-	code?: ErrorCode | OtherName;
+	/** Code of the error, or of the warning with `failOnWarnings`; missing for errors that are not from testurio */
+	code?: ErrorCode | WarningCode;
 	/** Class of the error */
 	label: string;
 	/** The original object */
@@ -110,8 +107,8 @@ export interface TestCaseMetadata {
  */
 export interface TestStepResult {
 	stepNumber: number;
-	/** The method that declared it, or what a component of your own calls it */
-	type: StepType | OtherName;
+	/** The method that declared it. Types of your own components are declared in `CustomStepTypes`. */
+	type: StepType;
 	description: string;
 	componentName?: string;
 	messageType?: string;

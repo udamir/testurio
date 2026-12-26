@@ -24,7 +24,9 @@ import {
 	HttpProtocol,
 	Server,
 	type StepMetadata,
+	type TestFailure,
 	TestScenario,
+	type TestStepResult,
 	testCase,
 } from "testurio";
 import { createError } from "testurio/internal";
@@ -39,15 +41,24 @@ export interface SmokeOutput {
 	stack: string[];
 }
 
-/** A field of a component of the user: the declaration has to reach the installed types, too */
+/** For a component of the user: the declarations have to reach the installed types, too */
 declare module "testurio" {
 	interface StepMetadata {
 		smokeQuery?: string;
+	}
+	interface CustomStepTypes {
+		smokeStep: true;
 	}
 }
 export const queryOf = ({ smokeQuery }: StepMetadata): number | undefined => smokeQuery?.length;
 // @ts-expect-error no such field
 export const typo = (metadata: StepMetadata) => metadata.smokeQery;
+export const isKnownStep = ({ type }: TestStepResult): boolean => type === "smokeStep" || type === "onResponse";
+// @ts-expect-error no such step
+export const wrongStep = ({ type }: TestStepResult) => type === "smokeStp";
+export const isTimeout = ({ code }: TestFailure): boolean => code === "ERR_WAIT_TIMEOUT";
+// @ts-expect-error no such code
+export const wrongCode = ({ code }: TestFailure) => code === "ERR_WAIT_TIMEOT";
 
 interface HttpService {
 	getUser: {
