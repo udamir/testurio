@@ -93,10 +93,10 @@ describe("JsonCodec", () => {
 				payload: { timestamp: "2024-01-15T12:00:00.000Z" },
 			});
 
-			const decoded = codec.decode<{ type: string; payload: { timestamp: Date } }>(json);
-
-			expect(decoded.payload.timestamp).toBeInstanceOf(Date);
-			expect((decoded.payload.timestamp as Date).toISOString()).toBe("2024-01-15T12:00:00.000Z");
+			expect(codec.decode(json)).toEqual({
+				type: "event",
+				payload: { timestamp: new Date("2024-01-15T12:00:00.000Z") },
+			});
 		});
 	});
 
@@ -283,7 +283,7 @@ describe("Custom Codec Implementation", () => {
 
 		expect(encoded).toBe(`PREFIX:${JSON.stringify(message)}`);
 
-		const decoded = prefixCodec.decode<Message>(encoded);
+		const decoded = prefixCodec.decode(encoded);
 		expect(decoded).toEqual(message);
 	});
 
@@ -304,7 +304,7 @@ describe("Custom Codec Implementation", () => {
 
 		const message: Message = { type: "async", payload: { value: "test" } };
 		const encoded = await asyncCodec.encode(message);
-		const decoded = await asyncCodec.decode<Message>(encoded);
+		const decoded = await asyncCodec.decode(encoded);
 
 		expect(decoded).toEqual(message);
 	});
@@ -329,7 +329,7 @@ describe("Custom Codec Implementation", () => {
 
 		expect(encoded).toBeInstanceOf(Uint8Array);
 
-		const decoded = binaryCodec.decode<Message>(encoded);
+		const decoded = binaryCodec.decode(encoded);
 		expect(decoded).toEqual(message);
 	});
 });

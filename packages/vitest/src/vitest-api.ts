@@ -15,7 +15,7 @@ import { checkVersion } from "./version";
 const manifest: unknown = createRequire(import.meta.url)("vitest/package.json");
 checkVersion(isObject(manifest) ? String(manifest.version) : "an unknown version");
 
-export const { afterAll, describe, test } = vitest;
+export const { afterAll, aroundAll, describe, test } = vitest;
 export type Suite = RunnerTestSuite;
 export type { TestContext };
 export type RunningTest = TestContext["task"];
@@ -32,6 +32,11 @@ export interface Position {
 export function currentPosition(): Position {
 	const { suite, file } = vitest.TestRunner.getCurrentSuite();
 	return { suite, file };
+}
+
+/** Names of a describe() and of those around it, as Vitest shows them. undefined: the call stands directly in the file */
+export function pathOf(suite: Suite | undefined): string | undefined {
+	return suite?.fullTestName || suite?.name;
 }
 
 /** The tests and suites that were added to the current describe() or file, in their order */

@@ -308,7 +308,7 @@ base.test.reporters = [new Chat({ reporters: [{ name: "chat", onTestCaseComplete
 	it("T-65: a class that extends TesturioReporter prints instead of ours, with the options of the command", async () => {
 		const folder = newFolder();
 		const config = ["--", "--config", projectConfig(folder, EXTENDED)];
-		const args = ["basic", "kept/a", "kept/b", "-c", recordingConfig(), "--verbose", ...config];
+		const args = ["basic", "kept/a.test", "kept/b.test", "-c", recordingConfig(), "--verbose", ...config];
 		const env = { RECORD: path.join(folder, "events") };
 		const result = await command(args, { env });
 		expect(result.exitCode, result.output).toBe(0);

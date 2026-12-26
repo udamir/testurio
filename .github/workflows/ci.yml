@@ -60,6 +60,16 @@ jobs:
       - name: Package tests
         run: pnpm test:packages
 
+      # The live view of @testurio/vitest in a terminal of node-pty
+      - name: Terminal tests
+        run: pnpm test:terminal
+
+      - name: Cost of the live view (report only)
+        continue-on-error: true
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/terminal/live-cost
+        env:
+          LIVE_COST: "1"
+
       # Shows which limits are missed, but does not fail the job
       - name: Benchmarks (report only)
         continue-on-error: true
@@ -152,6 +162,15 @@ jobs:
         run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept tests/terminal
         env:
           TESTURIO_DIST: "1"
+
+      # The terminal of Windows writes its codes itself, so only what the window shows is compared there
+      - name: Terminal tests on Windows
+        if: ${{ !matrix.vitest }}
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/terminal -t T-126
+
+      - name: Terminal tests
+        if: ${{ matrix.vitest }}
+        run: pnpm test:terminal
 
       # Projects with this version of Vitest
       - name: Package tests

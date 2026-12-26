@@ -28,14 +28,12 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 					const name = test.includes("Twice") ? "Order" : "Get user";
 					const status = attempt < tries.length ? "failed" : "passed";
 					expect(own.at(-1)).toBe(`${attempt} result ${status} ${name} payloads 3`);
-					const started = own.filter((line) => line.startsWith(`${attempt} start `));
-					const ended = own.filter((line) => line.startsWith(`${attempt} end `));
-					expect(started).toEqual(STEPS.map((step, index) => `${attempt} start ${index + 1} ${step}`));
-					expect(ended).toEqual(
-						STEPS.map((step, index) => `${attempt} end ${index + 1} ${step} ${index === 2 ? status : "passed"}`)
+					// The last step runs longer than the time between two messages
+					expect(own.slice(0, -1)).toEqual(
+						STEPS.map((step, index) => `${attempt} step ${index + 1} ${step} ${index === 2 ? "runs" : "passed"}`)
 					);
 				}
-				expect(artifacts).toHaveLength(tries.length * 7);
+				expect(artifacts).toHaveLength(tries.length * 4);
 			}
 		});
 
@@ -57,7 +55,7 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 					.of("onStart")
 					.map(({ name }) => name)
 					.sort()
-			).toEqual([...Array(2).fill("Shop"), ...Array(4).fill("Users")]);
+			).toEqual([...Array(2).fill("Shop"), ...Array(2).fill("one > Users"), ...Array(2).fill("two > Users")]);
 			expect(new Set(run.of("onStart").map(({ id }) => id)).size).toBe(6);
 			expect(run.of("onComplete").map(({ passedTests }) => passedTests)).toEqual(Array(6).fill(2));
 		});
@@ -67,20 +65,19 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 		const passed = await runReported(["reports/hidden-steps", "-t", "Pay"], { env: { STEPS: "1" } });
 		expect(passed.story("Shop")).toEqual([
 			"onStart Shop",
-			"onTestCaseStart Pay",
-			"onTestCaseComplete Pay passed",
+			"onTestCaseStart Checkout > Pay",
+			"onTestCaseComplete Checkout > Pay passed",
 			"onComplete Shop",
 		]);
 		const [{ steps }] = passed.of("onTestCaseComplete");
 		expect(steps).toEqual(Array.from({ length: 9 }, (_, index) => `${index + 1} passed`));
 		const artifacts = passed.of("artifacts").flatMap((test) => test.artifacts);
-		expect(artifacts.filter((line) => line.startsWith("1 start")).map((line) => line.split(" ")[2])).toEqual(
-			steps.map((_, index) => `${index + 1}`)
-		);
+		const sent = artifacts.filter((line) => line.startsWith("1 step ")).map((line) => line.split(" ")[2]);
+		expect(new Set(sent)).toEqual(new Set(steps.map((_, index) => `${index + 1}`)));
 
 		const failed = await runReported(["reports/hidden-steps", "-t", "Pay"], { env: { FAIL: "Order" } });
 		const [result] = failed.of("onTestCaseComplete");
-		expect(result).toMatchObject({ name: "Pay", status: "failed", failure: { step: 6 } });
+		expect(result).toMatchObject({ name: "Checkout > Pay", status: "failed", failure: { step: 6 } });
 		expect(result.steps).toHaveLength(6);
 		expect(result.error).toMatch(/^"Order", which runs before "Pay" in "Checkout", failed: /);
 	});

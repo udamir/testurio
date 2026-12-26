@@ -55,6 +55,10 @@
     "lint": "biome check src",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "cli-truncate": "6.2.1",
+    "log-update": "8.0.0"
+  },
   "peerDependencies": {
     "testurio": "workspace:^",
     "vitest": "^5.1.1"

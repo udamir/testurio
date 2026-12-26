@@ -22,6 +22,7 @@ export default defineConfig({
 		alias: {
 			"testurio/internal": code("core", "internal"),
 			testurio: code("core"),
+			"@testurio/adapter-rabbitmq": code("adapter-rabbitmq"),
 			"@testurio/protocol-grpc": code("protocol-grpc"),
 			"@testurio/protocol-tcp": code("protocol-tcp"),
 			"@testurio/protocol-ws": code("protocol-ws"),

@@ -53,7 +53,7 @@ npx allure-commandline serve allure-results
 
 ## Payloads
 
-Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`.
+Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`. In bytes there can be a `*` for each byte of the secret.
 
 | Component | Payloads |
 |---|---|
@@ -77,10 +77,11 @@ Every payload is a file of its own: a text as text, bytes as they are, everythin
 
 Allure finds the earlier results of a test case by the names of its scenario and of the test case. Test cases with the same name in one scenario are told apart by their order.
 
-With `TesturioReporter` of [`@testurio/vitest`](/api/vitest#testurioreporter) the test file counts too, so equal names in two files or projects are two tests. The history of a test starts again when
+With `TesturioReporter` of [`@testurio/vitest`](/api/vitest#testurioreporter) the test file counts too, and the scenario has the names of all `describe()` calls around it: `v1 > Users`. So tests with equal names in two files, projects or `describe()` calls stay apart. Scenarios that still have equal names in one file get a number in their order: `tests/users.test.ts#2: Users`. A test in a group has the name of the group before its own: `Admin > Get user`. The history of a test starts again when
 
 - it moves from `scenario.run()` to `@testurio/vitest`,
-- its file or its project is renamed, or the file is moved.
+- its file or its project is renamed, or the file is moved,
+- one of the `describe()` or `test.describe()` calls around it is renamed.
 
 ## Create the Report
 

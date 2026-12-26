@@ -61,7 +61,7 @@ export default class extends TesturioReporter {
 		super({ verbose: VERBOSE === "1", reporters });
 	}
 
-	/** As the live view will do it */
+	/** As the live view does it */
 	override async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
 		await super.onTestRunStart(specifications);
 		if (!STEPS) return;
@@ -74,8 +74,10 @@ export default class extends TesturioReporter {
 	override onTestCaseResult(test: TestCase): void {
 		const artifacts = test.artifacts().flatMap((artifact) => {
 			if (artifact.type === "testurio:step") {
-				const { phase, attempt, step } = artifact;
-				return [`${attempt} ${phase} ${step.stepNumber} ${step.description} ${step.status ?? ""}`.trim()];
+				const { attempt, steps } = artifact;
+				return steps.map(({ stepNumber, description, status = "runs" }) => {
+					return `${attempt} step ${stepNumber} ${description} ${status}`;
+				});
 			}
 			if (artifact.type !== "testurio:result") return [];
 			const { attempt, result } = artifact;

@@ -59,6 +59,10 @@ Run it with `npx vitest run`, or with `npx testurio run` of [`@testurio/cli`](ht
 
 ## Reporter
 
+In a terminal it shows the running test cases with their steps:
+
+![Running test cases with their steps](https://udamir.github.io/testurio/live-view.png)
+
 For `vitest run`: steps of failed tests, warnings, and one Allure report for all files:
 
 ```typescript

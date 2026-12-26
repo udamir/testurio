@@ -3,6 +3,7 @@
 import { scenarioTest } from "@testurio/vitest";
 import { Client, expect, HttpProtocol, Server } from "testurio";
 import { describe } from "vitest";
+import { during } from "./during";
 
 interface Api {
 	login: {
@@ -30,7 +31,10 @@ describe("Login", () => {
 			t.use(client).request("login", { ...LOGIN, headers, body: { password: given } });
 			t.use(server)
 				.onRequest("login", LOGIN)
-				.mockResponse(() => ({ code: 200, body: { user: "ann", token: given } }));
+				.mockResponse(async () => {
+					await during?.();
+					return { code: 200, body: { user: "ann", token: given } };
+				});
 			t.use(client)
 				.onResponse("login")
 				.assert("is right", ({ body }) => check(body));
@@ -39,6 +43,13 @@ describe("Login", () => {
 	test(
 		"Only the secret differs",
 		logIn((body) => expect(body).toEqual({ user: "ann", token: wanted }))
+	);
+	test(
+		"In bytes",
+		logIn(() => {
+			const [actual, expected] = [given, wanted].map((secret) => ({ data: Buffer.from(`token=${secret}`) }));
+			expect(actual).toEqual(expected);
+		})
 	);
 	test(
 		"Passes",

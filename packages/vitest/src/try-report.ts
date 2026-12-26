@@ -4,12 +4,14 @@
 
 import type { TestCase, TestCaseResult } from "testurio";
 import { createWarning, type SessionRunOptions, toError } from "testurio/internal";
+import { StepSender } from "./live/step-sender";
 import {
 	type ErrorMessage,
 	hiddenWarnings,
 	type ResultArtifact,
 	resultMessage,
 	type StepArtifact,
+	type StepMessage,
 	stepMessage,
 	type TesturioSettings,
 } from "./messages";
@@ -58,6 +60,9 @@ export class TryReport {
 	private readonly attempt: number;
 	private readonly results: TestCaseResult[] = [];
 	private readonly sending: Promise<void>[] = [];
+	private readonly steps = new StepSender((steps) => {
+		this.send(() => ({ type: "testurio:step", attempt: this.attempt, steps: steps.map(stepMessage) }));
+	});
 
 	constructor(
 		private readonly context: Pick<TestContext, "annotate" | "task">,
@@ -72,11 +77,8 @@ export class TryReport {
 		if (!this.settings?.steps) return {};
 		// The steps of an earlier member of a flow come before
 		const offset = this.results.reduce((sum, { steps }) => sum + steps.length, 0);
-		const send = (phase: StepArtifact["phase"], step: Parameters<typeof stepMessage>[0]) => {
-			const moved = { ...step, stepNumber: step.stepNumber + offset };
-			this.send(() => ({ type: "testurio:step", phase, attempt: this.attempt, step: stepMessage(moved) }));
-		};
-		return { onStepStart: (step) => send("start", step), onStepComplete: (step) => send("end", step) };
+		const add = (step: StepMessage) => this.steps.add({ ...step, stepNumber: step.stepNumber + offset });
+		return { onStepStart: add, onStepComplete: add };
 	}
 
 	/** More than one when a filter has left out the test cases before this one */
@@ -91,6 +93,7 @@ export class TryReport {
 	 */
 	async end(testCase: TestCase, start: ScenarioStart, error?: Error): Promise<void> {
 		const { settings } = this;
+		this.steps.stop();
 		const result = joinResults(testCase, this.results, error);
 		if (!result) return;
 		if (settings) {

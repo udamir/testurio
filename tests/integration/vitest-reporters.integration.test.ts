@@ -6,8 +6,9 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readable } from "../helpers/readable";
 import { type ReportedRun, runReported } from "../helpers/reported";
-import { runVitest, TEMP } from "../helpers/run-vitest";
+import { lineOf, runVitest, TEMP } from "../helpers/run-vitest";
 
 const FILES = ["good", "start", "stop"].map((name) => `reports/${name}-work.test.ts`);
 
@@ -66,7 +67,7 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(text).toMatch(/password\\*": \\*"\*{3}/);
 			expect(text).toContain("port is busy");
 			expect(text).toContain("still in use");
-			expect(text).not.toContain("s3cret");
+			expect(readable(text)).not.toContain("s3cret");
 			// F5: what toJSON() gives, not the fields of the class
 			expect(text).toContain("10.5 EUR");
 		});
@@ -79,7 +80,7 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(text).toMatch(/Map/);
 			expect(text).toContain("refused: password=***");
 			expect(text).toContain("10.5 EUR");
-			expect(text).not.toContain("s3cret");
+			expect(readable(text)).not.toContain("s3cret");
 		}
 	});
 
@@ -108,6 +109,76 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 				expect(new Set(first.map((result) => result[id])).size).toBe(4);
 			}
 			expect(second).toEqual(first);
+		});
+
+		/** Of the files whose name starts with "same-" and a word */
+		const runOf =
+			(word: string, env = {}) =>
+			async (name: string, ...options: string[]) => {
+				const ALLURE_DIR = path.join(folder, name);
+				const { output } = await runReported([...options], { env: { ALLURE_DIR, ...env } });
+				expect(output).toContain("Test Files");
+				return readdirSync(ALLURE_DIR)
+					.filter((file) => file.endsWith("-result.json"))
+					.map((file) => JSON.parse(readFileSync(path.join(ALLURE_DIR, file), "utf8")))
+					.map(({ fullName, status, historyId }) => ({ fullName: fullName.replace("reports/", ""), status, historyId }))
+					.filter(({ fullName }) => fullName.startsWith(`same-${word}`))
+					.sort((one, two) => (`${one.fullName} ${one.status}` < `${two.fullName} ${two.status}` ? -1 : 1));
+			};
+
+		it("T-123: equal names in one scenario are told apart by their groups, then by their place", async () => {
+			const file = "reports/same-groups";
+			const run = runOf("groups");
+			const all = await run("groups", file);
+			expect(
+				all.map(({ fullName, status }) => `${fullName.replace("same-groups.test.ts: Users: ", "")} ${status}`)
+			).toEqual([
+				"Admin > Get user failed",
+				"Get user passed",
+				"Guest > Get user passed",
+				"Outer > Inner > Pay failed",
+				"Outer > Inner > Pay passed",
+			]);
+			expect(new Set(all.map(({ historyId }) => historyId)).size).toBe(5);
+
+			// Now the first of the equal ones ends last
+			expect(await runOf("groups", { CONCURRENT: "1" })("groups-2", file)).toEqual(all);
+			const more = await runOf("groups", { MORE: "1" })("groups-more", file);
+			expect(more.filter(({ fullName }) => !fullName.includes("New"))).toEqual(all);
+			for (const seed of [1, 2, 3]) {
+				const options = ["--sequence.shuffle.tests", `--sequence.seed=${seed}`];
+				expect(await run(`groups-seed-${seed}`, file, ...options)).toEqual(all);
+			}
+			expect(await run("groups-guest", file, "-t", "Guest")).toEqual([all[2]]);
+			// The second one alone
+			const line = lineOf(`${file}.test.ts`, 's.work("second")');
+			expect(await run("groups-line", `${file}.test.ts:${line}`)).toEqual([all[4]]);
+		});
+
+		it("T-121: equal titles in one file are two tests, with the same ids also behind a filter", async () => {
+			const run = runOf("titles");
+			const all = await run("titles", "reports/same-titles");
+			expect(all.map(({ fullName, status }) => `${fullName} ${status}`)).toEqual([
+				"same-titles.test.ts#2: Shop: Order passed",
+				"same-titles.test.ts#2: Twice: Pay passed",
+				"same-titles.test.ts#2: Twice: Pay v2 passed",
+				"same-titles.test.ts: Shop: Order failed",
+				"same-titles.test.ts: Twice: Pay failed",
+				"same-titles.test.ts: Twice: Pay v1 passed",
+				"same-titles.test.ts: v1 > Users: Get user failed",
+				"same-titles.test.ts: v2 > Users: Get user passed",
+			]);
+			expect(new Set(all.map(({ historyId }) => historyId)).size).toBe(8);
+
+			// Only scenarios with the number 2, and their first namesakes do not run
+			const [shop, second] = [
+				await run("shop", "reports/same-titles", "-t", "Shop v2"),
+				await run("v2", "-t", "Pay v2"),
+			];
+			expect(shop).toEqual([all[0]]);
+			expect(second).toEqual([all[2]]);
+			const others = ["reports/same-names", "reports/same-titles", "--sequence.shuffle", "--no-file-parallelism"];
+			expect(await run("others", ...others)).toEqual(all);
 		});
 
 		it("T-115: the same file in two projects is two tests", async () => {
@@ -268,12 +339,16 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 		expect(errorsOf("Groups")).toEqual(["onError Error not cleaned", "onError Error no rows"]);
 		expect(errorsOf("No text")).toEqual(["onError Error Error without a message"]);
 		expect(errorsOf("Two errors")).toEqual([
-			'onError TesturioError Server "two errors server" did not stop cleanly: still in use.',
 			"onError Error in use",
+			'onError TesturioError Server "two errors server" did not stop cleanly: still in use.',
 		]);
-		expect(run.story("Inner")).toEqual(["onStart Inner", "onError Error no server", "onComplete Inner"]);
+		expect(run.story("Around > Inner")).toEqual([
+			"onStart Around > Inner",
+			"onError Error no server",
+			"onComplete Around > Inner",
+		]);
 		expect(run.of("onComplete").map(({ name, passed }) => `${name} ${passed}`)).toEqual(
-			["Before all", "Groups", "No text", "Two errors", "Inner"].map((name) => `${name} false`)
+			["Before all", "Groups", "No text", "Two errors", "Around > Inner"].map((name) => `${name} false`)
 		);
 	});
 
@@ -289,5 +364,40 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 		]);
 		expect(results[2].error).toBeUndefined();
 		expect(results[2].failure).toBeUndefined();
+	});
+
+	it.each(["stack", "list", "parallel"])("T-120: components stop when a hook of the user fails (%s)", async (order) => {
+		const run = await runVitest(["broken-hooks", `--sequence.hooks=${order}`], { env: { HOOK_FILE: "1" } });
+		const of = (word: string) => run.only(word).map((event) => event.slice(word.length));
+		expect(of("start").length).toBeGreaterThan(14);
+		expect(of("stop").sort()).toEqual(of("start").sort());
+	});
+
+	it("T-120: the error of the user comes first, and the order of the hooks stays", async () => {
+		const run = await runReported(["broken-hooks"]);
+		const errorsOf = (name: string) =>
+			run
+				.story(`${name} > after`)
+				.filter((line) => line.startsWith("onError"))
+				.map((line) => (line.includes("still in use") ? "stop" : line.replace("onError Error ", "")));
+
+		expect(errorsOf("beforeAll")).toEqual(["beforeAll is broken", "stop"]);
+		expect(errorsOf("afterAll")).toEqual(["afterAll is broken", "stop"]);
+		expect(errorsOf("both")).toEqual(["beforeAll is broken", "afterAll is broken", "stop"]);
+		expect(errorsOf("aroundAll")).toEqual(["aroundAll is broken", "stop"]);
+		expect(errorsOf("beforeEach")).toEqual(["stop"]);
+		const textOf = (scenario: string) => run.of("onComplete").find(({ name }) => name === scenario)?.error;
+		expect(textOf("afterAll > after")).toMatch(/^afterAll is broken\n.*still in use/);
+		// The first one is why the others may have happened
+		expect(textOf("no start")).toMatch(/port is busy[\s\S]*\nafterAll is broken$/);
+		const failed = run
+			.of("onTestCaseComplete")
+			.filter(({ status, scenario }) => status !== "passed" && scenario?.name !== "no start");
+		expect(failed.map(({ error }) => error)).toEqual([
+			...Array(2).fill("beforeEach is broken"),
+			...Array(2).fill("afterEach is broken"),
+		]);
+		expect(run.output).toMatch(/afterAll is broken[\s\S]*Server "afterAll-after server" did not stop cleanly/);
+		expect(run.only("order", "stop").slice(-3)).toEqual(["order first", "stop order", "order last"]);
 	});
 });

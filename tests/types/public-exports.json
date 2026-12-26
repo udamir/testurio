@@ -27,18 +27,22 @@
 		"types": [
 			"ConsumerJoinTimeoutDetails",
 			"KafkaAdapterConfig",
+			"KafkaBatchMessage",
 			"KafkaClientOptions",
 			"KafkaConsumerOptions",
 			"KafkaConsumerRetryOptions",
 			"KafkaLogEntry",
 			"KafkaLogLevel",
+			"KafkaMessage",
 			"KafkaMessageMetadata",
 			"KafkaPartitionerArgs",
 			"KafkaProducerOptions",
+			"KafkaPublishOptions",
 			"KafkaRetryOptions",
 			"KafkaSaslMechanism",
 			"KafkaSaslOptions",
-			"KafkaSubscribeParams"
+			"KafkaSubscribeParams",
+			"KafkaTopicParams"
 		]
 	},
 	"@testurio/adapter-mongo": {
@@ -84,9 +88,22 @@
 		],
 		"types": [
 			"RabbitMQAdapterConfig",
+			"RabbitMQAdapterConstructor",
+			"RabbitMQAnyConfig",
 			"RabbitMQBatchMessage",
+			"RabbitMQConnectionConfig",
+			"RabbitMQDeath",
+			"RabbitMQExchangeConfig",
+			"RabbitMQExchangeType",
+			"RabbitMQHeaderValue",
+			"RabbitMQHeaders",
+			"RabbitMQMessage",
 			"RabbitMQMessageMetadata",
-			"RabbitMQPublishOptions"
+			"RabbitMQMode",
+			"RabbitMQPatterns",
+			"RabbitMQPublishOptions",
+			"RabbitMQQueueConfig",
+			"RabbitMQTopicConfig"
 		]
 	},
 	"@testurio/adapter-redis": {
@@ -104,8 +121,16 @@
 		"types": [
 			"Redis",
 			"RedisAdapterConfig",
+			"RedisEnvelopeBatchMessage",
+			"RedisEnvelopeMessage",
 			"RedisPubSubAdapterConfig",
-			"RedisPubSubMessageMetadata"
+			"RedisPubSubAddress",
+			"RedisPubSubBatchMessage",
+			"RedisPubSubCheckedConfig",
+			"RedisPubSubMessage",
+			"RedisPubSubMessageMetadata",
+			"RedisPubSubPublishOptions",
+			"RedisPubSubSettings"
 		]
 	},
 	"@testurio/cli": {
@@ -183,7 +208,9 @@
 			"toRequestResult"
 		],
 		"types": [
+			"AdapterTypeNeeded",
 			"Address",
+			"AnySubscriberAdapter",
 			"ArrayExpectation",
 			"AssertPredicate",
 			"AssertionFailedOptions",
@@ -218,6 +245,8 @@
 			"ExpectAssertionErrorParams",
 			"Expectation",
 			"FailedAnswer",
+			"HookMessage",
+			"HookName",
 			"HttpHeaders",
 			"HttpOperations",
 			"HttpProtocolOptions",
@@ -242,12 +271,13 @@
 			"JsonCodecOptions",
 			"KeptAsyncClientOptions",
 			"Lifetime",
+			"MQAdapters",
+			"MQPatterns",
 			"MQSchemaInput",
 			"MQValidationOptions",
 			"Message",
 			"MessageDirection",
 			"MessageMatcher",
-			"MessageOf",
 			"NegatedExpectation",
 			"NumericExpectation",
 			"ObjectExpectation",
@@ -257,6 +287,7 @@
 			"ProxyTarget",
 			"PublishOptions",
 			"PublishResult",
+			"PublisherConstructor",
 			"PublisherOptions",
 			"PublisherStepBuilder",
 			"QueueMessage",
@@ -276,6 +307,7 @@
 			"StepMetadata",
 			"StepType",
 			"StringExpectation",
+			"SubscriberConstructor",
 			"SubscriberHookBuilder",
 			"SubscriberOptions",
 			"SubscriberStepBuilder",
@@ -312,6 +344,8 @@
 			"TopicSchemas",
 			"Topics",
 			"UnknownFields",
+			"UnknownPublisherAdapter",
+			"UnknownSubscriberAdapter",
 			"Unsubscribe",
 			"ValueOrFactory",
 			"WarningCode",

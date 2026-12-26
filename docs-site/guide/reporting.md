@@ -24,7 +24,7 @@ await scenario.run(tc);
 
 | Reporter | Description |
 |---|---|
-| `ConsoleReporter({ verbose })` | Prints the test cases and the errors, with `verbose` also the steps. `useConsoleReporter()` adds one |
+| `ConsoleReporter({ verbose })` | Prints the test cases and the errors, with `verbose` also the steps. For scripts without a test runner: with Vitest use [`TesturioReporter`](/guide/test-runner#reports). `NO_COLOR` and `FORCE_COLOR` count. `useConsoleReporter()` adds one |
 | `JsonReporter({ prettyPrint })` | Prints the result as JSON. `getOutput()` returns the text. `prettyPrint` is `true` by default |
 | `SilentReporter()` | Prints nothing and keeps the results: `getResults()`, `getLastResult()` |
 | `CompositeReporter([a, b])` | Passes every event to several reporters |

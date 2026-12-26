@@ -60,6 +60,9 @@ interface Report {
 	}>;
 }
 
+/** Not that of the root: see package-vitest.mts */
+export const VITEST = path.join(ROOT, "packages/vitest/node_modules/vitest/vitest.mjs");
+
 /** Variables that tell a Vitest that it is a part of this one */
 const INHERITED = /^(VITEST|TEST$|VITE_|NODE_ENV$|NODE_OPTIONS$|CI$|GITHUB_|TINYPOOL)/;
 
@@ -71,7 +74,7 @@ export function cleanEnv(): NodeJS.ProcessEnv {
  * With `--coverage` Node writes that of the child processes too. It needs the built packages, because Vite changes the
  * places of the sources.
  */
-const COVERAGE: NodeJS.ProcessEnv = process.env.NODE_V8_COVERAGE
+export const COVERAGE: NodeJS.ProcessEnv = process.env.NODE_V8_COVERAGE
 	? {
 			TESTURIO_DIST: "1",
 			NODE_OPTIONS: `--import=${pathToFileURL(path.join(import.meta.dirname, "coverage-at-exit.mjs")).href}`,
@@ -148,9 +151,9 @@ async function runOnce(args: string[], options: RunOptions = {}): Promise<Vitest
 	};
 }
 
-/** For Node: Vitest itself. Not that of the root: see package-vitest.mts */
+/** For Node: Vitest itself */
 export function vitestArguments(args: readonly string[]): string[] {
-	return [path.join(ROOT, "packages/vitest/node_modules/vitest/vitest.mjs"), ...args];
+	return [VITEST, ...args];
 }
 
 /** The command loads the built packages, and the tests must have the same */

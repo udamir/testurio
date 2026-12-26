@@ -35,13 +35,13 @@ describe('Users', () => {
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `components` | `Component[]` | `[]` | Started before the first test, stopped after the last |
-| `name` | `string` | Name of the `describe()` or file | For reports and errors |
+| `name` | `string` | Names of the `describe()` calls around it, `v1 > Users`, or of the file | For reports and errors |
 | `concurrent` | `boolean` | `false` | Test cases and groups run at the same time |
 | `init` | `(t) => void` | - | Steps before all test cases, like `scenario.init()` |
 | `stop` | `(t) => void` | - | Steps after all test cases, like `scenario.stop()` |
 | `timeout`, `stopTimeout`, `failOnWarnings`, `description`, `metadata` | | | As in [`scenario()`](/api/core) |
 
-When the start fails, each test of the scenario fails with its reason. When `stop` or the stop of a component fails, the `describe()` fails and its tests stay passed.
+When the start fails, each test of the scenario fails with its reason. When `stop` or the stop of a component fails, the `describe()` fails and its tests stay passed. The components stop also when one of your hooks fails; its error is shown first.
 
 ### test(name, declare, metadata?)
 
@@ -105,6 +105,7 @@ export default defineConfig({
 |---|---|---|---|
 | `verbose` | `boolean` | `false` | Print the steps of all tests, and one line for each payload |
 | `reporters` | `TestReporter[]` | `[]` | [Reporters of testurio](/guide/reporting). Each is one object for all test files |
+| `view` | `'auto' \| 'live' \| 'plain'` | `'auto'` | Whether the terminal shows the [running test cases](/guide/test-runner#live-view). `'auto'`: in a terminal, but not in CI |
 
 - `new TesturioReporter()` checks its options when it compiles. With the name in a list, `["@testurio/vitest/reporter", { verbose: true }]`, a wrong option is found only at the start: Vitest accepts any object there.
 - The reporters get a test case when Vitest has its final result: after its retries, and with errors of `afterEach()`. Skipped tests are not reported.

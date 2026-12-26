@@ -74,7 +74,7 @@ const publisher = new Publisher<Topics>('pub', { adapter, codec });
 const subscriber = new Subscriber<Topics>('sub', { adapter, codec });
 ```
 
-The same works with `RabbitMQAdapter`. See [ProtobufCodec](/advanced/protobuf-codec).
+The same works with `RabbitMQAdapter` and `RedisPubSubAdapter`. For Avro see [Message Queues](/examples/message-queues#avro-with-a-schema-registry). See also [ProtobufCodec](/advanced/protobuf-codec).
 
 ## Dates in JSON
 

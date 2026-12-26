@@ -4,7 +4,6 @@
 
 - The start of a component has no limit of its own. The connection timeout of its protocol or adapter applies, for example `connectionTimeoutMillis` of PostgreSQL. A step or a stop that hangs is ended by `timeout` and `stopTimeout` of the [scenario](/guide/test-lifecycle#time-limits).
 - A proxy with a function as `targetAddress` that leads back to itself is not found before the start. Such a ring ends with the timeout of the test case.
-- A topic of a message queue is a string of your topic type. Patterns are resolved by the broker, see [RabbitMQ](/api/adapter-rabbitmq) and [Redis](/api/adapter-redis).
 
 ## Vitest
 
@@ -43,6 +42,30 @@ With [`@testurio/vitest`](/guide/test-runner):
 
 - `z.number()` refuses `NaN` and `Infinity`. A `double` or `float` of a `.proto` file with such a value fails the validation. Switch it off for the component with `validation`, or change the generated schema.
 
-## Kafka
+## Message Queues
 
+- No step checks that nothing was published, or exactly N messages. See [Nothing Was Published](/examples/message-queues#nothing-was-published) for a way that works.
+- `Publisher` and `Subscriber` have no `lifetime`.
+- Bytes that the codec cannot decode fail the test case with `ERR_DECODE`, but a wait step for this topic still waits until its limit.
+- Topics, queues and exchanges that a test has created stay on the broker, except queues that are [deleted with their last consumer](/api/adapter-rabbitmq#without-an-exchange). Old messages in a queue reach the next test.
+
+### Kafka
+
+- There are no patterns for topics. Name them with `waitMessageFrom([...])`.
 - With a shared `groupId` each message reaches only one of the subscribers, and which one is not defined. Leave `groupId` out unless the test is about consumer groups.
+- With the default settings of Apache Kafka each test case waits 3 s for its consumer group, see [Kafka Broker for Tests](/guides/kafka-test-broker).
+- Apache Kafka refuses every message without a `key` in a compacted topic: `ERR_PUBLISH` with `This record has failed the validation on broker and hence be rejected`. Redpanda accepts it.
+- Headers and keys arrive as texts. Bytes are read as UTF-8, and the values of a header that is there twice are joined with a comma.
+
+### RabbitMQ
+
+- Hooks look at the routing key of a message. One that reached the queue only through the header `CC` or `BCC` gets no hook, and the test case has the warning `WARN_UNEXPECTED_MESSAGE`. Subscribe to its routing key, or to `#`.
+- All headers of a message together have to fit into one frame, 128 kB with the default settings of the broker. With more the broker closes the connection, and later messages of the `Publisher` fail too.
+- An exchange that exists has to have the same type and the same `durable`. One with other settings, such as `autoDelete`, cannot be used.
+- Bytes inside a list or table of `message.headers` are the JSON text of a `Buffer`. `metadata.properties.headers` has the bytes.
+- A test cannot reject a message on purpose without failing. Requeue is not possible.
+- `amqps://` with an IP address needs `socketOptions: { servername }`.
+
+### Redis Pub/Sub
+
+- Messages that are published while a connection is down are lost. Redis does not keep them.

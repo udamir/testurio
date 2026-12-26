@@ -5,19 +5,79 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { ChannelModel, ConfirmChannel } from "amqplib";
+import type { ChannelModel, ConfirmChannel, Options } from "amqplib";
 import type { Codec, IMQPublisherAdapter, PublishResult } from "testurio";
-import { createError, driverText, patience, withLimit } from "testurio/internal";
+import {
+	checkBatch,
+	checkPublishOptions,
+	checkText,
+	createError,
+	describeEntries,
+	driverText,
+	givenHeaders,
+	headersOf,
+	invalidOption,
+	isSecretField,
+	MAX_DURATION,
+	type OptionCheck,
+	type OptionRules,
+	patience,
+	wholeNumber,
+	withLimit,
+} from "testurio/internal";
 import { endOf } from "./rabbitmq.connection";
 import { KEY_HEADER, type RabbitMQBatchMessage, type RabbitMQPublishOptions } from "./rabbitmq.types";
 
 /** How long the broker may take to confirm a message (ms) */
 const CONFIRM_LIMIT = 10_000;
 
+const ADAPTER = "RabbitMQAdapter";
+/** AMQP writes the length of a property, a routing key and the name of a header into one byte */
+const MAX_BYTES = 255;
+/** AMQP has no smaller number for a header. Large ones become a double. */
+const MIN_NUMBER = -(2 ** 63);
+
+const isLong = (text: string) => Buffer.byteLength(text) > MAX_BYTES;
+
+const checkShortText: OptionCheck = (owner, path, value) => {
+	checkText(owner, path, value);
+	if (isLong(String(value))) throw invalidOption(owner, path, `a text of at most ${MAX_BYTES} bytes`, value);
+};
+
+const checkHeaderValues = headersOf("string", "number", "boolean");
+const checkHeaders: OptionCheck = (owner, path, headers) => {
+	checkHeaderValues(owner, path, headers);
+	const given: object = Object(headers);
+	for (const [name, value] of Object.entries(given)) {
+		if (isLong(name)) {
+			throw invalidOption(owner, `${path}.${name.slice(0, 20)}...`, `a name of at most ${MAX_BYTES} bytes`, name);
+		}
+		if (typeof value === "number" && value < MIN_NUMBER) {
+			const shown = isSecretField(given, name) ? "***" : value;
+			throw invalidOption(owner, `${path}.${name}`, "a number not below -2^63", shown);
+		}
+	}
+};
+
+const RULES: OptionRules = {
+	key: checkText,
+	headers: checkHeaders,
+	routingKey: checkShortText,
+	contentType: checkShortText,
+	contentEncoding: checkShortText,
+	correlationId: checkShortText,
+	replyTo: checkShortText,
+	expiration: wholeNumber(MAX_DURATION, "milliseconds"),
+	messageId: checkShortText,
+	type: checkShortText,
+	appId: checkShortText,
+	priority: wholeNumber(255),
+};
+
 interface EncodedMessage {
 	routingKey: string;
 	content: Buffer;
-	headers: Record<string, string>;
+	properties: Options.Publish & { messageId: string };
 }
 
 interface OpenChannel {
@@ -26,6 +86,8 @@ interface OpenChannel {
 	returned: Set<string>;
 	/** Why the broker has closed the channel */
 	refusal?: Error;
+	/** Later messages get a new channel. What was sent before is still confirmed on this one. */
+	giveUp: () => void;
 }
 
 /**
@@ -85,7 +147,7 @@ export class RabbitMQPublisherAdapter implements IMQPublisherAdapter<RabbitMQPub
 	private async createChannel(onEnd: () => void): Promise<OpenChannel> {
 		try {
 			const channel = await this.connection.createConfirmChannel();
-			const open: OpenChannel = { channel, returned: new Set() };
+			const open: OpenChannel = { channel, returned: new Set(), giveUp: onEnd };
 			channel.on("error", (error: Error) => {
 				open.refusal = error;
 			});
@@ -106,22 +168,24 @@ export class RabbitMQPublisherAdapter implements IMQPublisherAdapter<RabbitMQPub
 	}
 
 	async publish<T = unknown>(topic: string, payload: T, options?: RabbitMQPublishOptions): Promise<PublishResult> {
+		checkPublishOptions(ADAPTER, options, RULES);
 		const isRouted = await this.send(await this.encode(topic, payload, options));
 		// The broker does not tell how many queues got it
 		return isRouted ? {} : { receivers: 0 };
 	}
 
 	async publishBatch<T = unknown>(topic: string, messages: RabbitMQBatchMessage<T>[]): Promise<PublishResult> {
+		checkBatch(ADAPTER, messages, RULES);
 		// None is sent when one of them cannot be encoded
 		const encoded = await Promise.all(messages.map(({ payload, ...options }) => this.encode(topic, payload, options)));
 		const outcomes = await Promise.allSettled(encoded.map((message) => this.send(message)));
 		const failed = [...outcomes.entries()].flatMap(([index, outcome]) =>
-			outcome.status === "rejected" ? [{ number: String(index + 1), cause: outcome.reason }] : []
+			outcome.status === "rejected" ? [{ index, cause: outcome.reason }] : []
 		);
 		if (failed.length > 0) {
 			const [{ cause }] = failed;
-			const numbers = new Intl.ListFormat("en").format(failed.map(({ number }) => number));
-			const entries = ` (${failed.length === 1 ? "entry" : "entries"} ${numbers} of ${messages.length})`;
+			const indexes = failed.map(({ index }) => index);
+			const entries = describeEntries(indexes, messages.length);
 			throw createError("ERR_PUBLISH", { topic, reason: driverText(cause), entries }, { cause });
 		}
 		const isRouted = outcomes.some((outcome) => outcome.status === "fulfilled" && outcome.value);
@@ -131,12 +195,25 @@ export class RabbitMQPublisherAdapter implements IMQPublisherAdapter<RabbitMQPub
 	private async encode(
 		topic: string,
 		payload: unknown,
-		{ key, headers, routingKey = topic }: RabbitMQPublishOptions = {}
+		{ key, headers, routingKey = topic, messageId = randomUUID(), ...properties }: RabbitMQPublishOptions = {}
 	): Promise<EncodedMessage> {
+		if (isLong(routingKey)) {
+			const reason = `the name has ${Buffer.byteLength(routingKey)} bytes, RabbitMQ allows ${MAX_BYTES}`;
+			throw createError("ERR_PUBLISH", { topic, reason });
+		}
 		return {
 			routingKey,
 			content: Buffer.from(await this.codec.encode(payload, routingKey)),
-			headers: { ...headers, ...(key !== undefined && { [KEY_HEADER]: key }) },
+			properties: {
+				...properties,
+				headers: { ...givenHeaders(headers), ...(key !== undefined && { [KEY_HEADER]: key }) },
+				messageId,
+				// The broker sends it back when no queue gets it, before it confirms it
+				mandatory: true,
+				persistent: true,
+				// AMQP counts in seconds
+				timestamp: Math.floor(Date.now() / 1000),
+			},
 		};
 	}
 
@@ -146,32 +223,32 @@ export class RabbitMQPublisherAdapter implements IMQPublisherAdapter<RabbitMQPub
 		return withLimit(this.sendAndConfirm(message), patience(CONFIRM_LIMIT), late);
 	}
 
-	private async sendAndConfirm({ routingKey, content, headers }: EncodedMessage): Promise<boolean> {
+	private async sendAndConfirm({ routingKey, content, properties }: EncodedMessage): Promise<boolean> {
 		if (this.isClosed) throw new Error("the publisher is closed");
 		if (this.lost) throw this.lost;
-		const open = await this.openChannel();
+		const opening = this.openChannel();
+		const open = await opening;
+		// Another message has given it up in the meantime
+		if (this.opening !== opening) return this.sendAndConfirm({ routingKey, content, properties });
 
-		const messageId = randomUUID();
-		const properties = {
-			headers,
-			messageId,
-			// The broker sends it back when no queue gets it, before it confirms it
-			mandatory: true,
-			persistent: true,
-			timestamp: Date.now(),
-		};
 		try {
 			await new Promise<void>((resolve, reject) => {
-				open.channel.publish(this.exchange, routingKey, content, properties, (error) =>
-					error ? reject(error) : resolve()
-				);
+				try {
+					open.channel.publish(this.exchange, routingKey, content, properties, (error) =>
+						error ? reject(error) : resolve()
+					);
+				} catch (error) {
+					// amqplib waits for a confirmation already, and would give it that of the next message
+					open.giveUp();
+					throw error;
+				}
 			});
-			return !open.returned.has(messageId);
+			return !open.returned.has(properties.messageId);
 		} catch (error) {
 			// amqplib only says "channel closed"
 			throw this.lost ?? open.refusal ?? error;
 		} finally {
-			open.returned.delete(messageId);
+			open.returned.delete(properties.messageId);
 		}
 	}
 

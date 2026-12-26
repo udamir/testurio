@@ -378,10 +378,30 @@ const publisher = new Publisher<OrderTopics>('order-pub', { adapter: kafka });
 
 | Step | Description |
 |---|---|
-| `publish(topic, data, options?)` | Publish a message. `data` may be a function |
-| `publishBatch(topic, messages)` | Publish several messages |
+| `publish(topic, data, options?)` | Publish a message. `data` and `options` may be functions |
+| `publishBatch(topic, messages)` | Publish several messages. `messages` are entries `{ payload, ...options }`, or a function that returns them |
 
-`options` are `key`, `headers` and what the adapter adds.
+```typescript
+const publishes = testCase('publishes orders', (test) => {
+  const pub = test.use(publisher);
+
+  pub.publish('order-created', { orderId: 'ORD-1', total: 10 }, { key: 'ORD-1' });
+  pub.publishBatch('order-created', [
+    { payload: { orderId: 'ORD-2', total: 20 }, key: 'ORD-2' },
+    { payload: { orderId: 'ORD-3', total: 30 }, key: 'ORD-3' },
+  ]);
+});
+```
+
+The options depend on the adapter:
+
+| Adapter | Options |
+|---|---|
+| [Kafka](/api/adapter-kafka#publish-options) | `key`, `headers`, `partition`, `timestamp` |
+| [RabbitMQ](/api/adapter-rabbitmq#publish-options) | `routingKey`, `headers`, `key`, `correlationId`, `replyTo`, `contentType`, `expiration` and more |
+| [Redis Pub/Sub](/api/adapter-redis#keys-and-headers) | none, or `key` and `headers` with `envelope: true` |
+
+A wrong name does not compile. It is also checked when the step runs, for example for data from a file: the step fails with `ERR_INVALID_OPTION`, and nothing of the batch is sent. The payload `undefined` is refused.
 
 ## Subscriber
 
@@ -414,7 +434,50 @@ const order = testCase('order is published', (test) => {
 });
 ```
 
-A message is `{ topic, payload, key?, headers?, timestamp?, metadata? }`. Each test case has a subscription of its own. Hooks of a `Subscriber` belong in a test case, not in `init()` or `stop()`.
+A message has these fields:
+
+| Field | Description |
+|---|---|
+| `topic` | The topic that the message was published to, never a pattern |
+| `payload` | The decoded message |
+| `metadata` | What the broker tells about it, see [Kafka](/api/adapter-kafka#received-messages), [RabbitMQ](/api/adapter-rabbitmq#received-messages) and [Redis](/api/adapter-redis#received-messages) |
+| `key`, `headers` | When the message has them. On Redis only with `envelope: true` |
+| `timestamp` | In milliseconds, when the message has one. On Redis only with `envelope: true` |
+
+Each test case has a subscription of its own. Hooks of a `Subscriber` belong in a test case, not in `init()` or `stop()`.
+
+### Patterns
+
+RabbitMQ with a topic exchange and Redis with `usePatterns: true` can subscribe to patterns. How a pattern is written depends on the broker, see [RabbitMQ](/api/adapter-rabbitmq#topics) and [Redis](/api/adapter-redis#redispubsubadapter).
+
+```typescript
+import { RabbitMQAdapter } from '@testurio/adapter-rabbitmq';
+
+interface EventTopics {
+  'orders.created': { orderId: string };
+  'orders.shipped': { orderId: string; trackingId: string };
+}
+
+const rabbit = new RabbitMQAdapter({ url: 'amqp://localhost:5672', exchange: 'events' });
+const eventPub = new Publisher<EventTopics>('event-pub', { adapter: rabbit });
+const events = new Subscriber<EventTopics>('events', { adapter: rabbit });
+
+const patterns = testCase('order events', (test) => {
+  const sub = test.use(events);
+
+  sub.onMessage('orders.*').assert('has an order', (message) => message.payload.orderId !== '');
+  sub.onMessage('orders.shipped').assert('has a tracking id', (message) => message.payload.trackingId !== '');
+
+  test.use(eventPub).publish('orders.shipped', { orderId: 'ORD-1', trackingId: 'T-1' });
+  sub.waitMessage('orders.*').assert('is shipped', (message) => message.topic === 'orders.shipped');
+});
+```
+
+- Every `onMessage()` hook whose topic or pattern fits gets the message once, in any order of declaration. One wait step gets it as well.
+- With `autoSubscribe: false`, `subscribe('orders.*')` is enough for a hook for `orders.created`. When the test case has subscribed to `orders.created` itself, that subscription decides.
+- A hook for a pattern needs a subscription to the same pattern. `subscribe('orders.#')` does not serve a hook for `orders.*`.
+
+With a schema see [Schema Validation](/guide/schema-validation#patterns), for the types [Type Safety](/guide/type-safety#patterns).
 
 ## DataSource
 

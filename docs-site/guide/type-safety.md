@@ -183,13 +183,149 @@ const subscriber = new Subscriber<OrderTopics>('order-sub', { adapter: kafka });
 const order = testCase('order', (test) => {
   const pub = test.use(publisher);
 
-  pub.publish('order-created', { orderId: 'ORD-1', total: 99.99 });
+  pub.publish('order-created', { orderId: 'ORD-1', total: 99.99 }, { key: 'ORD-1' });
   // @ts-expect-error trackingNumber is missing
   pub.publish('order-shipped', { orderId: 'ORD-1' });
+  // @ts-expect-error no such option of Kafka
+  pub.publish('order-created', { orderId: 'ORD-1', total: 99.99 }, { routingKey: 'eu' });
 
-  test.use(subscriber).waitMessage('order-created').assert((message) => message.payload.total > 0);
+  test
+    .use(subscriber)
+    .waitMessage('order-created')
+    .assert((message) => message.payload.total > 0 && message.metadata.partition === 0);
 });
 ```
+
+Options, headers and `metadata` have the types of the adapter. A payload can be `null` only when the topic allows it: `users: { name: string } | null`.
+
+### Patterns
+
+A [pattern](/guide/components#patterns) needs no entry of its own. The message has one of the topics that match, and `message.topic` decides about the payload:
+
+```typescript
+import { RabbitMQAdapter } from '@testurio/adapter-rabbitmq';
+
+interface EventTopics {
+  'orders.created': { orderId: string };
+  'orders.shipped': { orderId: string; trackingId: string };
+  users: { name: string };
+}
+
+const rabbit = new RabbitMQAdapter({ url: 'amqp://localhost:5672', exchange: 'events' });
+const events = new Subscriber<EventTopics>('events', { adapter: rabbit });
+
+const anyOrder = testCase('any order event', (test) => {
+  test
+    .use(events)
+    .waitMessage('orders.*')
+    .assert((message) => {
+      if (message.topic === 'orders.shipped') return message.payload.trackingId !== '';
+      return message.payload.orderId !== '';
+    });
+
+  // @ts-expect-error no topic matches
+  test.use(events).waitMessage('ordres.*');
+  // @ts-expect-error Kafka has no patterns
+  test.use(subscriber).waitMessage('order-*');
+});
+```
+
+For topics with a variable part declare a family:
+
+```typescript
+interface TenantTopics {
+  [topic: `orders.${string}`]: { orderId: string };
+}
+
+const tenants = new Publisher<TenantTopics>('tenants', { adapter: rabbit });
+
+const forTenant = testCase('order of a tenant', (test) => {
+  test.use(tenants).publish('orders.eu', { orderId: 'ORD-1' });
+});
+```
+
+On a fanout or headers exchange every hook gets every message, so `message.topic` is a `string` and the payload is the one of any topic.
+
+### Types for Variables and Functions
+
+In a type of your own name the adapter as well. Without it no option compiles:
+
+```typescript
+import type { TestCaseBuilder } from 'testurio';
+
+function publishOrder(test: TestCaseBuilder, pub: Publisher<OrderTopics, KafkaAdapter>, orderId: string) {
+  test.use(pub).publish('order-created', { orderId, total: 10 }, { key: orderId });
+}
+```
+
+The same holds for `Subscriber<OrderTopics, KafkaAdapter>`, for `PublisherStepBuilder` and `SubscriberStepBuilder`, and for `class ShopPublisher extends Publisher<OrderTopics, KafkaAdapter>`. The type of a received message is `HookMessage<OrderTopics, KafkaAdapter, 'order-created'>`. A function for any topic takes a check of the whole message:
+
+```typescript
+import type { HookMessage } from 'testurio';
+
+function waitFor<K extends keyof OrderTopics>(
+  test: TestCaseBuilder,
+  topic: K,
+  check: (message: HookMessage<OrderTopics, KafkaAdapter, K>) => boolean
+) {
+  test.use(subscriber).waitMessage(topic).assert(check);
+}
+
+const withHelpers = testCase('order with helpers', (test) => {
+  publishOrder(test, publisher, 'ORD-2');
+  waitFor(test, 'order-created', (message) => message.payload.total === 10);
+});
+```
+
+RabbitMQ has a type for each kind of exchange, for example `RabbitMQAdapter<'topic'>`, and `RabbitMQAdapter<'queue'>` without one. Redis has `RedisPubSubAdapter<Envelope, Patterns>`, for example `RedisPubSubAdapter<false, true>` with `usePatterns: true`. Without these arguments a variable of the type `RabbitMQAdapter` or `RedisPubSubAdapter` has no patterns:
+
+```typescript
+import { RedisPubSubAdapter, type RedisPubSubSettings } from '@testurio/adapter-redis';
+import type { RabbitMQAdapterConfig } from '@testurio/adapter-rabbitmq';
+
+let redis: RedisPubSubAdapter<false, true>;
+redis = new RedisPubSubAdapter({ host: 'localhost', usePatterns: true });
+
+const topicRabbit = new RabbitMQAdapter<'topic'>({
+  url: 'amqp://localhost:5672',
+  exchange: process.env.EXCHANGE ?? 'events',
+});
+
+// Configs with fields of your own
+interface ShopRabbitConfig extends RabbitMQAdapterConfig {
+  team: string;
+}
+interface ShopRedisConfig extends RedisPubSubSettings<false, true> {
+  host: string;
+  usePatterns: true;
+}
+```
+
+An error with `AdapterTypeNeeded` says that the compiler does not know the adapter. This also happens when an ES module uses an adapter from a CommonJS file. Give the type: `new Publisher<OrderTopics, typeof adapter>(...)`.
+
+### Adapter Chosen at Run Time
+
+Give the type of the variable. Options and fields compile when all adapters have them:
+
+```typescript
+const adapter = process.env.BROKER === 'rabbit' ? rabbit : kafka;
+const anyBroker = new Publisher<OrderTopics, typeof adapter>('any-broker', { adapter });
+
+const onAnyBroker = testCase('order on any broker', (test) => {
+  test.use(anyBroker).publish('order-created', { orderId: 'ORD-1', total: 5 }, { key: 'ORD-1' });
+  // @ts-expect-error RabbitMQ has no partitions
+  test.use(anyBroker).publish('order-created', { orderId: 'ORD-1', total: 5 }, { partition: 1 });
+});
+```
+
+### What Only the Test Run Finds
+
+- A message for a pattern whose topic is not declared. The type shows a declared topic; only a [schema](/guide/schema-validation#patterns) checks the data.
+- An option that is `undefined`, such as `{ routingKey: properties.replyTo }` when the request has no `replyTo`. It counts as not given. `exactOptionalPropertyTypes` in the tsconfig finds it.
+- `.validate()` without an argument in a component without a schema.
+- An empty list of `brokers`, and a wrong URL.
+- `exchangeType` without `exchange` in a variable of the type `RabbitMQAdapterConfig`, and a missing `host` in one of the type `RedisPubSubAdapterConfig`.
+- On Redis a pattern with `?` next to `*` or `[ab]`: its payload can be the one of more topics than those that fit.
 
 ## Schemas
 

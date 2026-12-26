@@ -14,6 +14,7 @@ import { cancelOnSignal, ignoreSignals } from "./stop-signals";
 import { type ScenarioStart, type TryContext, TryReport } from "./try-report";
 import {
 	afterAll,
+	aroundAll,
 	commandSettings,
 	currentPosition,
 	currentTasks,
@@ -62,6 +63,7 @@ export class ScenarioSuite {
 	private startError?: Error;
 	/** Ends when the scenario has stopped */
 	private endOnSignal?: () => void;
+	private isStopped = false;
 	/** Errors outside of the test cases since the start, or since its end */
 	private readonly failures: ErrorMessage[] = [];
 	private readonly startInfo: ScenarioStart = { startTime: 0, errors: [] };
@@ -76,10 +78,15 @@ export class ScenarioSuite {
 			throw vitestError("ERR_SCENARIO_SUITE", { scenario: scenario.name, otherScenario });
 		}
 		homes.set(keyOf(this.home), scenario.name);
-		this.meta.testurio = { scenario: scenario.name };
+		this.meta.testurio = { scenario: scenario.name, pid: reporterSettings()?.steps ? process.pid : undefined };
 		ignoreSignals(stopKeptOfRun);
 		beforeTests(() => this.start());
 		afterAll(() => this.stop(), 0);
+		// Vitest leaves out the rest of the afterAll() hooks when one of the user fails, but not what is around them
+		aroundAll(async (runSuite) => {
+			await runSuite();
+			await this.stop();
+		}, 0);
 	}
 
 	/** Of the describe() or file: Vitest sends it to the reporter */
@@ -187,7 +194,10 @@ export class ScenarioSuite {
 		}
 	}
 
+	/** Only the first call does something */
 	private async stop(): Promise<void> {
+		if (this.isStopped) return;
+		this.isStopped = true;
 		const result = await this.session?.stop();
 		this.endOnSignal?.();
 		if (result) this.reportEnd(result);

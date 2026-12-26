@@ -20,7 +20,9 @@ const withKept = test
 		return true;
 	})
 	// biome-ignore lint/correctness/noEmptyPattern: as above
-	.extend("keptOfFile", { scope: "file" }, ({}, { onCleanup }) => {
+	.extend("keptOfFile", { scope: "file" }, async ({}, { onCleanup }) => {
+		// Vitest leaves out the cleanup of a file when an afterAll() of the user in it fails
+		for (const { message } of await stopKept("file")) process.stderr.write(`${message}\n`);
 		onCleanup(async () => throwAll(await stopKept("file")));
 		return true;
 	});

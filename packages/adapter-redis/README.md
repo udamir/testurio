@@ -85,13 +85,13 @@ import { RedisPubSubAdapter } from '@testurio/adapter-redis';
 const adapter = new RedisPubSubAdapter({
   host: 'localhost',   // Required
   port: 6379,
-  usePatterns: true,   // Topics of subscribers are patterns, such as orders.*
+  usePatterns: true,   // Subscribers can use patterns, such as orders.*
+  envelope: false,     // true: send the payload together with key, headers and time
   redisOptions: {},    // Other ioredis options. commandTimeout replaces the 10 s limit of publish()
 });
 
 interface Topics {
   'orders.created': { orderId: string };
-  'orders.*': { orderId: string };
 }
 
 const publisher = new Publisher<Topics>('pub', { adapter });
@@ -113,6 +113,10 @@ const tc = testCase('should announce the order', (test) => {
 
 const result = await scenario.run(tc);
 ```
+
+The message in Redis is the payload, here `{"orderId":"123"}`. For `key` and `headers` set `envelope: true`; then testurio has to be on both sides, or the other program has to [use the same form](https://udamir.github.io/testurio/api/adapter-redis).
+
+`message.topic` is the real channel. Patterns need no entry in the type of the topics.
 
 Redis gives a message only to those who are subscribed at that moment and does not keep it. It is lost while a subscriber reconnects.
 

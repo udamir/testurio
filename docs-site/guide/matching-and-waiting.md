@@ -64,6 +64,8 @@ Two mocks for the same route in one test case do not share the work: the first a
 
 A matcher is a synchronous function that gets the message and returns whether the hook wants it. An error inside a matcher counts as "no match" and fails the test case with `ERR_MATCHER_THREW`.
 
+It runs once, when the message arrives. That can be before the step begins, so compare with values that the test knows from the start. Compare with the answer of an earlier step in `.assert()`: the checks of a wait step run with the step.
+
 ```typescript
 const feed = new AsyncClient('feed', {
   protocol: new WebSocketProtocol<OrderFeed>(),

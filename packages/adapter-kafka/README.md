@@ -62,19 +62,24 @@ const secured = new KafkaAdapter({
 
 All options are in the [documentation](https://udamir.github.io/testurio/api/adapter-kafka).
 
-## Message Metadata
+## Keys, Headers and Partitions
 
 ```typescript
-import { getKafkaOffset, getKafkaPartition } from '@testurio/adapter-kafka';
-
-const metadata = testCase('reads the metadata', (test) => {
+const withKey = testCase('publishes with a key', (test) => {
+  test.use(publisher).publish('events', { type: 'user.created', userId: '123' }, {
+    key: '123',
+    headers: { source: 'test' },
+    partition: 0,
+  });
   test
     .use(subscriber)
     .waitMessage('events')
-    .assert('partition 0', (message) => getKafkaPartition(message.metadata) === 0)
-    .assert('has an offset', (message) => getKafkaOffset(message.metadata) !== undefined);
+    .assert('key', (message) => message.key === '123')
+    .assert('partition', (message) => message.metadata.partition === 0);
 });
 ```
+
+The payload `null` sends a tombstone. For this the topic needs `null` in its type.
 
 ## License
 

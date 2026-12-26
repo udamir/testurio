@@ -10,7 +10,7 @@
  * - Strict mode: Returns typed request/response from service definition
  */
 
-import type { IsSyncLooseMode, ProtocolService, SyncRequestOptions, WithStatus } from "../../protocols/base";
+import type { IsSyncLooseMode, IsUnknown, ProtocolService, SyncRequestOptions, WithStatus } from "../../protocols/base";
 
 /**
  * Extract protocol's raw request type (for loose mode fallback).
@@ -32,13 +32,8 @@ type ProtocolRawResponse<A> = A extends { $response: infer R } ? R : unknown;
 /**
  * A request with the options that every client takes. A field `timeout` of the service itself stays as it is.
  */
-type WithRequestOptions<T> = unknown extends T
-	? T
-	: T extends unknown
-		? "timeout" extends keyof T
-			? T
-			: SyncRequestOptions<T>
-		: never;
+type WithRequestOptions<T> =
+	IsUnknown<T> extends true ? T : T extends unknown ? ("timeout" extends keyof T ? T : SyncRequestOptions<T>) : never;
 
 /**
  * Extract request data type from protocol service definition.

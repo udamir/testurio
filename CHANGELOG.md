@@ -9,14 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`@testurio/vitest`:** each test case is a test of Vitest 5, with a filter, retries, flows and run buttons in VS Code.
 - **`testurio run`:** runs the tests with Vitest, cleans up on Ctrl+C and fails when no test has run.
-- **Reporter for Vitest:** `TesturioReporter` shows steps and warnings, and gives one `AllureReporter` the results of all test files; equal names in two files stay two tests.
+- **Reporter for Vitest:** `TesturioReporter` shows steps and warnings, and gives one `AllureReporter` the results of all test files; tests with equal names stay apart.
+- **Live view:** `TesturioReporter` shows the running test cases with their steps in the terminal; `view: "plain"` switches it off. `ConsoleReporter` respects `NO_COLOR`.
 - **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
 - **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
 - **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
 - **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.
-- **Secrets:** passwords and tokens inside a `Map`, `Set` or `Error` are hidden from reporters too.
+- **Secrets:** passwords and tokens inside a `Map`, `Set` or `Error` and inside bytes are hidden from reporters and error messages too; `JsonReporter` also hides those in objects of a class.
 - **Errors:** no colour codes in differences when `NO_COLOR` is set; on Windows, places are relative to the project under Vitest too.
 - **Reporter types:** typos in error codes, step types and `metadata` no longer compile; [declare the names](https://udamir.github.io/testurio/advanced/custom-reporter.html) of your own components.
+- **Breaking, message queues:** Redis Pub/Sub sends plain payloads and gives a message once when several patterns match, `message.topic` is always the real topic, and wrong topics and options do not compile; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).
+- **RabbitMQ and Kafka:** `publish()` takes options such as `correlationId`, `replyTo` and `partition`, also as a function; `null` is a tombstone on Kafka.
+- **RabbitMQ fixes:** each hook whose pattern matches gets the message, `x-death` and times are readable, and with `autoAck: false` a failed hook sends the message to the dead letter queue.
 
 ## [0.9.1] - 2026-12-26
 

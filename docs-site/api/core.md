@@ -240,4 +240,5 @@ Every error is a `TesturioError` with a stable `code`, `details` and, if there i
 | `stopKept(lifetime?)` | Stop the components that [keep running](/guide/kept-components). Resolves with their errors, a `TesturioError[]` |
 | `JsonCodec`, `defaultJsonCodec` | [JSON codec](/advanced/custom-codec) |
 | `ConsoleReporter`, `JsonReporter`, `SilentReporter`, `CompositeReporter` | [Reporters](/guide/reporting) |
+| `HookMessage`, `MQAdapters` | Types for [messages of a hook](/guide/type-safety#types-for-variables-and-functions) and for [own adapters](/advanced/custom-adapter#types) |
 | `BaseProtocol`, `BaseSyncProtocol`, `BaseAsyncProtocol`, `toRequestResult` | For [your own protocols](/advanced/custom-protocol) |

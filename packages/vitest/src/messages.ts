@@ -11,7 +11,7 @@ import type { TestArtifactBase } from "vitest";
 export interface TesturioSettings {
 	/** All test files that run in this project share one process, and no other project does the same */
 	oneProcess: boolean;
-	/** Send each step when it starts and when it ends */
+	/** Send the steps of a test while it runs */
 	steps: boolean;
 	/** Send the payloads with the steps of a result */
 	payloads: boolean;
@@ -43,6 +43,8 @@ export interface ErrorMessage {
 export interface ScenarioMeta {
 	/** Name of the scenario */
 	scenario: string;
+	/** The process that runs the file. Set on the describe() or file when the steps are sent */
+	pid?: number;
 	/** Set on the describe() or file when the scenario has stopped */
 	end?: ScenarioEnd;
 }
@@ -64,10 +66,10 @@ export type StepMessage = TestStepStart & Partial<Pick<TestStepResult, "status" 
 /** Of a running test. All steps of a try come before its result. */
 export interface StepArtifact extends TestArtifactBase {
 	type: "testurio:step";
-	phase: "start" | "end";
 	/** Number of the try, from 1 */
 	attempt: number;
-	step: StepMessage;
+	/** Those that have started or ended since the last message. A step without `status` runs */
+	steps: StepMessage[];
 }
 
 /** The end of a try */
@@ -104,8 +106,10 @@ declare module "vitest" {
  * A copy that can be sent to another process, without secrets. Bytes, dates, Map, Set and Error stay what they are,
  * objects of a class look as in JSON.
  */
-export function plainCopy<T>(value: T): T {
-	return plainValue(value) as T;
+export function plainCopy<T>(value: T): T;
+// Nothing can prove the first signature: the user declares fields of `metadata`, and toJSON() may give anything
+export function plainCopy(value: unknown): unknown {
+	return plainValue(value);
 }
 
 /** Texts of the warnings that the error does not show already, as it does with `failOnWarnings` */

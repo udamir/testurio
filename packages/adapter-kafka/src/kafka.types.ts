@@ -7,6 +7,7 @@
 
 import type { Socket } from "node:net";
 import type { ConnectionOptions } from "node:tls";
+import type { PublishOptions, QueueMessage } from "testurio";
 
 /** How often and how long a request is repeated */
 export interface KafkaRetryOptions {
@@ -142,6 +143,9 @@ export interface KafkaSubscribeParams {
 	fromBeginning?: boolean;
 }
 
+/** Parameters of `subscribe(topic, params)`. The consumer group is the same for all topics of the adapter. */
+export type KafkaTopicParams = Omit<KafkaSubscribeParams, "groupId">;
+
 /**
  * Kafka adapter configuration
  */
@@ -224,10 +228,33 @@ export interface KafkaAdapterConfig {
 }
 
 /**
+ * Options for publishing a message
+ */
+export interface KafkaPublishOptions extends PublishOptions {
+	/**
+	 * Partition of the message. It has to exist.
+	 * @default by the key, or by `createPartitioner` of `producerOptions`
+	 */
+	partition?: number;
+	/**
+	 * Time of the message in milliseconds
+	 * @default now
+	 */
+	timestamp?: number;
+}
+
+/**
+ * A message of `publishBatch()`. With `null` as its payload it is a tombstone, which deletes its key in a
+ * compacted topic.
+ */
+export interface KafkaBatchMessage<TPayload = unknown> extends KafkaPublishOptions {
+	payload: TPayload;
+}
+
+/**
  * Kafka message metadata
  *
- * Broker-specific metadata returned with received messages.
- * Use this interface to interpret QueueMessage.metadata.
+ * The field `metadata` of a received message.
  */
 export interface KafkaMessageMetadata {
 	/**
@@ -251,10 +278,20 @@ export interface KafkaMessageMetadata {
 	attributes?: number;
 }
 
+/** A received message. The payload `null` is a tombstone. */
+export interface KafkaMessage<TPayload = unknown> extends QueueMessage<KafkaMessageMetadata, TPayload> {
+	/** In milliseconds */
+	timestamp: number;
+	metadata: KafkaMessageMetadata;
+}
+
+/** A message is no metadata, its field `metadata` is */
+type NoMessage<M> = M extends { payload: unknown } ? never : unknown;
+
 /**
- * Type guard to check if metadata is Kafka metadata
+ * Type guard to check if metadata is Kafka metadata, for an adapter that is chosen at run time
  */
-export function isKafkaMetadata(metadata: unknown): metadata is KafkaMessageMetadata {
+export function isKafkaMetadata<M>(metadata: M & NoMessage<M>): metadata is M & NoMessage<M> & KafkaMessageMetadata {
 	return (
 		typeof metadata === "object" &&
 		metadata !== null &&
@@ -268,19 +305,13 @@ export function isKafkaMetadata(metadata: unknown): metadata is KafkaMessageMeta
 /**
  * Extract Kafka partition from message metadata
  */
-export function getKafkaPartition(metadata: unknown): number | undefined {
-	if (isKafkaMetadata(metadata)) {
-		return metadata.partition;
-	}
-	return undefined;
+export function getKafkaPartition(metadata: KafkaMessageMetadata): number {
+	return metadata.partition;
 }
 
 /**
  * Extract Kafka offset from message metadata
  */
-export function getKafkaOffset(metadata: unknown): string | undefined {
-	if (isKafkaMetadata(metadata)) {
-		return metadata.offset;
-	}
-	return undefined;
+export function getKafkaOffset(metadata: KafkaMessageMetadata): string {
+	return metadata.offset;
 }

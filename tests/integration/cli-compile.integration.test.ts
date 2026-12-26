@@ -59,7 +59,11 @@ describe("Compiled output", () => {
 	afterAll(() => output.remove());
 
 	it("T-CLI-10 knows every specification", () => {
-		const found = globSync("{fixtures,proto}/**/*.{yaml,yml,json,proto}", { cwd: TESTS_DIR });
+		// The folder "packages" has projects for the tests of the packages, with a package.json and a tsconfig.json.
+		const found = globSync("{fixtures,proto}/**/*.{yaml,yml,json,proto}", {
+			cwd: TESTS_DIR,
+			exclude: ["fixtures/packages/**"],
+		});
 		expect(found.sort()).toEqual([...SPECIFICATIONS, ...NOT_GENERATED].sort());
 	});
 

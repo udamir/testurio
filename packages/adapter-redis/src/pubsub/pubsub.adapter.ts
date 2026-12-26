@@ -11,7 +11,7 @@ import {
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	type IMQSubscriberAdapter,
-	type QueueMessage,
+	type PublishOptions,
 } from "testurio";
 import { checkBoolean, checkObject, checkOptions, createError } from "testurio/internal";
 import {
@@ -25,7 +25,28 @@ import {
 } from "../connection";
 import { RedisPubSubPublisherAdapter } from "./pubsub.publisher.adapter";
 import { RedisPubSubSubscriberAdapter } from "./pubsub.subscriber.adapter";
-import type { RedisPubSubAdapterConfig } from "./pubsub.types";
+import type {
+	RedisEnvelopeBatchMessage,
+	RedisEnvelopeMessage,
+	RedisPubSubAdapterConfig,
+	RedisPubSubBatchMessage,
+	RedisPubSubCheckedConfig,
+	RedisPubSubMessage,
+	RedisPubSubPublishOptions,
+} from "./pubsub.types";
+
+declare module "testurio" {
+	interface MQAdapters {
+		redis: RedisPubSubAdapter<false, false>;
+		"redis patterns": RedisPubSubAdapter<false, true>;
+		"redis envelope": RedisPubSubAdapter<true, false>;
+		"redis envelope patterns": RedisPubSubAdapter<true, true>;
+	}
+}
+
+type Message<E> = E extends true ? RedisEnvelopeMessage : RedisPubSubMessage;
+type Options<E> = E extends true ? PublishOptions : RedisPubSubPublishOptions;
+type BatchMessage<E> = E extends true ? RedisEnvelopeBatchMessage : RedisPubSubBatchMessage;
 
 /**
  * Redis Pub/Sub adapter for testurio MQ components.
@@ -53,8 +74,19 @@ import type { RedisPubSubAdapterConfig } from "./pubsub.types";
  * const patternSub = new Subscriber("sub", { adapter: patternAdapter });
  * // Subscribe to patterns via patternSub.onMessage("events:*")
  * ```
+ *
+ * The type parameters follow from the config. They are only needed for `extends RedisPubSubAdapter<true>`.
+ *
+ * @template E - The option `envelope`
+ * @template P - The option `usePatterns`
  */
-export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
+export class RedisPubSubAdapter<E extends boolean = false, P extends boolean = false>
+	implements IMQAdapter<Message<E>, Options<E>, BatchMessage<E>, undefined>
+{
+	/** For the compiler only */
+	declare readonly patterns?: P extends true ? "glob" : "none";
+	/** For the compiler only. The types of private fields are not in the package, and subclasses need this one. */
+	protected declare readonly _envelope?: E;
 	readonly type = "redis-pubsub";
 	private readonly config: RedisPubSubAdapterConfig;
 	/** Shared by all publishers */
@@ -63,13 +95,14 @@ export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 	private readonly clients = new Set<Redis>();
 	private closing?: Promise<void>;
 
-	constructor(config: RedisPubSubAdapterConfig) {
+	constructor(config: RedisPubSubCheckedConfig<E, P> | RedisPubSubAdapterConfig<E, P>) {
 		const { connectTimeout, commandTimeout, maxRetriesPerRequest, ...rules } = CONNECTION_RULES;
 		checkServerAddress("RedisPubSubAdapter", config, config?.redisOptions);
 		checkOptions("RedisPubSubAdapter", config, {
 			...rules,
 			redisOptions: checkObject,
 			usePatterns: checkBoolean,
+			envelope: checkBoolean,
 		});
 		this.config = config;
 	}
@@ -97,20 +130,23 @@ export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 		}
 	}
 
-	async createPublisher(codec: Codec = defaultJsonCodec): Promise<IMQPublisherAdapter> {
+	async createPublisher(codec: Codec = defaultJsonCodec): Promise<IMQPublisherAdapter<Options<E>, BatchMessage<E>>> {
 		let client: Redis;
 		try {
 			client = await this.publisherConnection();
 		} catch (cause) {
 			throw this.startError(cause);
 		}
-		const adapter = new RedisPubSubPublisherAdapter(client, codec);
+		const adapter = new RedisPubSubPublisherAdapter(client, codec, this.config.envelope);
 		await adapter.connect();
 		return adapter;
 	}
 
 	/** Each subscriber needs a connection of its own, which it closes itself */
-	async createSubscriber(codec: Codec = defaultJsonCodec): Promise<IMQSubscriberAdapter<QueueMessage>> {
+	createSubscriber(codec?: Codec): Promise<IMQSubscriberAdapter<Message<E>, undefined>>;
+	async createSubscriber(
+		codec: Codec = defaultJsonCodec
+	): Promise<IMQSubscriberAdapter<RedisEnvelopeMessage | RedisPubSubMessage, undefined>> {
 		let client: Redis;
 		try {
 			client = await this.connect();
@@ -118,7 +154,7 @@ export class RedisPubSubAdapter implements IMQAdapter<QueueMessage> {
 			const { address, reason } = this.startError(cause).details;
 			throw createError("ERR_SUBSCRIBE", { reason: `no connection to ${address}: ${reason}` }, { cause });
 		}
-		const adapter = new RedisPubSubSubscriberAdapter(client, codec, this.config.usePatterns ?? false);
+		const adapter = new RedisPubSubSubscriberAdapter(client, codec, this.config.usePatterns, this.config.envelope);
 		await adapter.connect();
 		return adapter;
 	}

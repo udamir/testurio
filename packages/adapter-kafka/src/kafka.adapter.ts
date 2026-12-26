@@ -11,15 +11,22 @@ import {
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	type IMQSubscriberAdapter,
-	type QueueMessage,
 } from "testurio";
 import { createError } from "testurio/internal";
 import { ConsumerGroup } from "./kafka.group";
 import { checkKafkaConfig } from "./kafka.options";
+import { checkedPartitioner } from "./kafka.partitioner";
 import { KafkaPublisherAdapter } from "./kafka.publisher.adapter";
 import { KafkaSubscriberAdapter } from "./kafka.subscriber.adapter";
 import { TopicCreation } from "./kafka.topics";
-import type { KafkaAdapterConfig, KafkaConsumerOptions, KafkaSubscribeParams } from "./kafka.types";
+import type {
+	KafkaAdapterConfig,
+	KafkaBatchMessage,
+	KafkaConsumerOptions,
+	KafkaMessage,
+	KafkaPublishOptions,
+	KafkaTopicParams,
+} from "./kafka.types";
 import { randomSuffix, textOf } from "./util";
 
 /** Shorter times of the Kafka client, see `testMode` */
@@ -57,7 +64,9 @@ const TEST_MODE_CONSUMER: KafkaConsumerOptions = {
  * });
  * ```
  */
-export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, KafkaSubscribeParams> {
+export class KafkaAdapter
+	implements IMQAdapter<KafkaMessage, KafkaPublishOptions, KafkaBatchMessage, KafkaTopicParams>
+{
 	readonly type = "kafka";
 	private readonly config: KafkaAdapterConfig;
 	private readonly publishers = new Set<KafkaPublisherAdapter>();
@@ -77,11 +86,14 @@ export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, 
 		if (groupId !== undefined) this.sharedGroup = new ConsumerGroup(groupId, false);
 	}
 
-	async createPublisher(codec: Codec = defaultJsonCodec): Promise<IMQPublisherAdapter> {
+	async createPublisher(
+		codec: Codec = defaultJsonCodec
+	): Promise<IMQPublisherAdapter<KafkaPublishOptions, KafkaBatchMessage>> {
 		await this.checkBroker("ERR_COMPONENT_START");
+		const { createPartitioner = Partitioners.DefaultPartitioner, ...options } = this.config.producerOptions ?? {};
 		const producer = this.createClient().producer({
-			createPartitioner: Partitioners.DefaultPartitioner,
-			...this.config.producerOptions,
+			...options,
+			createPartitioner: checkedPartitioner(createPartitioner),
 		});
 		const publisher = new KafkaPublisherAdapter(producer, codec, () => this.publishers.delete(publisher));
 		await publisher.connect();
@@ -95,7 +107,7 @@ export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, 
 	 */
 	async createSubscriber(
 		codec: Codec = defaultJsonCodec
-	): Promise<IMQSubscriberAdapter<QueueMessage, KafkaSubscribeParams>> {
+	): Promise<IMQSubscriberAdapter<KafkaMessage, KafkaTopicParams>> {
 		await this.checkBroker("ERR_SUBSCRIBE");
 		const { defaultSubscribeParams, testMode, groupJoinTimeoutMs } = this.config;
 		const group = this.sharedGroup ?? new ConsumerGroup(`testurio-${randomSuffix(8)}`, true);
@@ -219,6 +231,12 @@ export class KafkaAdapter implements IMQAdapter<QueueMessage, unknown, unknown, 
 		} finally {
 			await admin.disconnect().catch(() => {});
 		}
+	}
+}
+
+declare module "testurio" {
+	interface MQAdapters {
+		kafka: KafkaAdapter;
 	}
 }
 
