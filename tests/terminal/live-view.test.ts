@@ -2,7 +2,9 @@
  * The live view in a terminal: real runs of Vitest, and what the window shows meanwhile.
  */
 
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { configFile, newFolder, projectConfig } from "../helpers/command-files";
 import { TerminalRun } from "../helpers/run-in-terminal";
 import { runVitest } from "../helpers/run-vitest";
 
@@ -479,7 +481,9 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(Number(total), text).toBeGreaterThan(50);
 		// All of them, in their order, ten in a line
 		expect(text.match(/<\d+>/g)).toEqual(Array.from({ length: Number(total) }, (_, index) => `<${index + 1}>`));
-		expect(text).toContain("<21><22><23><24><25><26><27><28><29><30>\n");
+		// The line of the finished test may come in between
+		const own = text.replace(/ ✓ live\/slow\.test\.ts > Orders > Find an order .*\n/, "");
+		expect(own).toContain("<21><22><23><24><25><26><27><28><29><30>\n");
 		if (exitCode === 1) expect(text).toContain("the end of the process");
 		expect(text).not.toMatch(RUNNING);
 		expect(run.isCursorVisible).toBe(true);
@@ -534,5 +538,157 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		run.type("q");
 		await run.end();
 		expectClean(run, 0);
+	});
+});
+
+describe("live view of `testurio run`", { timeout: 60_000 }, () => {
+	afterEach(() => {
+		for (const run of runs.splice(0)) run.kill();
+	});
+
+	const STOPPING = "Stopping. Press Ctrl+C again to end at once.";
+	const WATCH = { watch: true, config: "live/watch.config.ts" };
+	const openRun = (args: string[], options: ConstructorParameters<typeof TerminalRun>[1] = {}) =>
+		start(args, { columns: 120, ...options, command: true });
+	const hasStep = (screen: string) => screen.includes("→ 3");
+
+	it("T-110, T-126: the running test case, and only lines that stay at the end", async () => {
+		const run = openRun(["live/slow"], { env: { PAUSE: "800" } });
+		const lines = lastPart(await run.until("a running step", (screen) => hasStep(screen) && isWhole(screen)));
+		expect(lines[0]).toMatch(/^ \S Orders > Pay an order {2}/);
+		expect(lines.at(-1)).toBe(" 1 of 2 done");
+		await run.end();
+		expectClean(run, 0);
+		for (const name of ["Find", "Pay"]) expect(count(run.text(), `✓ live/slow.test.ts > Orders > ${name}`)).toBe(1);
+		expect(count(run.text(), "Test Files  1 passed (1)")).toBe(1);
+	});
+
+	/** The reporters of vitest.config.ts. Those of Vitest in the list must not take the terminal */
+	const configured = (view: string) => `base.test.reporters = [new TesturioReporter({ view: "${view}" }), "default"];`;
+	const extended = (view: string) =>
+		`class Own extends TesturioReporter { constructor() { super({ view: "${view}" }); } }
+base.test.reporters = ["dot", new Own()];`;
+
+	interface Choice {
+		flag?: string;
+		/** `run.view` */
+		config?: string;
+		/** In vitest.config.ts */
+		reporter?: string;
+		env?: Record<string, string>;
+	}
+
+	it.each<[string, Choice, boolean]>([
+		["run.view: plain", { config: "plain" }, false],
+		["the flag wins over run.view", { flag: "live", config: "plain" }, true],
+		["--view auto wins over run.view", { flag: "auto", config: "plain" }, true],
+		["the option of a TesturioReporter", { reporter: configured("plain") }, false],
+		["run.view wins over the option of a TesturioReporter", { config: "live", reporter: configured("plain") }, true],
+		["the option of a class that extends TesturioReporter", { reporter: extended("plain") }, false],
+		["run.view wins over the option of the class", { config: "live", reporter: extended("plain") }, true],
+		["the flag wins over the option of the class", { flag: "plain", reporter: extended("live") }, false],
+		["CI", { env: { CI: "1" } }, false],
+		["--view live in CI", { flag: "live", env: { CI: "1" } }, true],
+	])("T-109: which value counts: %s", async (_, { flag, config, reporter, env }, isLive) => {
+		const args = ["live/slow", ...(flag ? ["--view", flag] : [])];
+		if (config) args.push("-c", configFile(`{ view: "${config}" }`));
+		const options = reporter ? { config: projectConfig(newFolder(), reporter) } : {};
+		const run = await openRun(args, { ...options, env: { PAUSE: "400", ...env } }).end();
+		expectClean(run, 0);
+		expect(RUNNING.test(run.output), run.text()).toBe(isLive);
+		expect(MOVES.test(run.output)).toBe(isLive);
+		expect(run.text()).not.toContain("remove ");
+		expect(count(run.text(), "✓ live/slow.test.ts > Orders > Pay an order")).toBe(1);
+	});
+
+	it("T-109: beside --reporter dot there is no live view", async () => {
+		const config = configFile('{ view: "live" }');
+		const run = await openRun(["live/slow", "--reporter", "dot", "-c", config], { env: { PAUSE: "400" } }).end();
+		expectClean(run, 0);
+		expect(run.output).not.toMatch(RUNNING);
+		expect(run.text()).not.toContain("live view");
+		expect(run.text()).toMatch(/Tests {2}2 passed/);
+	});
+
+	it.each([
+		["live", {}],
+		["plain", {}],
+		["live", WATCH],
+	])("T-115: after Ctrl+C each test case has one line: %s %j", async (view, options) => {
+		const files = ["live/slow", "live/components", "--parallel", "--view", view];
+		const run = openRun(files, { ...options, env: { PAUSE: "20000" } });
+		await run.until("the first line", (screen) => screen.includes("Find an order "));
+		// Both files wait in a step
+		await (view === "live" ? run.until("two steps", (screen) => count(screen, "→ 3") === 2) : delay(2000));
+		run.type("\u0003");
+		await run.end();
+		expectClean(run, 130);
+		for (const name of ["Find an order", "Pay an order", "Get user"]) expect(count(run.text(), `> ${name} `)).toBe(1);
+		expect(run.text()).toMatch(/Tests {2}1 passed \| 2 skipped \(3\)/);
+	});
+
+	it("T-115, T-126: Ctrl+C: the text stands above the live part, and the stop is visible", async () => {
+		const run = openRun(["live/components"], { env: { PAUSE: "20000", STOP: "1000" } });
+		await run.until("a running step", hasStep);
+		run.type("\u0003");
+		const screen = await run.until("a stop", (text) => text.includes("Slow  stopping components") && isWhole(text));
+		expect(screen.join("\n").trimEnd()).toMatch(
+			/\nStopping\. Press Ctrl\+C again to end at once\.\n[\s\S]*\n\n \S Slow {2}stopping components {2}[\d.]+m?s\n 1 of 1 done$/
+		);
+		await run.end();
+		expectClean(run, 130);
+		expect(count(run.text(), STOPPING)).toBe(1);
+		expect(run.text()).not.toMatch(/\^C|stopping components|of 1 done/);
+	});
+
+	it.each([
+		["", {}, STOPPING],
+		["in watch mode", WATCH, "Cancelling test run. Press CTRL+c again to exit forcefully."],
+	])("T-115: Ctrl+C while components start %s", async (_, options, text) => {
+		const run = openRun(["live/components"], options);
+		await run.until("a start", (screen) => screen.includes("Slow  starting components"));
+		run.type("\u0003");
+		const isBoth = (screen: string) => screen.indexOf("starting components") > screen.indexOf(text);
+		await run.until("the start below the text", (screen) => screen.includes(text) && isBoth(screen));
+		await run.until("the stop below the text", (screen) => screen.includes("Slow  stopping components"));
+		await run.end();
+		expectClean(run, 130);
+		expect(count(run.text(), text)).toBe(1);
+	});
+
+	it.each([
+		["", {}, STOPPING],
+		["in watch mode", WATCH, "Cancelling test run."],
+	])("T-115: a second Ctrl+C leaves a clean terminal %s", async (_, options, text) => {
+		const run = openRun(["live/components"], { ...options, env: { PAUSE: "20000", STOP: "20000" } });
+		await run.until("a running step", hasStep);
+		run.type("\u0003");
+		await run.until("a stop", (screen) => /stopping components {2}0\.[5-9]s/.test(screen));
+		const from = Date.now();
+		run.type("\u0003");
+		await run.end();
+		expect(Date.now() - from).toBeLessThan(2000);
+		expectClean(run, 130);
+		expect(count(run.text(), text)).toBe(1);
+		expect(run.text()).not.toMatch(/stopping components|of 1 done/);
+	});
+
+	it.runIf(process.platform !== "win32").each([
+		["Ctrl+C that npm sends once more", "SIGINT", {}, 130],
+		["SIGTERM", "SIGTERM", {}, 143],
+		["SIGTERM in watch mode", "SIGTERM", WATCH, 143],
+	] as const)("T-115: %s", async (_, signal, options, exitCode) => {
+		// Without the handler for SIGTERM of coverage-at-exit.mjs, which ends the process
+		const run = openRun(["live/components"], { ...options, env: { PAUSE: "20000", NODE_OPTIONS: undefined } });
+		await run.until("a running step", hasStep);
+		if (signal === "SIGINT") {
+			run.type("\u0003");
+			await delay(30);
+		}
+		process.kill(run.pid, signal);
+		await run.until("a stop", (screen) => screen.includes(STOPPING) && screen.includes("Slow  stopping components"));
+		await run.end();
+		expectClean(run, exitCode);
+		expect(count(run.text(), STOPPING)).toBe(1);
 	});
 });

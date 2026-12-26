@@ -2,12 +2,12 @@
  * `testurio run`: options, config, exit codes and reports. It needs the built packages: pnpm build.
  */
 
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import getPort from "get-port";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
+import { configFile, newFolder, packageFile, projectConfig } from "../helpers/command-files";
 import {
 	COMMAND_ENV,
 	commandArguments,
@@ -15,28 +15,10 @@ import {
 	type RunOptions,
 	runNode,
 	runVitest,
-	TEMP,
 	type VitestRun,
 } from "../helpers/run-vitest";
 
 const run = (args: string[], options?: RunOptions) => runVitest(args, { ...options, command: true });
-
-/** A folder that is gone after the test */
-function newFolder(files: Record<string, string> = {}): string {
-	const folder = path.join(TEMP, `command-${randomUUID()}`);
-	mkdirSync(folder, { recursive: true });
-	for (const [name, text] of Object.entries(files)) writeFileSync(path.join(folder, name), text);
-	onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
-	return folder;
-}
-
-/** Path of a testurio.config.ts with this section `run` */
-function configFile(section: string, imports = ""): string {
-	const text = `${imports}\nexport default { run: ${section} };\n`;
-	return path.join(newFolder({ "testurio.config.ts": text }), "testurio.config.ts");
-}
-
-const packageFile = (name: string) => pathToFileURL(path.join(FIXTURES, "../../../packages", name)).href;
 
 const lines = (run: Pick<VitestRun, "output">) => run.output.split("\n").filter((line) => /^\s+[✓×↓] .* > /.test(line));
 
@@ -164,32 +146,6 @@ describe("Packages that are not installed", { timeout: 60_000 }, () => {
 		expect(existsSync(path.join(cwd, "api.schema.ts"))).toBe(true);
 	});
 });
-
-/** A vitest.config.ts in this folder, which changes `base`. As in a project with one installed Vitest */
-function projectConfig(folder: string, changes: string): string {
-	const packages = path.join(FIXTURES, "../../../packages");
-	mkdirSync(path.join(folder, "node_modules/@testurio"), { recursive: true });
-	for (const [name, target] of [
-		["vitest", "vitest/node_modules/vitest"],
-		["@testurio/vitest", "vitest"],
-		["@testurio/reporter-allure", "reporter-allure"],
-	]) {
-		symlinkSync(path.join(packages, target), path.join(folder, "node_modules", name), "junction");
-	}
-	const file = path.join(folder, "vitest.config.ts");
-	const text = `import { appendFileSync } from "node:fs";
-import { DefaultReporter } from "vitest/node";
-import { AllureReporter } from "@testurio/reporter-allure";
-import { TesturioReporter } from "@testurio/vitest/reporter";
-import base from ${JSON.stringify(path.join(FIXTURES, "vitest.config.ts"))};
-const record = (event) =>
-	appendFileSync(process.env.RECORD, JSON.stringify({ event, pid: process.pid }) + "\\n");
-${changes}
-export default base;
-`;
-	writeFileSync(file, text);
-	return file;
-}
 
 describe("Reporters", { timeout: 90_000 }, () => {
 	const recordingConfig = () =>
@@ -335,6 +291,36 @@ base.test.reporters = [new Chat({ reporters: [{ name: "chat", onTestCaseComplete
 		expect(result.exitCode).toBe(1);
 		expect(result.output).toMatch(/^error \[CLI_RUN\]: /);
 		expect(result.output).toMatch(text);
+	});
+
+	it.each<[string, string[], Record<string, string>, number]>([
+		["the default", [], {}, 0],
+		["--view plain", ["--view", "plain"], {}, 0],
+		["--view live", ["--view", "live"], {}, 1],
+		["--view live in CI", ["--view", "live"], { CI: "1" }, 1],
+	])("T-118: without a terminal there are only lines that stay: %s", async (_, flags, env, notes) => {
+		const { exitCode, output } = await command(["basic", ...flags], { env });
+		expect(exitCode, output).toBe(0);
+		expect(output).not.toContain("\u001b");
+		expect(output.split("The live view needs a terminal.")).toHaveLength(notes + 1);
+		expect(output.match(/✓ basic\.test\.ts > Users > Get user/g)).toHaveLength(1);
+	});
+
+	it.each([["dot"], ["verbose"]])("T-109: --view beside --reporter %s is an error", async (name) => {
+		const text = `error [CLI_RUN]: --view: --reporter ${name} prints instead of testurio. Fix: remove one of them.`;
+		for (const args of [
+			["--reporter", name],
+			["--", "--reporter", name],
+		]) {
+			const refused = await command(["basic", "--view", "plain", ...args]);
+			expect(refused.exitCode).toBe(1);
+			expect(refused.output).toContain(text);
+		}
+		// Not that of the config, which is for the runs without the flag
+		const accepted = await command(["basic", "--reporter", name, "-c", configFile('{ view: "live" }')]);
+		expect(accepted.exitCode, accepted.output).toBe(0);
+		expect(accepted.output).not.toContain("The live view");
+		expect((await command(["basic", "--view", "plain", "--reporter", "github-actions"])).exitCode).toBe(0);
 	});
 
 	it("T-65: one Allure report, or an error when both config files name one", async () => {
@@ -537,28 +523,44 @@ describe("Files at the same time", { timeout: 90_000 }, () => {
 });
 
 describe("Exit codes", { timeout: 90_000 }, () => {
-	const noTest = /error \[CLI_RUN\]: No test has run: .*\n {2}Fix: check the filter\./;
+	const NAMES = 'Fix: names are joined with " > ", as in the output. ';
+	const noMatch = (filter: string, fix = NAMES) =>
+		`error [CLI_RUN]: No test matches ${filter}. ${fix}--pass-with-no-tests accepts an empty run.\n`;
 
-	it.each<[string, string[], number, RegExp?]>([
+	it.each<[string, string[], number, (RegExp | string)?]>([
 		["passed", ["basic"], 0],
 		["failed", ["retry.test.ts"], 1],
 		["one is skipped by the user", ["basic", "command/skipped"], 0],
-		["all are skipped by the user", ["command/skipped"], 1, noTest],
+		["all are skipped by the user", ["command/skipped"], 0],
 		["no file", ["nobody"], 1, /No test files found/],
 		["no file is accepted", ["nobody", "--pass-with-no-tests"], 0],
-		["no match", ["basic", "-t", "nobody"], 1, noTest],
-		["no match behind --", ["basic", "--", "-t", "nobody"], 1, noTest],
+		["no match", ["basic", "-t", "nobody"], 1, noMatch('-t "nobody"')],
+		["no match but a skipped test", ["command/skipped", "-t", "Not ready"], 1, noMatch('-t "Not ready"')],
+		["no match behind --", ["basic", "--", "-t", "nobody"], 1, noMatch('-t "nobody"')],
 		["tags that nobody knows", ["basic", "--", "--tagsFilter", "nobody"], 1, /cannot apply "nobody" tag pattern/],
 		["no match is accepted", ["basic", "-t", "nobody", "--pass-with-no-tests"], 0],
 		["a file that cannot be loaded", ["command/broken"], 1, /This file cannot be loaded/],
 		["an error outside of tests", ["command/outside"], 1, /Nobody has caught this/],
 		["a failed stop", ["stop.test.ts"], 1, /the port stays open/],
-		["a shard with files that do not match", ["basic", "order.test", "--shard", "1/2", "-t", "At the top"], 1, noTest],
+		[
+			"a shard with files that do not match",
+			["basic", "order.test", "--shard", "1/2", "-t", "At the top"],
+			1,
+			noMatch('-t "At the top"'),
+		],
 	])("T-69: %s", async (_, args, code, text = /^/) => {
 		const { exitCode, output } = await command(args);
 		expect(exitCode, output).toBe(code);
-		expect(output).toMatch(text);
+		if (typeof text === "string") expect(output).toContain(text);
+		else expect(output).toMatch(text);
 		if (code === 0) expect(output).not.toContain("error [");
+	});
+
+	it("T-69: a file that cannot be loaded is not a filter without a match", async () => {
+		const { exitCode, output } = await command(["command/broken", "-t", "Users"]);
+		expect(exitCode).toBe(1);
+		expect(output).toMatch(/This file cannot be loaded/);
+		expect(output).not.toContain("No test matches");
 	});
 
 	it("T-69: a filter that is only behind --", async () => {
@@ -566,7 +568,10 @@ describe("Exit codes", { timeout: 90_000 }, () => {
 		const filter = ["--", "--tagsFilter", "slow", "--config", config];
 		const { exitCode, output } = await command(["basic", ...filter]);
 		expect(exitCode).toBe(1);
-		expect(output).toMatch(noTest);
+		expect(output).toContain(noMatch('--tagsFilter "slow"', ""));
+		const both = await command(["basic", "-t", "Users", ...filter]);
+		expect(both.exitCode).toBe(1);
+		expect(both.output).toContain(noMatch('-t "Users" and --tagsFilter "slow"'));
 		expect((await command(["basic", "--pass-with-no-tests", ...filter])).exitCode).toBe(0);
 	});
 

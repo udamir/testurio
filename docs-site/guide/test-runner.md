@@ -69,7 +69,8 @@ npx testurio run -- --pool threads      # other options of Vitest
 - Test files run one after another, so all of them can use the same ports. `--parallel` runs them at the same time.
 - Components with `lifetime: 'run'` need [no settings](/guide/kept-components#testurio-run).
 - Steps of failed tests and warnings are printed without a reporter in `vitest.config.ts`.
-- A run in which no test runs is an error, for example because of a typo in `-t`.
+- In a terminal the running test cases are shown with their steps: the [live view](#live-view).
+- `-t` that matches no test is an error, for example because of a typo.
 
 There are two config files. `testurio.config.ts` is for this command only, `vitest.config.ts` also for editors and `vitest`:
 
@@ -198,17 +199,30 @@ Below a failed test stands its error in one line; "Failed Tests" at the end has 
 
 ### Live View
 
-In a terminal the reporter shows the test cases that run now, with their steps and what each one waits for:
+In a terminal `testurio run`, and `vitest` with `TesturioReporter`, show the test cases that run now, with their steps and what each one waits for:
 
 ![Two finished test cases above two that run, each with its steps and times](/live-view.png)
 
 - The one that has run longest is at the top. What does not fit into the window is counted, for example `+3 more`.
 - The last line tells how many tests are done: `12 of 40 done, 1 failed`. The total grows while files load. Tests that a filter or `skip` leaves out do not count.
 - Test cases with equal names have their file before them while they run at the same time. With several projects of Vitest each line starts with its project: `|api| Users > Get user`.
-- Components that start or stop have a line too: `Users  starting components  2.3s`.
+- Components that start or stop have a line too: `Users  starting components  2.3s`. Those with `lifetime: 'run'` stop after the live view has ended.
 - Tests without `scenarioTest()` have their name and time, but no steps.
 
-In CI, in a pipe, with `TERM=dumb` and in a window with fewer than 5 rows or 30 columns there are only the lines of finished tests. The option `view` decides it yourself:
+In CI, in a pipe, with `TERM=dumb` and in a window with fewer than 5 rows or 30 columns there are only the lines of finished tests. Decide it yourself with a flag, in `testurio.config.ts` or in `vitest.config.ts`. The first one that is set counts:
+
+```bash
+npx testurio run --view plain
+```
+
+```typescript
+// testurio.config.ts
+import { defineConfig } from '@testurio/cli';
+
+export default defineConfig({
+  run: { view: 'plain' },
+});
+```
 
 ```typescript
 // vitest.config.ts
@@ -228,7 +242,7 @@ export default defineConfig({
 | `'live'` | in a terminal, also in CI |
 | `'plain'` | never |
 
-- `default`, `verbose` and other reporters of Vitest that write to the terminal do not belong beside `TesturioReporter`: with one of them, or an object of your own class that extends one, it uses the plain view and tells which one to remove. A reporter that is given by its path is not noticed.
+- `default`, `verbose` and other reporters of Vitest that write to the terminal do not belong beside `TesturioReporter`. `testurio run` leaves them out, and `--reporter dot` prints instead of the live view. With `vitest` and one of them there is the plain view, and a line that tells which one to remove. With an object of your own class that extends one, this is so for `testurio run` too. A reporter that is given by its path is not noticed.
 - Colours follow `NO_COLOR` and `FORCE_COLOR`.
 - What tests, `globalSetup` and plugins print stays above the live view, up to 0.1 seconds later.
 - A window that becomes lower than the live view can keep an old copy of it above.
@@ -288,7 +302,7 @@ Time limits are off while a debugger is attached. What has no button is listed i
 
 | Command | What is cleaned up |
 |---|---|
-| `testurio run`, then Ctrl+C or SIGTERM | Everything. The command ends when the cleanup is done or its limits are over |
+| `testurio run`, then Ctrl+C or SIGTERM | Everything. The live view shows the scenarios whose components stop. The command ends when the cleanup is done or its limits are over |
 | `testurio run`, then Ctrl+C twice | As `vitest run` |
 | `vitest run`, then Ctrl+C | Processes and ports. `after()`, `stop` and the end of kept components do not run, so test data stay behind |
 | `vitest` (watch mode), then Ctrl+C | Everything |

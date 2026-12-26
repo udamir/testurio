@@ -61,7 +61,7 @@ npx testurio run
 npx testurio run users -t "Users > Get user"
 ```
 
-It runs the test files of [`@testurio/vitest`](https://www.npmjs.com/package/@testurio/vitest) one after another, prints the steps of failed tests, and cleans up on Ctrl+C. Further options of Vitest stand behind `--`.
+It runs the test files of [`@testurio/vitest`](https://www.npmjs.com/package/@testurio/vitest) one after another, shows the running test cases with their steps in the terminal, and cleans up on Ctrl+C. Further options of Vitest stand behind `--`.
 
 ## Configuration
 

@@ -159,7 +159,7 @@ jobs:
 
       # The tests in a real terminal also show what Ctrl+C does on Windows
       - name: Tests with the built packages
-        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept tests/terminal
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept tests/terminal/interrupt tests/terminal/watch
         env:
           TESTURIO_DIST: "1"
 

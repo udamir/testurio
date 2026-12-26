@@ -222,6 +222,7 @@ export default defineConfig({
   //   include: ['tests/**/*.test.ts'],
   //   timeout: 30_000,                 // for one test case, in ms
   //   failOnWarnings: true,
+  //   view: 'plain',                   // no live view of the running tests
   // },
 });
 `;

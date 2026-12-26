@@ -116,6 +116,7 @@ function joinOptions(
 		);
 	}
 	return {
+		view: [command, ...own].find(({ view }) => view)?.view,
 		verbose: [command, ...own].some(({ verbose }) => verbose === true),
 		reporters: [...new Set([...reporters, ...others])],
 	};

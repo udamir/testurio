@@ -37,16 +37,17 @@ Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). 
 | `--reporter <name>` | One more reporter of Vitest: `junit`, `json`, `html`, `blob`. Can be repeated. `default`, `dot` and others that print replace the output |
 | `--output-file <path>` | File for one `--reporter` of `junit`, `json` or `blob`. For several: `-- --outputFile.junit=<path>` |
 | `--fail-on-warnings` | Warnings fail their test |
-| `--pass-with-no-tests` | A run in which no test runs is no error |
+| `--pass-with-no-tests` | A run without a test file, or with a filter that matches no test, is no error |
 | `--verbose` | Print the steps of all tests and what they have sent and received |
+| `--view <view>` | [Live view](/guide/test-runner#live-view) of the running tests: `auto` (default), `live` or `plain`. Not beside a `--reporter` that prints |
 | `--env-file <path>` | Read environment variables. Can be repeated: the last file wins, but not over variables that are set |
 | `-c, --config <path>` | Config file |
 | `-- <options>` | All other options of Vitest. Some of them, such as `--typecheck.only`, have no effect here |
 
 | Exit code | Result |
 |---|---|
-| `0` | All tests that ran have passed |
-| `1` | A test, a start, a `stop` or the stop of a component failed or did not end, an error outside of tests, a wrong option, no test has run, `.only` in CI |
+| `0` | All tests have passed or are skipped |
+| `1` | A test, a start, a `stop` or the stop of a component failed or did not end, an error outside of tests, a wrong option, no test file, no test for `-t` or `-- --tagsFilter`, `.only` in CI |
 | `130`, `143` | Ctrl+C, SIGTERM |
 
 ### `testurio init`
@@ -121,6 +122,7 @@ export default defineConfig({
 | `timeout` | None | Limit for one test case in ms, `0`: none |
 | `failOnWarnings` | `false` | Warnings fail their test |
 | `verbose` | `false` | Print the steps of all tests and what they have sent and received |
+| `view` | `'auto'` | [Live view](/guide/test-runner#live-view) of the running tests: `'auto'`, `'live'` or `'plain'` |
 | `reporters` | `[]` | [Reporters of testurio](/guide/reporting), in a config in TypeScript or JavaScript. Not one that [`TesturioReporter`](/guide/test-runner#reports) in `vitest.config.ts` has too |
 
 Only `testurio run` reads them, not `vitest` and not an editor. Options of Vitest, such as `retry` or `projects`, belong into `vitest.config.ts`.
@@ -131,6 +133,7 @@ The first one that is set counts:
 |---|---|
 | Time limit | `--timeout`, `timeout` of the scenario, `run.timeout` |
 | Parallel files | `--parallel`, `--no-parallel`, `run.parallel`, `fileParallelism` in `vitest.config.ts`. `maxWorkers` there does not switch them on |
+| Live view | `--view`, `run.view`, `view` of a `TesturioReporter` in `vitest.config.ts` |
 | Others | Flag, `testurio.config.ts`, `vitest.config.ts`. `failOnWarnings` and `verbose` are on when one place switches them on |
 
 ## Errors
@@ -156,7 +159,7 @@ error [CLI_INVALID_SPEC]: Invalid OpenAPI spec.
 | `CLI_INVALID_SPEC` | An OpenAPI document has errors. All of them are listed |
 | `CLI_NAME_CONFLICT` | Two operations or types get the same name |
 | `CLI_OUTPUT` | The output cannot be written |
-| `CLI_RUN` | `testurio run` cannot start the tests, or no test has run |
+| `CLI_RUN` | `testurio run` cannot start the tests, or a filter matches no test |
 
 ## Use in Code
 

@@ -48,6 +48,7 @@ export class RunCommand extends Command {
 			.option("--fail-on-warnings", "Warnings fail the test")
 			.option("--pass-with-no-tests", "No test is not an error")
 			.option("--verbose", "Print the steps of all tests and the contents of messages")
+			.option("--view <view>", "Show the running tests in a terminal: auto (not in CI), live, plain (never)")
 			.option("--env-file <path>", "Read environment variables, can be repeated", collect)
 			.option("-c, --config <path>", "Path of testurio.config.ts")
 			.action((files: string[], options: RunCommandOptions) =>

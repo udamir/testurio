@@ -90,6 +90,8 @@ export class TesturioReporter extends VerboseReporter {
 	private showsAll = false;
 	private reporters: readonly TestReporter[] = [];
 	private bridge = new Bridge([]);
+	/** Those of this run whose lines are printed */
+	private ended = new WeakSet<TestCase>();
 	/** For the summary: each text of a test counts once */
 	private warningCount = 0;
 	/** Set when the live view was chosen and has not failed */
@@ -143,6 +145,7 @@ export class TesturioReporter extends VerboseReporter {
 		this.showsAll = state?.options.verbose === true;
 		this.reporters = state?.options.reporters ?? [];
 		this.bridge = new Bridge(this.reporters, this.hasBlob());
+		this.ended = new WeakSet();
 		this.warningCount = 0;
 		await this.startLive();
 		const steps = this.live !== undefined;
@@ -189,6 +192,9 @@ export class TesturioReporter extends VerboseReporter {
 	}
 
 	override onTestCaseResult(test: TestCase): void {
+		// After Ctrl+C Vitest tells the results of a file once more, also of tests that have passed
+		if (this.ended.has(test)) return;
+		if (test.result().state !== "pending") this.ended.add(test);
 		this.tellLive((live) => live.testEnded(test));
 		if (!this.isFilteredOut(test)) super.onTestCaseResult(withShortTexts(test));
 		if (!homeOf(test)) return;

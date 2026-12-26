@@ -77,3 +77,11 @@ it("T-72, T-99: changed files, a key, a changed config, Ctrl+C", { timeout: 120_
 	await expect.poll(() => terminal.pids.filter(isAlive)).toEqual([]);
 	expect(terminal.output).not.toMatch(/MaxListeners|Unhandled/);
 });
+
+it("T-69, T-72: a filter without a match is no error in watch mode", { timeout: 60_000 }, async () => {
+	const terminal = openRun(["basic", "-t", "nobody", "--watch", "--", "--config", "live/watch.config.ts"]);
+	await terminal.untilText("press q to quit");
+	terminal.press("q");
+	expect(await terminal.ended()).toBe(0);
+	expect(terminal.output).not.toContain("No test matches");
+});

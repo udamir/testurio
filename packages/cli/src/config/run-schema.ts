@@ -8,6 +8,9 @@ import { z } from "zod";
 import { runError } from "../errors.js";
 import { configSchema } from "./schema.js";
 
+const VIEWS = ["auto", "live", "plain"] as const;
+export type RunView = (typeof VIEWS)[number];
+
 interface CommonRunConfig {
 	/** Test files, from the folder where the command runs. Default: `include` of vitest.config.ts */
 	include?: string[];
@@ -19,6 +22,11 @@ interface CommonRunConfig {
 	failOnWarnings?: boolean;
 	/** Print the steps of all tests and the contents of messages. Default false */
 	verbose?: boolean;
+	/**
+	 * What the terminal shows during the run. `"live"`: the running test cases with their steps. `"plain"`: only lines
+	 * that stay. Default: `view` of a TesturioReporter in vitest.config.ts, then `"auto"`: live in a terminal, plain in CI
+	 */
+	view?: RunView;
 	/** Reporters of testurio, one object for all files. Those of Vitest belong into vitest.config.ts */
 	reporters?: ReadonlyArray<TestReporter & { prototype?: never }>;
 }
@@ -55,13 +63,15 @@ export interface RunFlagValues {
 	failOnWarnings?: boolean;
 	passWithNoTests?: boolean;
 	verbose?: boolean;
+	view?: string;
 }
 
-export interface RunFlags extends Omit<RunFlagValues, "maxWorkers" | "timeout" | "retry" | "bail"> {
+export interface RunFlags extends Omit<RunFlagValues, "maxWorkers" | "timeout" | "retry" | "bail" | "view"> {
 	maxWorkers?: number | string;
 	timeout?: number;
 	retry?: number;
 	bail?: number;
+	view?: RunView;
 }
 
 /** Options that users look for here. Not all of them: the others are "unknown". */
@@ -128,6 +138,7 @@ function isCount(value: unknown): value is number {
 const timeout = z.custom<number>(isDuration, expected("a number of milliseconds, 0 or more"));
 const maxWorkers = z.custom<number | `${number}%`>(isWorkers, expected('a number from 1 or a text like "50%"'));
 const count = z.custom<number>(isCount, expected("a whole number, 0 or more"));
+const view = z.enum(VIEWS, expected('"auto", "live" or "plain"'));
 const flag = z.boolean(expected("true or false")).optional();
 const patterns = z.array(z.string(expected("a text")), expected("a list of file patterns")).optional();
 
@@ -155,6 +166,7 @@ const runConfigSchema = z
 			timeout: timeout.optional(),
 			failOnWarnings: flag,
 			verbose: flag,
+			view: view.optional(),
 			reporters: z.array(reporter, expected("a list of reporters of testurio")).optional(),
 		},
 		{
@@ -208,7 +220,7 @@ function numberOf(text: string): number | string {
 }
 
 export function checkFlags(values: RunFlagValues, config: RunConfig): RunFlags {
-	const { maxWorkers: workers, timeout: limit, retry, bail, ...others } = values;
+	const { maxWorkers: workers, timeout: limit, retry, bail, view: shown, ...others } = values;
 	const check = <T>(name: string, schema: z.ZodType<T>, text: string | undefined): T | undefined => {
 		if (text === undefined) return undefined;
 		const result = schema.safeParse(numberOf(text));
@@ -221,6 +233,7 @@ export function checkFlags(values: RunFlagValues, config: RunConfig): RunFlags {
 		timeout: check("timeout", timeout, limit),
 		retry: check("retry", count, retry),
 		bail: check("bail", count, bail),
+		view: check("view", view, shown),
 	};
 	if (flags.maxWorkers !== undefined && !(values.parallel ?? config.parallel)) {
 		throw runError("--max-workers: needs --parallel");

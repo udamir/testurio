@@ -865,7 +865,7 @@ Class `CliError`, exit code `1`.
 
 ### CLI_RUN
 
-`testurio run` cannot start the tests, or no test has run: a package is missing, a flag or an option of Vitest is wrong, or a filter leaves no test.
+`testurio run` cannot start the tests: a package is missing, or a flag or an option of Vitest is wrong. Or no test has run, because of `-t` or `--tagsFilter`.
 
 ```text
 testurio run needs @testurio/vitest and vitest.
@@ -873,8 +873,7 @@ testurio run needs @testurio/vitest and vitest.
 ```
 
 ```text
-No test has run: all of them are skipped, or a filter leaves them out.
-  Fix: check the filter. -t "Users > Get user" is a name as in the output. --pass-with-no-tests accepts this run.
+No test matches -t "Usres > Get user". Fix: names are joined with " > ", as in the output. --pass-with-no-tests accepts an empty run.
 ```
 
 Class `CliError`, exit code `1`.

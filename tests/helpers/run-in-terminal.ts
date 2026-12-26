@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { spawn } from "@lydell/node-pty";
 import xterm from "@xterm/headless";
-import { COVERAGE, cleanEnv, FIXTURES, VITEST } from "./run-vitest";
+import { COMMAND_ENV, COVERAGE, cleanEnv, commandArguments, FIXTURES, vitestArguments } from "./run-vitest";
 
 export interface TerminalOptions {
 	rows?: number;
@@ -17,6 +17,8 @@ export interface TerminalOptions {
 	/** Default: the one of testurio. An empty list: those of the config */
 	reporters?: string[];
 	watch?: boolean;
+	/** `testurio run`, which has its own reporter. Options of Vitest stand in `args` behind `--` */
+	command?: boolean;
 }
 
 /** Everything that was written until a moment, as a user sees it */
@@ -39,16 +41,26 @@ export class TerminalRun {
 	private readonly ended;
 	private writing: Promise<void> = Promise.resolve();
 
-	constructor(args: string[], { rows = 24, columns = 80, env, config, reporters, watch }: TerminalOptions = {}) {
-		const names = reporters ?? ["@testurio/vitest/reporter"];
+	constructor(args: string[], options: TerminalOptions = {}) {
+		const { rows = 24, columns = 80, env, watch, command } = options;
+		const { config = "vitest.config.ts", reporters = command ? [] : ["@testurio/vitest/reporter"] } = options;
+		const own = reporters.map((name) => `--reporter=${name}`);
 		this.terminal = new xterm.Terminal({ rows, cols: columns, scrollback: 100_000, allowProposedApi: true });
-		const command = [VITEST, watch ? "watch" : "run", ...args, ...names.map((name) => `--reporter=${name}`)];
-		this.process = spawn(process.execPath, [...command, "--config", config ?? "vitest.config.ts"], {
+		const node = command
+			? commandArguments([...own, ...(watch ? ["--watch"] : []), ...args], ["--config", config])
+			: vitestArguments([watch ? "watch" : "run", ...args, ...own, "--config", config]);
+		this.process = spawn(process.execPath, node, {
 			name: "xterm-256color",
 			rows,
 			cols: columns,
 			cwd: FIXTURES,
-			env: definedOnly({ ...cleanEnv(), ...COVERAGE, NO_COLOR: undefined, FORCE_COLOR: undefined, ...env }),
+			env: definedOnly({
+				...cleanEnv(),
+				...COVERAGE,
+				...(command && COMMAND_ENV),
+				...{ NO_COLOR: undefined, FORCE_COLOR: undefined },
+				...env,
+			}),
 		});
 		this.process.onData((data) => {
 			this.output += data;
@@ -65,6 +77,10 @@ export class TerminalRun {
 				resolve();
 			});
 		});
+	}
+
+	get pid(): number {
+		return this.process.pid;
 	}
 
 	/** What the window shows now */

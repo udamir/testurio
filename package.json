@@ -22,7 +22,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "test:unit": "vitest run tests/unit tests/types",
-    "test:integration": "vitest run tests/integration tests/terminal",
+    "test:integration": "vitest run tests/integration",
     "test:terminal": "vitest run --config tests/no-containers.config.ts tests/terminal",
     "test:packages": "vitest run tests/packages",
     "test:coverage": "vitest run --coverage",

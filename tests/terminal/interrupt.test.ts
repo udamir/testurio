@@ -93,7 +93,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 		terminal.press(CTRL_C);
 
 		expect(await terminal.ended()).toBe(130);
-		expect(terminal.output).not.toContain("No test has run");
+		expect(terminal.output).not.toContain("No test matches");
 	});
 
 	it("T-73: the same signal once more by the process that has started the command, as npm does it", async () => {

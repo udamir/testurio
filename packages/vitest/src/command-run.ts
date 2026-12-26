@@ -21,6 +21,7 @@ import {
 	type Vitest,
 } from "vitest/node";
 import { readKeptState } from "./kept-log";
+import type { ReporterView } from "./live/view";
 import type { CommandSettings } from "./messages";
 import { shareProcesses } from "./processes";
 import { RunError } from "./run-error";
@@ -44,6 +45,7 @@ export interface RunFlags {
 	failOnWarnings?: boolean;
 	passWithNoTests?: boolean;
 	verbose?: boolean;
+	view?: ReporterView;
 }
 
 /** The section `run` of testurio.config.ts */
@@ -55,6 +57,7 @@ export interface RunSettings {
 	timeout?: number;
 	failOnWarnings?: boolean;
 	verbose?: boolean;
+	view?: ReporterView;
 	reporters?: ReadonlyArray<TestReporter & { prototype?: never }>;
 }
 
@@ -176,6 +179,10 @@ class CommandRun implements RunHooks {
 		this.named = [...new Set([...(flags.reporter ?? []), ...[reporter ?? []].flat()])].filter(
 			(name) => typeof name === "string"
 		);
+		const terminal = this.named.find(isTerminalName);
+		if (flags.view && terminal) {
+			throw new RunError(`--view: --reporter ${terminal} prints instead of testurio. Fix: remove one of them.`);
+		}
 		this.output = outputFile(flags);
 		this.verbose = flags.verbose === true || config.verbose === true;
 		const parallel = flags.parallel ?? fileParallelism ?? config.parallel;
@@ -210,13 +217,13 @@ class CommandRun implements RunHooks {
 			config.test ??= {};
 			const { test } = config;
 			const reporters = [test.reporters ?? configDefaults.reporters].flat();
-			const { config: settings } = this.run;
+			const { flags, config: settings } = this.run;
 			const { named } = this;
 			for (const name of ["include", "exclude"] as const) {
 				if (!settings[name] || !test.projects?.length) continue;
 				throw new RunError(`run.${name}: vitest.config.ts has projects. Fix: set "${name}" in each of them.`);
 			}
-			const options = { verbose: this.verbose, reporters: settings.reporters };
+			const options = { verbose: this.verbose, reporters: settings.reporters, view: flags.view ?? settings.view };
 			test.reporters = chooseReporters({
 				configured: reporters,
 				named,
@@ -319,10 +326,16 @@ class CommandRun implements RunHooks {
 
 		const isFailed = isLost || lateTexts.length + unhandled.length > 0;
 		const exitCode = Number(process.exitCode ?? 0) || Number(isFailed);
-		if (exitCode !== 0 || this.hasRunTests || config.passWithNoTests || config.watch) return { exitCode };
-		const problem =
-			"No test has run: all of them are skipped, or a filter leaves them out.\n" +
-			'  Fix: check the filter. -t "Users > Get user" is a name as in the output. --pass-with-no-tests accepts this run.';
+		const { testNamePattern: pattern, tagsFilter = [], passWithNoTests } = config;
+		const filters = [
+			...(pattern ? [`-t "${this.options.testNamePattern ?? pattern}"`] : []),
+			...tagsFilter.map((filter) => `--tagsFilter "${filter}"`),
+		];
+		// Without a filter all tests are skipped by the code
+		const isEmpty = filters.length > 0 && !this.hasRunTests && !passWithNoTests && !config.watch;
+		if (exitCode !== 0 || !isEmpty) return { exitCode };
+		const fix = pattern ? 'Fix: names are joined with " > ", as in the output. ' : "";
+		const problem = `No test matches ${filters.join(" and ")}. ${fix}--pass-with-no-tests accepts an empty run.`;
 		return { exitCode: 1, problem };
 	}
 

@@ -32,6 +32,8 @@ describe("T-66: the section `run`", () => {
 		[{ parallel: true, maxWorkers: 0 }, 'run.maxWorkers: expected a number from 1 or a text like "50%", received 0'],
 		[{ include: "tests" }, 'run.include: expected a list of file patterns, received "tests"'],
 		[{ exclude: [1] }, "run.exclude[0]: expected a text, received 1"],
+		[{ view: "on" }, 'run.view: expected "auto", "live" or "plain", received "on"'],
+		[{ view: true }, 'run.view: expected "auto", "live" or "plain", received true'],
 		[{ verbose: 1 }, "run.verbose: expected true or false, received 1"],
 		[
 			{ reporters: ["allure"] },
@@ -67,7 +69,9 @@ describe("T-66: the section `run`", () => {
 
 	it("gives the values as they are", () => {
 		const reporters = [new AllureReporter()];
-		const run: RunConfig = { include: ["a"], parallel: true, maxWorkers: "50%", timeout: 0, verbose: true, reporters };
+		const run: RunConfig = {
+			...{ include: ["a"], parallel: true, maxWorkers: "50%", timeout: 0, verbose: true, view: "live", reporters },
+		};
 		const { config, issues } = checkRunConfig({ run }, ".ts");
 		expect(issues).toEqual([]);
 		expect(config).toEqual(run);
@@ -89,14 +93,24 @@ describe("T-66: the flags", () => {
 		[{ timeout: "" }, '--timeout: expected a number of milliseconds, 0 or more, received ""'],
 		[{ retry: "1.5" }, "--retry: expected a whole number, 0 or more, received 1.5"],
 		[{ bail: "x" }, '--bail: expected a whole number, 0 or more, received "x"'],
-	])("%j", (values, message) => {
+		[{ view: "on" }, '--view: expected "auto", "live" or "plain", received "on"'],
+		[{ view: "" }, '--view: expected "auto", "live" or "plain", received ""'],
+	])("T-66, T-109: %j", (values, message) => {
 		expect(() => checkFlags(values, {})).toThrow(
 			expect.objectContaining({ name: "CliError", code: "CLI_RUN", message })
 		);
 	});
 
 	it("reads the numbers and leaves the others", () => {
-		const values = { parallel: true, maxWorkers: "50%", timeout: "0", retry: "2", bail: "1", shard: "1/2" };
+		const values = {
+			parallel: true,
+			maxWorkers: "50%",
+			timeout: "0",
+			retry: "2",
+			bail: "1",
+			shard: "1/2",
+			view: "plain",
+		};
 		expect(checkFlags(values, {})).toEqual({ ...values, timeout: 0, retry: 2, bail: 1 });
 	});
 

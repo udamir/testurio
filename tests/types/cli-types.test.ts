@@ -27,6 +27,8 @@ describe("types of the section `run`", () => {
 		expect(config.run?.timeout).toBe(30_000);
 		expectTypeOf(config).toEqualTypeOf<ConfigInput>();
 		defineConfig({ run: {} });
+		for (const view of ["auto", "live", "plain"] as const) defineConfig({ run: { view } });
+		expectTypeOf<RunConfig["view"]>().toEqualTypeOf<"auto" | "live" | "plain" | undefined>();
 		defineConfig({ run: { parallel: false } });
 		defineConfig({ run: { parallel: true, maxWorkers: 4 } });
 		defineConfig({ run: { parallel: true, maxWorkers: "50%" } });
@@ -49,6 +51,8 @@ describe("types of the section `run`", () => {
 			defineConfig({ run: { parallel: true, maxWorkers: "many" } }),
 			// @ts-expect-error - milliseconds
 			defineConfig({ run: { timeout: "30s" } }),
+			// @ts-expect-error - no such view
+			defineConfig({ run: { view: "on" } }),
 			// @ts-expect-error - a list
 			defineConfig({ run: { include: "tests" } }),
 			// @ts-expect-error - a reporter of Vitest
