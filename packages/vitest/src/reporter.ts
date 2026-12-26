@@ -16,7 +16,7 @@
  * ```
  */
 
-import { stripVTControlCharacters, styleText } from "node:util";
+import { styleText } from "node:util";
 import type { TestReporter, TestStepResult } from "testurio";
 import {
 	checkBoolean,
@@ -29,23 +29,26 @@ import {
 	shorten,
 	toError,
 } from "testurio/internal";
-import type { TestArtifact } from "vitest";
+import type { TestArtifact, TestError } from "vitest";
 import {
 	type ReportedHookContext,
 	type TestCase,
 	type TestModule,
+	type TestResult,
 	type TestSpecification,
 	type TestSuite,
 	VerboseReporter,
 	type Vitest,
 	version,
 } from "vitest/node";
-import { Bridge, homeOf, sentResult } from "./bridge";
+import { Bridge, homeOf, sentResult, sentResults } from "./bridge";
+import { errorLine } from "./error-line";
 import type { LiveView } from "./live/live-view";
+import { secondReporter } from "./live/second-reporter";
 import { STEP_SIGNS, stepText } from "./live/step-line";
-import { LastText, leadStreams, type Terminal } from "./live/streams";
-import { isLive, type ReporterView, secondReporter, VIEWS } from "./live/view";
-import { hiddenWarnings } from "./messages";
+import { Output, type Terminal } from "./live/streams";
+import { isLive, type ReporterView, VIEWS } from "./live/view";
+import { hiddenWarnings, type ResultMessage } from "./messages";
 import { oneProcessProject } from "./processes";
 import { checkVersion } from "./version";
 
@@ -79,7 +82,6 @@ const OPTION_RULES = { verbose: checkBoolean, reporters: checkReporters, view: c
 const PAYLOAD_LIMIT = 1000;
 
 type EndArguments = Parameters<VerboseReporter["onTestRunEnd"]>;
-type LogArguments = Parameters<VerboseReporter["onUserConsoleLog"]>;
 type SummaryArguments = Parameters<VerboseReporter["reportTestSummary"]>;
 
 export class TesturioReporter extends VerboseReporter {
@@ -91,7 +93,7 @@ export class TesturioReporter extends VerboseReporter {
 	private warningCount = 0;
 	private readonly view: ReporterView;
 	/** Set when the live view was chosen and has not failed */
-	private terminal?: { terminal: Terminal; lastText: LastText };
+	private output?: Output;
 	/** Only during a run */
 	private live?: LiveView;
 
@@ -107,20 +109,31 @@ export class TesturioReporter extends VerboseReporter {
 
 	override onInit(vitest: Vitest): void {
 		super.onInit(vitest);
+		try {
+			this.output = this.chooseOutput(vitest);
+		} catch (error) {
+			this.liveFailed(error);
+		}
+	}
+
+	/** undefined: the view is plain */
+	private chooseOutput(vitest: Vitest): Output | undefined {
 		const { logger, config } = vitest;
 		const terminal: Terminal = logger.outputStream;
-		const isTerminal = isLive(this.view, terminal, process.env);
-		if (this.view === "live" && !isTerminal) this.log("The live view needs a terminal.");
-		if (!isTerminal) return;
-		const other = secondReporter(config.reporters);
+		if (!isLive(this.view, terminal, process.env)) {
+			if (this.view === "live") this.log("The live view needs a terminal.");
+			return undefined;
+		}
+		const other = secondReporter(config.reporters, this);
 		if (other) {
 			this.log(`TesturioReporter: remove "${other}" from reporters, both write to the terminal.`);
-			return;
+			return undefined;
 		}
-		this.terminal = { terminal, lastText: new LastText({ terminal, errors: logger.errorStream }) };
-		leadStreams(logger, (write, endsLine) => this.print(write, endsLine));
+		const output = new Output(terminal, logger.errorStream);
 		// Also for Ctrl+C and process.exit()
 		logger.onTerminalCleanup(() => this.endLive());
+		vitest.onClose(() => output.close());
+		return output;
 	}
 
 	/** Vitest waits for it before it starts the tests */
@@ -172,31 +185,13 @@ export class TesturioReporter extends VerboseReporter {
 		if (artifact.type === "testurio:step") this.tellLive((live) => live.stepsChanged(test, artifact));
 	}
 
-	override onUserConsoleLog(...log: LogArguments): void {
-		this.print(() => super.onUserConsoleLog(...log));
-	}
-
 	override onTestCaseResult(test: TestCase): void {
 		this.tellLive((live) => live.testEnded(test));
-		this.print(() => this.printTest(test));
-	}
-
-	private printTest(test: TestCase): void {
-		if (!this.isFilteredOut(test)) super.onTestCaseResult(test);
+		if (!this.isFilteredOut(test)) super.onTestCaseResult(withShortTexts(test));
 		if (!homeOf(test)) return;
 		if (this.showsAll || test.result().state === "failed") this.printSteps(sentResult(test)?.result.steps ?? []);
 		this.warningCount += warningsOf(test).size;
 		this.bridge.testEnded(test);
-	}
-
-	/** `VerboseReporter` prints the texts of errors and warnings with all their lines, and has no option for it */
-	override log(...messages: unknown[]): void {
-		super.log(...messages.map((one) => (typeof one === "string" ? shortened(one) : one)));
-	}
-
-	/** Also why a test was skipped */
-	protected override getTestCaseSuffix(test: TestCase): string {
-		return belowFirst(super.getTestCaseSuffix(test), 3);
 	}
 
 	/** Left out by `-t` */
@@ -233,19 +228,21 @@ export class TesturioReporter extends VerboseReporter {
 
 	/** The libraries of the live view are loaded only when it is used */
 	private async startLive(): Promise<void> {
-		if (!this.terminal) return;
+		if (!this.output) return;
 		try {
 			const { LiveView } = await import("./live/live-view");
-			this.live = new LiveView({ ...this.terminal, onError: (error) => this.liveFailed(error) });
+			const hasProjects = this.ctx.projects.length > 1;
+			this.live = new LiveView({ output: this.output, hasProjects, onError: (error) => this.liveFailed(error) });
 		} catch (error) {
 			this.liveFailed(error);
 		}
 	}
 
 	private endLive(): void {
-		const { live } = this;
-		this.live = undefined;
-		live?.stop();
+		this.tellLive((live) => {
+			this.live = undefined;
+			live.stop();
+		});
 	}
 
 	/** An error of the live view changes nothing but the view */
@@ -258,21 +255,17 @@ export class TesturioReporter extends VerboseReporter {
 		}
 	}
 
+	/** Only the first error is told, and there is no live view any more */
 	private liveFailed(error: unknown): void {
-		if (!this.terminal) return;
-		this.terminal = undefined;
+		const { live } = this;
+		this.live = undefined;
+		this.output = undefined;
 		try {
-			this.endLive();
+			live?.stop();
 		} catch {
-			// The first error is told
+			// It has the same reason
 		}
 		this.log(`The live view stopped: ${redactText(toError(error).message)}`);
-	}
-
-	/** Prints lines that stay, all above the live part */
-	private print<T>(print: () => T, endsLine?: boolean): T {
-		if (this.live) return this.live.above(print, endsLine);
-		return this.terminal ? this.terminal.lastText.around(print, endsLine) : print();
 	}
 
 	private homeEnded(home: TestSuite | TestModule, place: string): void {
@@ -286,7 +279,7 @@ export class TesturioReporter extends VerboseReporter {
 		if (texts.length === 0) return;
 		this.warningCount += texts.length;
 		this.log(`   ${styleText("blue", "❯")} ${styleText("gray", place)} ${styleText("bold", "warning")}`);
-		for (const text of texts) this.log(`     ${styleText("blue", "↳")} ${text}`);
+		for (const text of texts) this.log(`     ${styleText("blue", "↳")} ${belowFirst(text, 7)}`);
 	}
 
 	private printSteps(steps: readonly TestStepResult[]): void {
@@ -305,20 +298,37 @@ export default TesturioReporter;
 
 /** Of all tries */
 function warningsOf(test: TestCase): Set<string> {
-	const results = test.artifacts().flatMap((artifact) => (artifact.type === "testurio:result" ? artifact.result : []));
-	return new Set(results.flatMap(({ warnings, error }) => hiddenWarnings(warnings, error)));
+	return new Set(sentResults(test).flatMap(({ result }) => hiddenWarnings(result.warnings, result.error)));
 }
 
-/** The first line of an error, because "Failed Tests" has the whole one, and all lines of a warning */
-function shortened(text: string): string {
-	const plain = stripVTControlCharacters(text);
-	if (plain.startsWith("     ↳ ")) return belowFirst(text, 7);
-	const sign = "   → ";
-	if (!plain.startsWith(sign) || !plain.includes("\n")) return text;
-	const [line] = plain.slice(sign.length).trimStart().split(/\r?\n/);
-	// In the colour that Vitest has chosen
-	const [color] = text.split(sign);
-	return `${color}${sign}${line}${color && text.slice(text.lastIndexOf("\u001b"))}`;
+/**
+ * The same test with one line for each error, and with the other lines of warnings and notes below their first one.
+ * `VerboseReporter` prints whole texts, and has no option for it.
+ */
+function withShortTexts(test: TestCase): TestCase {
+	const result = (): TestResult => {
+		const own = test.result();
+		if (own.state === "skipped") return { ...own, note: own.note && belowFirst(own.note, 3) };
+		if (own.state !== "failed") return own;
+		const errors = own.errors.map((error) => ({ ...error, message: errorLine(error, resultWith(test, error)) }));
+		return { ...own, errors };
+	};
+	const annotations = () => test.annotations().map((one) => ({ ...one, message: belowFirst(one.message, 7) }));
+	return new Proxy(test, {
+		get(_, name) {
+			if (name === "result") return result;
+			if (name === "annotations") return annotations;
+			// Its fields and methods work only on the test itself
+			const value: unknown = Reflect.get(test, name);
+			return typeof value === "function" ? value.bind(test) : value;
+		},
+	});
+}
+
+/** What the try with this error has sent */
+function resultWith(test: TestCase, { message }: TestError): ResultMessage | undefined {
+	const index = test.attempts().findIndex(({ errors }) => errors?.some((error) => error.message === message));
+	return sentResults(test).find(({ attempt }) => attempt === index + 1)?.result;
 }
 
 /** Moves all lines but the first one to the right */

@@ -125,10 +125,10 @@ describe("LiveState", () => {
 		const state = new LiveState();
 		const action = "starting components";
 		state.hookStarted("s", { title: "Users", action }, 5);
-		state.fileQueued("f", "tests/a.test.ts");
+		state.fileQueued("f", { title: "tests/a.test.ts" });
 		expect([...state.hooks.values(), ...state.files.values()]).toEqual([
 			{ title: "Users", action, since: 5 },
-			"tests/a.test.ts",
+			{ title: "tests/a.test.ts" },
 		]);
 		state.hookEnded("s");
 		state.fileLoaded("f");

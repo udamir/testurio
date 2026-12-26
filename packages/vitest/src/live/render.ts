@@ -4,7 +4,8 @@
 
 import { styleText } from "node:util";
 import cliTruncate from "cli-truncate";
-import { cutName, namesOf, oneLine } from "./names";
+import { oneLine } from "../one-line";
+import { cutName, type Named, namesOf } from "./names";
 import type { LiveState, Progress, RunningHook, RunningTest, StepLine } from "./state";
 import { STEP_SIGNS, type Style } from "./step-line";
 import { hasRoom } from "./view";
@@ -47,7 +48,8 @@ export function renderLive(state: LiveState, options: RenderOptions): string[] {
 		return [...firstOf(running.length, entry, height, page), ...progress];
 	}
 	const files = [...state.files.values()];
-	return [...firstOf(files.length, (index) => ({ lines: [page.head(files[index])] }), height, page), ...progress];
+	const entry = (index: number) => ({ lines: [page.head(oneLine(files[index].title), files[index])] });
+	return [...firstOf(files.length, entry, height, page), ...progress];
 }
 
 interface Entry {
@@ -57,9 +59,9 @@ interface Entry {
 }
 
 function entryOf(one: RunningTest | RunningHook, name: string, page: Page): Entry {
-	if (!("steps" in one)) return { lines: [page.head(name, `  ${one.action}`, one.since)] };
+	if (!("steps" in one)) return { lines: [page.head(name, one, `  ${one.action}`, one.since)] };
 	const { since, steps } = one;
-	const head = page.head(name, triesOf(one), since);
+	const head = page.head(name, one, triesOf(one), since);
 	return { lines: [head, ...stepLines(steps, MAX_STEPS, page)], short: [head, ...stepLines(steps, 1, page)] };
 }
 
@@ -109,16 +111,16 @@ class Page {
 		this.width = options.columns - 1;
 	}
 
-	/** One that runs: its name, what stands behind it, and its time. A long name is cut at its front */
-	head(name: string, state = "", since?: number): string {
+	/** One that runs: its project and name, what stands behind it, and its time. A long name is cut at its front */
+	head(name: string, { project }: Pick<Named, "project">, state = "", since?: number): string {
 		const { frame, now } = this.options;
 		const time = since === undefined ? "" : `  ${seconds(now - since)}`;
 		const room = this.width - 3 - time.length;
-		const free = room - state.length;
+		// In the form that Vitest has without colours
+		const label = project ? `${cliTruncate(`|${oneLine(project)}|`, Math.floor(room / 3))} ` : "";
+		const free = room - label.length - state.length;
 		const text =
-			free < MIN_NAME && state
-				? cliTruncate(state.trim(), room)
-				: `${cutName(oneLine(name), free, this.names)}${state}`;
+			free < MIN_NAME && state ? cliTruncate(state.trim(), room) : `${label}${cutName(name, free, this.names)}${state}`;
 		return cliTruncate(
 			` ${this.style("cyan", FRAMES[frame % FRAMES.length])} ${text}${this.style("dim", time)}`,
 			this.width
@@ -128,8 +130,8 @@ class Page {
 	/** How many run or load, and how many are done when there is room for both */
 	count(text: string, progress: Progress, since?: number): string {
 		const done = doneOf(progress);
-		const line = this.head("", `${text}, ${done}`, since);
-		return progress.total > 0 && line.includes(done) ? line : this.head("", text, since);
+		const line = this.head("", {}, `${text}, ${done}`, since);
+		return progress.total > 0 && line.includes(done) ? line : this.head("", {}, text, since);
 	}
 
 	/** The last line. None before the first test is collected */

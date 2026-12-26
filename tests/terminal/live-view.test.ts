@@ -104,7 +104,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 	});
 
 	it("T-112, T-126: every way in which a test case can end", async () => {
-		const run = start(["live/states", "--retry=1"], { rows: 50 });
+		const run = start(["live/states", "--retry=1"], { rows: 50, env: { FORCE_COLOR: "1" } });
 		const retry = lastPart(
 			await run.until("a retry", (screen) => /Second try \(retry x1\) .*\n.*1 Request/.test(screen))
 		);
@@ -123,10 +123,12 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		const text = withoutTimes(run.text());
 		expect(text).toContain(" ✓ live/states.test.ts > Orders > Pay an order <time>\n");
 		expect(text).toMatch(
-			/ × live\/states\.test\.ts > Orders > Check an order <time> \(retry x1\)\n( {3}→ Assertion failed: check is done\n){2} {5}✓ 1 Request work\n/
+			/ × live\/states\.test\.ts > Orders > Check an order <time> \(retry x1\)\n( {3}→ Assertion "check is done" failed: the predicate returned false\n){2} {5}✓ 1 Request work\n/
 		);
 		// T-129: in the colour of Vitest, with the whole text at the end
-		expect(run.output).toContain("\u001b[31m   → Assertion failed: check is done\u001b[39m");
+		expect(run.output).toContain(
+			'\u001b[31m   → Assertion "check is done" failed: the predicate returned false\u001b[39m'
+		);
 		expect(text.split("Failed Tests")[1]).toMatch(
 			/Assertion failed: check is done\n[\s\S]*?At: test case "Check an order"/
 		);
@@ -160,7 +162,8 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		["a file that does not load", ["live/slow", "misuse/no-list", "--no-file-parallelism"], [2, 2, 0]],
 		["`bail`: the others do not run", ["live/states", "--bail=1"], [2, 8, 1]],
 	])("T-127: how many are done: %s", async (_, args, last) => {
-		const run = await start(args, { env: { PAUSE: "300" } }).end();
+		const reporters = ["./live/late-end-reporter.ts"];
+		const run = await start(args, { reporters, env: { PAUSE: "300" } }).end();
 		const all = progressOf(run);
 		expect(all.at(-1)).toEqual(last);
 		all.forEach(([done, total, failed], index) => {
@@ -182,12 +185,20 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expectClean(run, 0);
 	});
 
-	it("T-128: the same file in two projects", async () => {
+	it("T-128, T-134: the same file in two projects", async () => {
 		const run = start(["live/equal-names"], { config: "live/projects.config.ts", columns: 60 });
 		const lines = lastPart(await run.until("both", (screen) => count(screen, "→ 3") === 2 && isWhole(screen)));
-		expect([lines[0].slice(3, 9), lines[4].slice(3, 9)].sort()).toEqual(["|one| ", "|two| "]);
-		for (const index of [0, 4]) expect(lines[index]).toMatch(/Get user {2}[\d.]+s$/);
+		const names = [0, 4].map((index) => lines[index].slice(3).replace(/ {2}[\d.]+s$/, ""));
+		expect(names.sort()).toEqual(["|one| Users of the shop > Get user", "|two| Users of the shop > Get user"]);
 		expect(lines.at(-1)).toBe(" 0 of 2 done");
+		await run.end();
+		expectClean(run, 0);
+	});
+
+	it("T-134: one project of several", async () => {
+		const run = start(["live/equal-names", "--project", "one"], { config: "live/projects.config.ts" });
+		const lines = lastPart(await run.until("the test case", (screen) => screen.includes("→ 3") && isWhole(screen)));
+		expect(lines[0]).toMatch(/^ \S Users of the shop > Get user {2}[\d.]+s$/);
 		await run.end();
 		expectClean(run, 0);
 	});
@@ -209,7 +220,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 
 	it("T-114: what is printed meanwhile", async () => {
 		const run = start(["live/printing"], { config: "live/setup.config.ts" });
-		await run.until("a text above the live part", (screen) => /\nline 2\n[\s\S]*\n\n \S Printing/.test(screen));
+		await run.until("a text above the live part", (screen) => /\nline 1\n[\s\S]*\n\n \S Printing/.test(screen));
 
 		await run.end();
 		expect(run.exitCode).toBe(0);
@@ -255,7 +266,12 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 	});
 
 	it("T-115, T-122: Ctrl+C in watch mode: the stop is visible, the second one ends at once", async () => {
-		const run = start(["live/components"], { watch: true, columns: 120, env: { PAUSE: "20000", STOP: "20000" } });
+		const run = start(["live/components"], {
+			watch: true,
+			config: "live/watch.config.ts",
+			columns: 120,
+			env: { PAUSE: "20000", STOP: "20000" },
+		});
 		await run.until("a running step", (screen) => screen.includes("→ 3"));
 		run.type("\u0003");
 		const lines = await run.until("a stop", (screen) => screen.includes("Slow  stopping components"));
@@ -274,20 +290,50 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.text()).toContain("the setup has failed");
 	});
 
-	it("T-116: an error of the view changes only the view", async () => {
-		const run = start(["live/slow"], { reporters: ["./live/broken-reporter.ts"] });
+	it.each([
+		["init", 0],
+		["start", 0],
+		["event", 0],
+		["drawing", 1],
+		["end", 2],
+	])("T-116: an error of the view changes only the view: %s", async (place, done) => {
+		const env = { BROKEN: place, PAUSE: "500" };
+		const run = await start(["live/slow"], { reporters: ["./live/broken-reporter.ts"], env }).end();
+		const text = withoutTimes(run.text());
+		const lines = [" ✓ live/slow.test.ts > Orders > Find an order", " ✓ live/slow.test.ts > Orders > Pay an order"];
+		lines.splice(done, 0, "The live view stopped: no size, password=***");
+		// Without a size the live part cannot be taken away at the end
+		const shown = text.split("\n").filter((line) => /^( ✓|The live)/.test(line));
+		expect(shown.map((line) => line.replace(" <time>", ""))).toEqual(lines);
+		if (place !== "end") expect(text).not.toMatch(RUNNING);
+		expect(text).toMatch(/\n Test Files {2}1 passed \(1\)\n/);
+		expect(run.isCursorVisible).toBe(true);
+		expect(run.exitCode).toBe(0);
+	});
+
+	it("T-116: the view does not start again in the next run", async () => {
+		const reporters = ["./live/broken-reporter.ts"];
+		const env = { BROKEN: "start", PAUSE: "100" };
+		const run = start(["live/slow"], { watch: true, config: "live/watch.config.ts", reporters, env });
+		const isWaiting = (screen: string) => screen.includes("press h to show help");
+		expect((await run.until("the first run", isWaiting)).join("\n")).toContain("The live view stopped");
+		const from = Date.now();
+		run.type("r");
+		// Vitest has cleared the window
+		const second = await run.until("the second run", (screen) => /RERUN/.test(screen) && isWaiting(screen), from);
+		expect(second.join("\n")).toContain("Test Files  1 passed (1)");
+		expect(second.join("\n")).not.toContain("The live view");
+		run.type("q");
+		await run.end();
+		expect(run.exitCode).toBe(0);
+	});
+
+	it.each(["0", "NaN"])("T-133: a terminal that tells the size %s during the run", async (SIZE) => {
+		const run = start(["live/slow"], { reporters: ["./live/broken-reporter.ts"], env: { SIZE, PAUSE: "1000" } });
+		await run.until("later drawings", (screen) => /Pay an order {2}0\.[5-9]s/.test(screen));
 		await run.end();
 		expectClean(run, 0);
-		const text = withoutTimes(run.text());
-		expect(text).toContain(
-			[
-				" ✓ live/slow.test.ts > Orders > Find an order <time>",
-				"The live view stopped: no size, password=***",
-				" ✓ live/slow.test.ts > Orders > Pay an order <time>",
-				"",
-				" Test Files  1 passed (1)",
-			].join("\n")
-		);
+		expect(run.text()).toContain("✓ live/slow.test.ts > Orders > Pay an order");
 	});
 
 	/** Changes the size of the window and waits for a drawing that is right */
@@ -399,8 +445,79 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.exitCode).toBe(0);
 	});
 
+	it.each([
+		["after", 1],
+		["before", 1],
+		// It looks like any other path
+		["path", 0],
+		["collecting", 0],
+		["collecting before", 0],
+	])("T-132: a reporter of the user that writes to the terminal too: %s", async (OTHER, notes) => {
+		const env = { OTHER, PAUSE: "500" };
+		const run = await start(["live/slow"], { config: "live/other-reporters.config.ts", reporters: [], env }).end();
+		expectClean(run, 0);
+		expect(count(run.text(), 'TesturioReporter: remove "CompanyReporter" from reporters')).toBe(notes);
+		expect(run.output.includes("→ 3")).toBe(notes === 0);
+		expect(count(run.text(), "✓ live/slow.test.ts > Orders > Pay an order")).toBe(1);
+	});
+
+	it.each([
+		["exit", 3],
+		["error", 1],
+		["rejection", 1],
+		["Ctrl+C", 130],
+	])("T-131: nothing is lost when the process ends early: %s", async (HOW, exitCode) => {
+		const env = { HOW, PAUSE: "20000" };
+		const run = start(["live/slow"], { config: "live/ending.config.ts", rows: 40, env });
+		if (HOW === "Ctrl+C") {
+			await run.until("a running step", (screen) => screen.includes("→ 3") && screen.includes("<60>"));
+			run.type("\u0003");
+		}
+		await run.end();
+		const text = run.text();
+		const [, total] = /^total (\d+)$/m.exec(text) ?? [];
+		expect(Number(total), text).toBeGreaterThan(50);
+		// All of them, in their order, ten in a line
+		expect(text.match(/<\d+>/g)).toEqual(Array.from({ length: Number(total) }, (_, index) => `<${index + 1}>`));
+		expect(text).toContain("<21><22><23><24><25><26><27><28><29><30>\n");
+		if (exitCode === 1) expect(text).toContain("the end of the process");
+		expect(text).not.toMatch(RUNNING);
+		expect(run.isCursorVisible).toBe(true);
+		expect(run.exitCode).toBe(exitCode);
+	});
+
+	it("T-131: a text in pieces looks as in the plain view", async () => {
+		const [live, plain] = [
+			await start(["live/pieces"]).end(),
+			await start(["live/pieces"], { reporters: ["./live/plain-reporter.ts"] }).end(),
+		];
+		expect(live.output).toMatch(RUNNING);
+		expect(plain.text()).toContain("progress 5");
+		expect(withoutTimes(live.text())).toBe(withoutTimes(plain.text()));
+	});
+
+	it.each([
+		["tests", {}, "Killed > Create user"],
+		["the start of a scenario", { DIE_AT_START: "1" }, "Killed  starting components"],
+	])("T-137: a process that is killed does not run any more: %s", async (_, more, name) => {
+		const run = start(["live/killed", "live/slow"], { env: { PAUSE: "4000", ...more }, rows: 40 });
+		await run.until("both files", (screen) => screen.includes(name) && screen.includes("Pay an order"));
+		const lines = lastPart(
+			await run.until("one file", (screen) => /Pay an order {2}[2-4]\.\ds/.test(screen) && isWhole(screen))
+		);
+		expect(lines).toEqual([
+			expect.stringMatching(/^ \S Orders > Pay an order {2}[2-4]\.\ds$/),
+			expect.stringMatching(/^ {5}✓ 1/),
+			expect.stringMatching(/^ {5}✓ 2/),
+			expect.stringMatching(/^ {5}→ 3/),
+			" 1 of 4 done",
+		]);
+		await run.end();
+		expectClean(run, 1);
+	});
+
 	it("T-122: watch mode, two runs and a filter", async () => {
-		const run = start(["live/slow"], { watch: true, env: { PAUSE: "1000" } });
+		const run = start(["live/slow"], { watch: true, config: "live/watch.config.ts", env: { PAUSE: "1000" } });
 		await run.until("the first run", (screen) => /Pay an order {2}0\.[3-9]s/.test(screen));
 		const waiting = await run.until("the end", (screen) => screen.includes("press h to show help"));
 		expect(waiting.join("\n")).not.toMatch(RUNNING);

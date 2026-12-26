@@ -22,19 +22,15 @@ export function hasRoom({ rows = 24, columns = 80 }: TerminalSize): boolean {
 	return rows >= MIN_ROWS && columns >= MIN_COLUMNS;
 }
 
+/** For the drawing. Some terminals tell 0, or no number at all */
+export function sizeOf({ rows, columns }: TerminalSize): { rows: number; columns: number } {
+	return { rows: rows || 24, columns: columns || 80 };
+}
+
 /** @param env - `CI` and `TERM` count, only for "auto" */
 export function isLive(view: ReporterView, terminal: TerminalSize, env: NodeJS.ProcessEnv): boolean {
 	if (view === "plain" || !terminal.isTTY) return false;
 	if (view === "live") return true;
 	const isCI = Boolean(env.CI) && env.CI !== "false";
 	return !isCI && env.TERM !== "dumb" && hasRoom(terminal);
-}
-
-/** Reporters of Vitest that write to the terminal during a run */
-const TERMINAL_REPORTERS = ["default", "verbose", "dot", "tree", "minimal", "agent", "tap", "tap-flat"];
-
-/** Name of the first reporter that writes to the terminal too */
-export function secondReporter(reporters: ReadonlyArray<object | string>): string | undefined {
-	const names = reporters.map((one) => (Array.isArray(one) ? one[0] : one));
-	return TERMINAL_REPORTERS.find((name) => names.includes(name));
 }

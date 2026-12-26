@@ -25,8 +25,7 @@ export interface RunningTest extends Named {
 }
 
 /** Start or stop of the components of a scenario */
-export interface RunningHook {
-	title: string;
+export interface RunningHook extends Named {
 	/** "starting components" */
 	action: string;
 	since: number;
@@ -49,7 +48,7 @@ export class LiveState {
 	/** By the id of the describe() or file */
 	readonly hooks = new Map<string, RunningHook>();
 	/** Test files that load, by their id */
-	readonly files = new Map<string, string>();
+	readonly files = new Map<string, Named>();
 	/** Ids of the collected tests that have not ended. The same test may be told more than once */
 	private readonly waiting = new Set<string>();
 	private readonly done = new Set<string>();
@@ -102,8 +101,8 @@ export class LiveState {
 		this.hooks.delete(id);
 	}
 
-	fileQueued(id: string, name: string): void {
-		this.files.set(id, name);
+	fileQueued(id: string, file: Named): void {
+		this.files.set(id, file);
 	}
 
 	fileLoaded(id: string): void {

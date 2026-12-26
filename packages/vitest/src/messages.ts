@@ -28,6 +28,8 @@ export interface ErrorMessage {
 export interface ScenarioMeta {
 	/** Name of the scenario */
 	scenario: string;
+	/** The process that runs the file. Set on the describe() or file when the steps are sent */
+	pid?: number;
 	/** Set on the describe() or file when the scenario has stopped */
 	end?: ScenarioEnd;
 }

@@ -138,13 +138,13 @@ export default defineConfig({
 ```text
  ✓ users.test.ts > Users > Get user 21ms
  × users.test.ts > Users > Log in 12ms
-   → Assertion failed: is ok
+   → Assertion "is ok" failed: expected 200, received 401
      ✓ 1 Request login
      ✓ 2 Handle request login
      ✗ 3 Handle response for login
 ```
 
-Below a failed test stands the first line of its error; "Failed Tests" at the end has the whole text. With `verbose: true` it prints the steps of all tests and what they have sent and received. Without this reporter the warnings are texts on stderr.
+Below a failed test stands its error in one line; "Failed Tests" at the end has the whole text. With `verbose: true` it prints the steps of all tests and what they have sent and received. Without this reporter the warnings are texts on stderr.
 
 ### Live View
 
@@ -154,7 +154,7 @@ In a terminal the reporter shows the test cases that run now, with their steps a
 
 - The one that has run longest is at the top. What does not fit into the window is counted, for example `+3 more`.
 - The last line tells how many tests are done: `12 of 40 done, 1 failed`. The total grows while files load. Tests that a filter or `skip` leaves out do not count.
-- Test cases with equal names have their file before them while they run at the same time.
+- Test cases with equal names have their file before them while they run at the same time. With several projects of Vitest each line starts with its project: `|api| Users > Get user`.
 - Components that start or stop have a line too: `Users  starting components  2.3s`.
 - Tests without `scenarioTest()` have their name and time, but no steps.
 
@@ -178,9 +178,17 @@ export default defineConfig({
 | `'live'` | in a terminal, also in CI |
 | `'plain'` | never |
 
-- `default`, `verbose` and other reporters of Vitest that write to the terminal do not belong beside `TesturioReporter`: with one of them it uses the plain view and tells which one to remove.
+- `default`, `verbose` and other reporters of Vitest that write to the terminal do not belong beside `TesturioReporter`: with one of them, or an object of your own class that extends one, it uses the plain view and tells which one to remove. A reporter that is given by its path is not noticed.
 - Colours follow `NO_COLOR` and `FORCE_COLOR`.
-- A `globalSetup` or a plugin that prints while tests run, or a window that becomes lower than the live view, can leave an old copy of it above. No output is lost.
+- What tests, `globalSetup` and plugins print stays above the live view, up to 0.1 seconds later.
+- A window that becomes lower than the live view can keep an old copy of it above.
+
+The live view can erase lines in two cases:
+
+- **A child process writes to the terminal itself**, for example a server that `globalSetup` starts with `stdio: 'inherit'`. Send its output through `process.stdout`: `child.stdout.pipe(process.stdout)`.
+- **The window gets narrower in a terminal that does not wrap its lines again**, for example the old console of Windows.
+
+With `view: 'plain'` no line is ever erased.
 
 ## CI
 

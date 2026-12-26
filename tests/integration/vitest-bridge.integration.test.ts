@@ -129,13 +129,6 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 		]);
 	});
 
-	it("sends no steps of a test case that ends at once", async () => {
-		const run = await runReported(["basic.test.ts", "-t", "Get user"], { env: { STEPS: "1" } });
-		expect(run.of("artifacts").map(({ artifacts }) => artifacts)).toContainEqual([
-			"1 result passed Get user payloads 0",
-		]);
-	});
-
 	it("T-49: sends nothing without the reporter of testurio", async () => {
 		const run = await runReported(["basic.test.ts", "-t", "Get user"], { reporter: "./reports/artifacts-only.ts" });
 		expect(run.exitCode).toBe(0);

@@ -118,7 +118,7 @@ describe("renderLive", () => {
 		add(state, { title: "Orders > Again", time: 1000, attempt: 3, repeats: true });
 		state.hookStarted("one", { title: "Users", action: "starting components" }, NOW - 2300);
 		state.hookStarted("two", { title: "Shop", action: "stopping components" }, NOW - 800);
-		state.fileQueued("file", "tests/orders.test.ts");
+		state.fileQueued("file", { title: "tests/orders.test.ts" });
 		expect(render(state)).toEqual([
 			" ⠋ Users  starting components  2.3s",
 			" ⠋ Orders > Pay (retry x1)  2.0s",
@@ -131,8 +131,8 @@ describe("renderLive", () => {
 	it("T-102: files that load, only when nothing runs", () => {
 		const state = new LiveState();
 		expect(render(state)).toEqual([]);
-		state.fileQueued("one", "tests/orders.test.ts");
-		state.fileQueued("two", "tests/users.test.ts");
+		state.fileQueued("one", { title: "tests/orders.test.ts" });
+		state.fileQueued("two", { title: "tests/users.test.ts" });
 		expect(render(state)).toEqual([" ⠋ tests/orders.test.ts", " ⠋ tests/users.test.ts"]);
 	});
 
@@ -252,7 +252,7 @@ describe("renderLive", () => {
 	it("T-105: one line for files, none when nothing runs", () => {
 		const state = new LiveState();
 		expect(render(state, { rows: 4 })).toEqual([]);
-		state.fileQueued("one", "tests/orders.test.ts");
+		state.fileQueued("one", { title: "tests/orders.test.ts" });
 		expect(render(state, { rows: 4 })).toEqual([" ⠋ 1 loading"]);
 	});
 
@@ -279,7 +279,7 @@ describe("renderLive", () => {
 
 		it("also between two files and while files load, not before the first test is known", () => {
 			const state = new LiveState();
-			state.fileQueued("one", "tests/orders.test.ts");
+			state.fileQueued("one", { title: "tests/orders.test.ts" });
 			expect(render(state)).toEqual([" ⠋ tests/orders.test.ts"]);
 			collect(state, { done: 2, total: 2 });
 			expect(render(state)).toEqual([" ⠋ tests/orders.test.ts", " 2 of 2 done"]);
@@ -308,7 +308,7 @@ describe("renderLive", () => {
 	describe("T-128: equal names", () => {
 		const [A, B] = ["tests/a.test.ts", "tests/b.test.ts"];
 
-		it("have their file before them, and their project when the file is the same too", () => {
+		it("have their file before them, but not in different projects", () => {
 			const get = { title: "Users > Get user" };
 			const state = stateOf({ ...get, file: A }, { ...get, file: B }, { title: "Users > Log in", file: A });
 			expect(render(state)).toEqual([
@@ -321,10 +321,9 @@ describe("renderLive", () => {
 				` ⠋ ${A} > Users > Get user  3.1s`,
 				` ⠋ ${B} > Users > Get user  3.1s`,
 				" ⠋ Users > Log in  3.1s",
-				` ⠋ |node| ${B} > Users > Get user  3.1s`,
+				" ⠋ |node| Users > Get user  3.1s",
 			]);
 			state.testEnded("test 1");
-			state.testEnded("test 3");
 			expect(render(state)[0]).toBe(" ⠋ Users > Get user  3.1s");
 		});
 
@@ -373,6 +372,49 @@ describe("renderLive", () => {
 			expect(lines[0]).toContain("…Pay an order");
 			expect(lines[1]).toContain("…Cancel an order");
 		});
+	});
+
+	describe("T-134: the project", () => {
+		it("before all that runs and loads", () => {
+			const state = stateOf({ project: "api", attempt: 2 }, { project: "ui\nkit" });
+			state.hookStarted("one", { title: "Users", action: "starting components", project: "api" }, NOW);
+			expect(render(state)).toEqual([
+				" ⠋ |api| Orders > Pay (retry x1)  3.1s",
+				" ⠋ |ui kit| Orders > Pay  3.1s",
+				" ⠋ |api| Users  starting components  0.0s",
+			]);
+			const loading = new LiveState();
+			loading.fileQueued("one", { title: "tests/a.test.ts", project: "api" });
+			expect(render(loading)).toEqual([" ⠋ |api| tests/a.test.ts"]);
+		});
+
+		it("stays when the name is cut, and leaves room for the name", () => {
+			const title = "Users of the shop > Get a user by the number of the last order";
+			const state = stateOf({ title, project: "api" }, { title, project: "a project with a long name" });
+			expect(render(state, { columns: 45 })).toEqual([
+				" ⠋ |api| …the number of the last order  3.1s",
+				" ⠋ |a project… …mber of the last order  3.1s",
+			]);
+			for (let columns = 30; columns < 130; columns++) {
+				for (const line of render(state, { columns })) {
+					expect(stringWidth(line)).toBeLessThanOrEqual(columns - 1);
+					expect(line).toMatch(/^ ⠋ \|a.* .*order {2}3\.1s$/);
+				}
+			}
+		});
+	});
+
+	it("T-135: characters that turn the direction of the text", () => {
+		const turned = "\u202Egnp\u202C.\u2066a\u2069\u200F\u200E\u061C";
+		const state = stateOf({ title: `Get ${turned}`, project: `${turned}`, steps: [[turned, "running", 100]] });
+		add(state, { title: `Get ${turned}`, project: `${turned}`, file: `${turned}.ts` });
+		expect(render(state)).toEqual([
+			" ⠋ |gnp.a| Get gnp.a  3.1s",
+			"     → 1 gnp.a  0.1s",
+			" ⠋ |gnp.a| gnp.a.ts > Get gnp.a  3.1s",
+		]);
+		// Letters that are written from right to left, and signs that join, stay
+		expect(render(stateOf({ title: "שלום 👨‍👩‍👧" }))).toEqual([" ⠋ שלום 👨‍👩‍👧  3.1s"]);
 	});
 
 	it("T-128: a name that is the start and the end of another one", () => {

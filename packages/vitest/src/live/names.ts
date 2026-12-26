@@ -1,36 +1,28 @@
 /**
- * Names of what runs. Equal ones get their file and their project, so that they can be told apart.
+ * Names of what runs. Equal ones of a project get their file, so that they can be told apart.
  */
 
-import { stripVTControlCharacters } from "node:util";
 import cliTruncate from "cli-truncate";
-import { redactText } from "testurio/internal";
+import { oneLine } from "../one-line";
 
 export interface Named {
 	/** "Orders > Pay an order" */
 	title: string;
 	/** Missing when a scenario starts or stops */
 	file?: string;
-	/** Name of the project of Vitest. Empty: it has none */
+	/** Name of the project of Vitest. Missing when there is only one */
 	project?: string;
 }
 
 /** The names of all that run, in the same order */
 export function namesOf(running: readonly Named[]): string[] {
 	const names = running.map(({ title }) => oneLine(title));
-	extendEqual(names, (index) => running[index].file, " > ");
-	// In the form that Vitest has without colours
-	extendEqual(names, (index) => running[index].project && `|${running[index].project}|`, " ");
-	return names;
-}
-
-/** Sets the text of each one before its name when another one has the same name */
-function extendEqual(names: string[], textOf: (index: number) => string | undefined, sign: string): void {
+	const keys = running.map(({ project }, index) => JSON.stringify([project, names[index]]));
 	const counts = new Map<string, number>();
-	for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-	names.forEach((name, index) => {
-		const text = textOf(index);
-		if (text && (counts.get(name) ?? 0) > 1) names[index] = `${oneLine(text)}${sign}${name}`;
+	for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+	return names.map((name, index) => {
+		const { file } = running[index];
+		return file && counts.get(keys[index]) !== 1 ? `${oneLine(file)} > ${name}` : name;
 	});
 }
 
@@ -63,9 +55,4 @@ function sameStart(one: string, two: string): number {
 	let index = 0;
 	while (index < one.length && one.codePointAt(index) === two.codePointAt(index)) index++;
 	return index;
-}
-
-/** Names come from the user: no code of a terminal, no line break and no secret passes */
-export function oneLine(text: string): string {
-	return redactText(stripVTControlCharacters(text).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " "));
 }

@@ -73,7 +73,7 @@ export class ScenarioSuite {
 			throw vitestError("ERR_SCENARIO_SUITE", { scenario: scenario.name, otherScenario });
 		}
 		homes.set(keyOf(this.home), scenario.name);
-		this.meta.testurio = { scenario: scenario.name };
+		this.meta.testurio = { scenario: scenario.name, pid: reporterSettings()?.steps ? process.pid : undefined };
 		beforeTests(() => this.start());
 		afterAll(() => this.stop(), 0);
 		// Vitest leaves out the rest of the afterAll() hooks when one of the user fails, but not what is around them

@@ -79,10 +79,12 @@ const isResult = (artifact: ReturnType<TestCase["artifacts"]>[number]): artifact
 /** What this try of a test has sent. undefined: the test case did not run in it, or it was not sent */
 export function sentResult(test: TestCase): ResultArtifact | undefined {
 	const attempt = decidingTry(test);
-	return test
-		.artifacts()
-		.filter(isResult)
-		.findLast((artifact) => artifact.attempt === attempt);
+	return sentResults(test).findLast((artifact) => artifact.attempt === attempt);
+}
+
+/** Of all tries */
+export function sentResults(test: TestCase): ResultArtifact[] {
+	return test.artifacts().filter(isResult);
 }
 
 /** For one run of Vitest */

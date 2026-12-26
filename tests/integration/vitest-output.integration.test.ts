@@ -46,8 +46,8 @@ describe("Output", { timeout: 60_000 }, () => {
          Arrived instead: "POST /work" (1)
 
  × ${FILE} > Users > Checkout > Log in 1ms (retry x1)
-   → Assertion failed
-   → Assertion failed
+   → Assertion failed: expected "two", received "one"
+   → Assertion failed: expected "two", received "one"
      ✓ 1 Request work
      ✓ 2 Handle request work
      ✗ 3 Handle response for work

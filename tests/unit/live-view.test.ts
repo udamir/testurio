@@ -2,11 +2,11 @@
  * When the live view is used, and what stands between it and the terminal.
  */
 
-import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DefaultReporter, DotReporter, JUnitReporter, TapFlatReporter, VerboseReporter } from "vitest/node";
+import { secondReporter } from "../../packages/vitest/src/live/second-reporter";
 import { StepSender } from "../../packages/vitest/src/live/step-sender";
-import { LastText } from "../../packages/vitest/src/live/streams";
-import { isLive, type ReporterView, secondReporter, type TerminalSize } from "../../packages/vitest/src/live/view";
+import { isLive, type ReporterView, type TerminalSize } from "../../packages/vitest/src/live/view";
 import type { StepMessage } from "../../packages/vitest/src/messages";
 
 const TERMINAL = { isTTY: true, rows: 24, columns: 80 };
@@ -26,6 +26,10 @@ describe("choice of the view", () => {
 		["4 rows", "auto", { isTTY: true, rows: 4, columns: 30 }, {}, false],
 		["29 columns", "auto", { isTTY: true, rows: 5, columns: 29 }, {}, false],
 		["live in CI", "live", TERMINAL, { CI: "1", TERM: "dumb" }, true],
+		["a window of 0 columns", "auto", { isTTY: true, rows: 24, columns: 0 }, {}, false],
+		["a window of 0 rows", "auto", { isTTY: true, rows: 0, columns: 80 }, {}, false],
+		["no number as size", "auto", { isTTY: true, rows: Number.NaN, columns: Number.NaN }, {}, false],
+		["live without a size", "live", { isTTY: true, rows: 0, columns: 0 }, {}, true],
 		["live in a small window", "live", { isTTY: true, rows: 4, columns: 20 }, {}, true],
 		["live in a pipe", "live", PIPE, {}, false],
 		["plain in a terminal", "plain", TERMINAL, {}, false],
@@ -42,6 +46,34 @@ describe("choice of the view", () => {
 		[undefined, []],
 	])("finds the reporter that writes to the terminal too: %s", (name, reporters) => {
 		expect(secondReporter(reporters)).toBe(name);
+	});
+
+	it("T-132: finds an object whose class extends a reporter that writes to the terminal", () => {
+		class Own extends VerboseReporter {}
+		class Company extends DotReporter {}
+		const nameless = new (class extends class extends DefaultReporter {} {})();
+		const own = new Own();
+		// As `export default class extends DefaultReporter {}`
+		const { default: Exported } = { default: class extends DefaultReporter {} };
+		const others = [new Company(), new DefaultReporter(), new TapFlatReporter(), nameless, new Exported(), new Own()];
+		const names = others.map((other) => {
+			return secondReporter(["junit", own, {}, other], own);
+		});
+		expect(names).toEqual([
+			"Company",
+			"DefaultReporter",
+			"TapFlatReporter",
+			"DefaultReporter",
+			"DefaultReporter",
+			"Own",
+		]);
+		expect(secondReporter([own, new JUnitReporter({}), {}, "./own.ts"], own)).toBeUndefined();
+		// Of another copy of Vitest
+		const copy = { TapReporter: class {} };
+		expect(secondReporter([own, new copy.TapReporter()], own)).toBe("TapReporter");
+		expect(secondReporter([Object.create(null), new (class {})()], own)).toBeUndefined();
+		// The name that stands in the config is found first
+		expect(secondReporter([new Company(), ["dot", {}]], own)).toBe("dot");
 	});
 });
 
@@ -94,45 +126,5 @@ describe("StepSender", () => {
 		unused.add(step(1));
 		await new Promise((resolve) => setTimeout(resolve, 120));
 		expect(send).not.toHaveBeenCalled();
-	});
-});
-
-describe("LastText", () => {
-	/** `written` is what `bytesWritten` of a terminal tells */
-	const stream = (isTTY: boolean) => Object.assign(new PassThrough(), { isTTY, bytesWritten: 0 });
-
-	it("knows whether the last text has a line end", () => {
-		const terminal = stream(true);
-		const text = new LastText({ terminal, errors: stream(false) });
-		expect(text.isOpen).toBe(false);
-		text.around(() => (terminal.bytesWritten += 3), false);
-		expect([text.isOpen, text.checkOthers()]).toEqual([true, false]);
-		text.around(() => (terminal.bytesWritten += 3), true);
-		expect([text.isOpen, text.checkOthers()]).toEqual([false, false]);
-		// The inner one knows it
-		text.around(() => text.around(() => (terminal.bytesWritten += 3), false));
-		expect(text.isOpen).toBe(true);
-	});
-
-	it("sees the text of others, on stderr only when it is a terminal", () => {
-		const [terminal, errors, file] = [stream(true), stream(true), stream(false)];
-		const [text, other] = [new LastText({ terminal, errors }), new LastText({ terminal, errors: file })];
-		file.bytesWritten += 5;
-		expect([other.checkOthers(), other.isOpen]).toEqual([false, false]);
-		errors.bytesWritten += 5;
-		expect([text.checkOthers(), text.isOpen, text.checkOthers()]).toEqual([true, true, false]);
-		terminal.bytesWritten += 5;
-		expect([other.checkOthers(), other.isOpen]).toEqual([true, true]);
-	});
-
-	it("keeps what a failed call has written", () => {
-		const terminal = stream(true);
-		const text = new LastText({ terminal, errors: stream(false) });
-		const fail = () => {
-			terminal.bytesWritten += 3;
-			throw new Error("closed");
-		};
-		expect(() => text.around(fail, true)).toThrow("closed");
-		expect(text.checkOthers()).toBe(false);
 	});
 });

@@ -2,21 +2,22 @@
  * The live part at the end of the terminal. `log-update` draws it.
  */
 
-import { clearScreenDown, moveCursor } from "node:readline";
+import { clearScreenDown, cursorTo, moveCursor } from "node:readline";
 import { styleText } from "node:util";
 import cliTruncate from "cli-truncate";
 import { createLogUpdate } from "log-update";
+import { oneLine } from "../one-line";
 import type { RenderOptions } from "./render";
-import type { LastText, Terminal } from "./streams";
+import type { Output } from "./streams";
+import { MIN_ROWS } from "./view";
 
 /** Time between two drawings (ms) */
 const INTERVAL = 100;
 
 export interface ScreenOptions {
-	terminal: Terminal;
-	lastText: LastText;
+	output: Output;
 	render: (options: RenderOptions) => string[];
-	/** Called once. The live part is gone then */
+	/** Called once. Then only `stop()` is left to call */
 	onError: (error: unknown) => void;
 }
 
@@ -24,91 +25,79 @@ export class LiveScreen {
 	// Vitest hides the cursor in a terminal and shows it at the end, also after a signal
 	private readonly update;
 	private readonly color: boolean;
-	private timer?: NodeJS.Timeout;
+	private readonly timer: NodeJS.Timeout;
 	private frame = 0;
 	/** Empty: there is no live part on the screen */
 	private lines: string[] = [];
 	/** Width of the window when they were drawn */
 	private columns = 0;
-	private depth = 0;
 
 	constructor(private readonly options: ScreenOptions) {
-		const { terminal } = options;
-		this.update = createLogUpdate(terminal, { showCursor: true });
-		this.color = styleText("red", "x", { stream: terminal }) !== "x";
+		const { output } = options;
+		this.update = createLogUpdate(output.canvas, { showCursor: true });
+		this.color = styleText("red", "x", { stream: output.terminal }) !== "x";
 		this.timer = setInterval(() => {
-			this.frame++;
-			this.guard(() => this.draw());
+			try {
+				this.draw();
+			} catch (error) {
+				options.onError(error);
+			}
 		}, INTERVAL).unref();
+		output.collect();
 	}
 
-	/**
-	 * Everything that is printed during the call stays, above the live part.
-	 *
-	 * @param endsLine - Whether the text has a line end. Without one more of it may come: the live part waits
-	 */
-	above<T>(print: () => T, endsLine?: boolean): T {
-		if (this.depth++ === 0) this.guard(() => this.clear());
-		try {
-			return this.options.lastText.around(print, endsLine);
-		} finally {
-			if (--this.depth === 0 && !this.options.lastText.isOpen) this.guard(() => this.draw());
-		}
-	}
-
-	/** Takes the live part away for good */
+	/** Takes the live part away for good, and writes all that waits */
 	stop(): void {
 		clearInterval(this.timer);
-		this.timer = undefined;
-		this.clear();
-	}
-
-	private guard(call: () => void): void {
-		if (!this.timer) return;
 		try {
-			call();
-		} catch (error) {
-			clearInterval(this.timer);
-			this.timer = undefined;
-			this.options.onError(error);
+			this.clear();
+		} finally {
+			this.options.output.end();
 		}
 	}
 
 	private draw(): void {
-		const { terminal, lastText, render } = this.options;
-		const { rows = 24, columns = 80 } = terminal;
-		const lines = render({ rows, columns, now: Date.now(), frame: this.frame, color: this.color });
-		if (lines.length === 0 || columns < this.columns || lastText.checkOthers()) this.clear();
-		if (lines.length === 0) return;
-		this.lines = ["", ...lines];
+		const { output, render } = this.options;
+		const { rows, columns } = output.canvas;
+		// The lines may wrap in a window that got narrower. `log-update` does not know it
+		if (output.hasLines || columns < this.columns) this.clear();
+		output.flush();
+		const open = rows > MIN_ROWS ? openLine(output.openText, columns) : [];
+		const lines = render({
+			rows: rows - open.length,
+			columns,
+			now: Date.now(),
+			frame: this.frame++,
+			color: this.color,
+		});
+		const part = [...open, ...(lines.length > 0 ? ["", ...lines] : [])];
+		if (part.length === 0) {
+			this.clear();
+			return;
+		}
+		output.endLine();
+		this.lines = part;
 		this.columns = columns;
-		lastText.around(() => {
-			// The live part starts on a line of its own, because the whole line is erased with it
-			if (lastText.isOpen) terminal.write("\n");
-			this.update(this.lines.join("\n"));
-		}, true);
+		this.update(part.join("\n"));
 	}
 
 	private clear(): void {
-		const { terminal, lastText } = this.options;
-		const { columns = 80 } = terminal;
+		const { canvas } = this.options.output;
+		const { columns } = canvas;
 		const lines = this.lines.splice(0);
 		if (lines.length === 0) return;
-		// An open text stands where the live part ended: better an old copy of it than a lost text
-		const hasOpenText = lastText.checkOthers() || lastText.isOpen;
-		lastText.around(() => {
-			if (!hasOpenText && columns >= this.columns) {
-				this.update.clear();
-				return;
-			}
-			// `log-update` does not know that the terminal has made several lines of one when the window got narrower
-			if (!hasOpenText) {
-				moveCursor(terminal, 0, -lines.reduce((sum, line) => sum + rowsOf(line, columns), 0));
-				clearScreenDown(terminal);
-			}
-			this.update.done();
-		});
+		// Keys that the user has pressed may have moved it
+		cursorTo(canvas, 0);
+		moveCursor(canvas, 0, -lines.reduce((sum, line) => sum + rowsOf(line, columns), 0));
+		clearScreenDown(canvas);
+		this.update.done();
 	}
+}
+
+/** What a terminal shows of a text without a line end: a progress starts its line again and again */
+function openLine(text: string, columns: number): string[] {
+	const line = oneLine(text.split("\r").findLast(Boolean) ?? "");
+	return line ? [cliTruncate(line, columns - 1)] : [];
 }
 
 /** Lines of the window that a text takes. `cli-truncate` leaves a text alone that fits into a width */
