@@ -173,7 +173,7 @@ export class TestCaseBuilder implements ITestCaseContext {
 	 *   const server = test.use(new Server("backend", { ... }));
 	 *   const api = test.use(new Client("api", { ... }));
 	 *   api.request("test", { method: "GET", path: "/test" });
-	 *   server.onRequest("test").mockResponse(() => ({ ... }));
+	 *   server.onRequest("test", { method: "GET", path: "/test" }).mockResponse(() => ({ ... }));
 	 * });
 	 *
 	 * // DataSource component

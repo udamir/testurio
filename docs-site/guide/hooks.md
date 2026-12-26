@@ -5,8 +5,10 @@ Hooks intercept, check, change and answer the messages that flow through compone
 <!-- snippet
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, Subscriber, testCase } from 'testurio';
 import type { AsyncClientStepBuilder, AsyncServerStepBuilder, SubscriberStepBuilder, SyncClientStepBuilder, SyncServerStepBuilder } from 'testurio';
+import { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
 import { WebSocketProtocol } from '@testurio/protocol-ws';
 
+declare const grpcMock: SyncServerStepBuilder<GrpcUnaryProtocol>;
 declare const api: SyncClientStepBuilder<HttpProtocol<UserApi>>;
 declare const mock: SyncServerStepBuilder<HttpProtocol<UserApi>>;
 declare const proxy: SyncServerStepBuilder<HttpProtocol<UserApi>>;
@@ -161,6 +163,14 @@ Give no answer. An HTTP server closes the connection, a proxy does not forward t
 
 ```typescript
 proxy.onRequest('deleteUser', { method: 'DELETE', path: '/users/{id}' }).drop();
+```
+
+A gRPC client gets the status `CANCELLED`. A lost connection has the status `UNAVAILABLE`, which many clients answer with a retry. Send it yourself to test that:
+
+```typescript
+import { status } from '@grpc/grpc-js';
+
+grpcMock.onRequest('GetUser').mockResponse(() => ({ code: status.UNAVAILABLE }));
 ```
 
 ### `.proxy(fn?)`

@@ -16,7 +16,7 @@ import {
 	type OptionRules,
 	redactValue,
 } from "testurio/internal";
-import { convertStopError, convertTestCase, convertToContainer } from "./result-converter";
+import { convertFailedRun, convertStopError, convertTestCase, convertToContainer } from "./result-converter";
 import type { AllureReporterOptions } from "./types";
 import { FileSystemWriter } from "./writers/file-writer";
 import type { AllureWriter } from "./writers/writer";
@@ -161,6 +161,11 @@ export class AllureReporter implements TestReporter {
 		this.runs.delete(id);
 
 		const writer = this.getWriter();
+		if (!result.passed && result.totalTests === 0) {
+			const failure = convertFailedRun(result, this.options);
+			writer.writeTestResult(failure);
+			testCaseUuids.push(failure.uuid);
+		}
 		writer.writeContainer(convertToContainer(result, testCaseUuids, afters));
 		const { environmentInfo } = this.options;
 		if (environmentInfo) writer.writeEnvironment(redactValue(environmentInfo) as typeof environmentInfo);

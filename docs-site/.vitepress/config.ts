@@ -50,6 +50,7 @@ export default defineConfig({
             { text: 'Test Lifecycle', link: '/guide/test-lifecycle' },
             { text: 'Test Runner', link: '/guide/test-runner' },
             { text: 'Keep Components Running', link: '/guide/kept-components' },
+            { text: 'System in a Container', link: '/guide/container' },
             { text: 'CLI', link: '/guide/cli' },
             { text: 'Reporting', link: '/guide/reporting' },
             { text: 'Kafka Broker for Tests', link: '/guides/kafka-test-broker' },

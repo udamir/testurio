@@ -1,0 +1,17 @@
+syntax = "proto3";
+package files;
+
+message Name { string name = 1; }
+message Bytes { int32 size = 1; }
+message UploadPart { string trace = 1; oneof part { Name begin = 2; Bytes chunk = 3; } }
+message Receipt { oneof result { Name saved = 1; string refused = 2; } }
+message Query { oneof by { Name by_name = 1; int32 by_id = 2; } }
+message DownloadPart { oneof part { Name begin = 1; Bytes chunk = 2; } }
+message Say { oneof payload { Name join = 1; Bytes data = 2; } oneof reply_to { string user = 3; int32 room = 4; } }
+message Heard { oneof payload { Name joined = 1; Bytes data = 2; } }
+
+service Files {
+  rpc Upload (stream UploadPart) returns (Receipt);
+  rpc Download (Query) returns (stream DownloadPart);
+  rpc Talk (stream Say) returns (stream Heard);
+}

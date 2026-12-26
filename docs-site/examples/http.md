@@ -63,6 +63,7 @@ const getUser = testCase('get a user', (test) => {
 });
 
 const result = await scenario.run(getUser);
+if (!result.passed) process.exitCode = 1;
 ```
 
 `req.params` has the values of the `{name}` parts of the path.
@@ -89,6 +90,7 @@ const createUser = testCase('create a user', (test) => {
 });
 
 const created = await scenario.run(createUser);
+if (!created.passed) process.exitCode = 1;
 ```
 
 An object is sent as JSON. For another format set the `Content-Type` header.
@@ -113,6 +115,7 @@ const details = testCase('check the user', (test) => {
 });
 
 const checked = await scenario.run(details);
+if (!checked.passed) process.exitCode = 1;
 ```
 
 ## Slow Server
@@ -133,6 +136,7 @@ const slow = testCase('slow answer', (test) => {
 });
 
 const answered = await scenario.run(slow);
+if (!answered.passed) process.exitCode = 1;
 ```
 
 A client waits up to 30 s for a response. Change it with `new HttpProtocol({ timeout: 2000 })`, or for one request with `timeout` in its data.
@@ -162,6 +166,7 @@ const untilReady = testCase('wait until ready', (test) => {
 });
 
 const ready = await scenario.run(untilReady);
+if (!ready.passed) process.exitCode = 1;
 ```
 
 After the timeout the step fails with a `RetryTimeoutError`. See [Polling & Retry](/guide/polling-and-retry).

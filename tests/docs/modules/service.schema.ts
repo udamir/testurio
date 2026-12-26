@@ -41,6 +41,35 @@ export const userServiceSchema = {
 	},
 };
 
+/**
+ * Protocol schema bridge for schema-first usage.
+ *
+ * With validation:
+ *   new GrpcStreamProtocol({
+ *     schema: userServiceStreamsSchema.Watch,
+ *     protoPath: 'service.proto',
+ *     serviceName: 'shop.UserService',
+ *     methodName: 'Watch',
+ *   })
+ *
+ * Types only:
+ *   new GrpcStreamProtocol<UserServiceStreams['Watch']>({
+ *     protoPath: 'service.proto',
+ *     serviceName: 'shop.UserService',
+ *     methodName: 'Watch',
+ *   })
+ */
+export const userServiceStreamsSchema = {
+	Watch: {
+		clientMessages: {
+			Watch: getUserRequestSchema,
+		},
+		serverMessages: {
+			Watch: userSchema,
+		},
+	},
+};
+
 // ===== Testurio Service Type =====
 
 /**
@@ -57,6 +86,34 @@ export interface UserService {
 	};
 }
 
+/**
+ * With validation:
+ *   new GrpcStreamProtocol({
+ *     schema: userServiceStreamsSchema.Watch,
+ *     protoPath: 'service.proto',
+ *     serviceName: 'shop.UserService',
+ *     methodName: 'Watch',
+ *   })
+ *
+ * Types only:
+ *   new GrpcStreamProtocol<UserServiceStreams['Watch']>({
+ *     protoPath: 'service.proto',
+ *     serviceName: 'shop.UserService',
+ *     methodName: 'Watch',
+ *   })
+ */
+export interface UserServiceStreams {
+	Watch: {
+		clientMessages: {
+			Watch: z.infer<typeof getUserRequestSchema>;
+		};
+		serverMessages: {
+			Watch: z.infer<typeof userSchema>;
+		};
+	};
+}
+
 // ===== Type Helpers =====
 
 export type UserServiceMethod = keyof UserService;
+export type UserServiceStreamsMethod = keyof UserServiceStreams;

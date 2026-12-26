@@ -53,7 +53,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * srv.onConnection("client1");
 	 *
 	 * // Link with matcher (protocol-specific context)
-	 * srv.onConnection("local", { matcher: (ctx) => ctx.remoteAddress?.includes("127.0.0.1") });
+	 * srv.onConnection("local", {
+	 *   matcher: (context) => (context as TcpConnectionContext).remoteAddress === "127.0.0.1",
+	 * });
 	 * ```
 	 */
 	onConnection(

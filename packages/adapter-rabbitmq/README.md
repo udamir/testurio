@@ -47,6 +47,7 @@ const tc = testCase('should publish and receive message', (test) => {
 });
 
 const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 ```
 
 ## Configuration

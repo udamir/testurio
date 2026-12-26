@@ -33,7 +33,8 @@ const health = testCase('Service is healthy', (test) => {
   api.onResponse('health').assert((res) => res.code === 200);
 });
 
-await scenario.run(health);
+const result = await scenario.run(health);
+if (!result.passed) process.exitCode = 1;
 ```
 
 ### With Metadata (BDD Hierarchy)

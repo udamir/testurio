@@ -12,6 +12,7 @@ const tc = testCase('get a user', () => {});
 
 ```typescript
 const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 const failure = result.testCases[0].failure;
 
 if (failure?.code === 'ERR_WAIT_TIMEOUT') {

@@ -133,7 +133,7 @@ const tc = testCase('health check', (test) => {
 });
 
 const result = await scenario.run(tc);
-console.log(result.passed); // true
+if (!result.passed) process.exitCode = 1;
 ```
 
 ## Next Steps

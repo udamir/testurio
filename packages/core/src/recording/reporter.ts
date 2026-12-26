@@ -80,7 +80,10 @@ export interface TestReporter {
 	/** Called when test execution completes */
 	onComplete?(result: TestResult & EventRef): void | Promise<void>;
 
-	/** Called for each error outside of the test cases: start, init(), stop() and the stop of components */
+	/**
+	 * Called for each error outside of the test cases: start, init(), stop() and the stop of components.
+	 * With @testurio/vitest also for errors of a test file that belong to no scenario.
+	 */
 	onError?(error: Error, ref: EventRef): void | Promise<void>;
 }
 

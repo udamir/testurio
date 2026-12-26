@@ -272,4 +272,25 @@ describe("Allure files of a run", () => {
 		expect(statuses()).toEqual({ "does not run": "broken" });
 		expect(containers()[0].afters).toEqual([]);
 	});
+
+	it("has a broken result for a run that failed without a test case, and nothing for a good one", async () => {
+		const store = new DataSource("db", { adapter: createFakeAdapter() });
+		const failing = scenario({ name: "Without tests", components: [store] })
+			.addReporter(allure())
+			.init((test) => {
+				test.use(store).exec("add the users", async () => {
+					throw new Error("no such table, password=s3cret");
+				});
+			});
+		expect((await failing.run([])).passed).toBe(false);
+
+		expect(statuses()).toEqual({ "Without tests": "broken" });
+		const [result] = reported();
+		expect(result.statusDetails?.message).toContain("no such table");
+		expect(JSON.stringify(result)).not.toContain("s3cret");
+		expect(containers()[0].children).toEqual([result.uuid]);
+
+		expect((await scenario({ name: "Empty" }).addReporter(allure()).run([])).passed).toBe(true);
+		expect(statuses()).toEqual({ "Without tests": "broken" });
+	});
 });

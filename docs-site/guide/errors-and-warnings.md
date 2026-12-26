@@ -34,6 +34,7 @@ const result = await scenario.run(tc);
 for (const { name, status, failure } of result.testCases) {
   if (failure) console.log(name, status, failure.code, failure.step, failure.component);
 }
+if (!result.passed) process.exitCode = 1;
 ```
 
 `failure.error` is the original error object, `failure.expected` and `failure.actual` are the values of a check.

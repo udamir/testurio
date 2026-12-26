@@ -1,0 +1,229 @@
+/**
+ * Errors that belong to no scenario, in the reporters of testurio: a run that is red in Vitest is red there too.
+ */
+
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { readable } from "../helpers/readable";
+import { type ReportedRun, runReported } from "../helpers/reported";
+import { TEMP } from "../helpers/run-vitest";
+
+const FOLDER = "reports/outside/";
+const fileOf = (name: string) => `${FOLDER}${name}.test.ts`;
+const NO_FILE = "Errors without a test file";
+
+/** Runs without test cases that failed: name and errors, by name */
+function outside(run: ReportedRun): Array<[string, ...string[]]> {
+	return run
+		.of("onComplete")
+		.filter(({ passed, passedTests, failedTests }) => !passed && passedTests === 0 && failedTests === 0)
+		.map(({ id, name }): [string, ...string[]] => {
+			const events = run.reported.filter((event) => event.id === id);
+			expect(events.at(0)?.event).toBe("onStart");
+			expect(events.at(-1)?.event).toBe("onComplete");
+			return [name, ...events.filter(({ event }) => event === "onError").map(({ message = "" }) => message)];
+		})
+		.sort(([one], [two]) => (one < two ? -1 : 1));
+}
+
+const resultsOf = (run: ReportedRun) =>
+	run
+		.of("onTestCaseComplete")
+		.map(({ name, status, scenario }) => `${scenario?.name}: ${name} ${status}`)
+		.sort();
+
+describe("Errors outside of the scenarios", { timeout: 120_000 }, () => {
+	const folders: string[] = [];
+	const newFolder = () => {
+		const folder = path.join(TEMP, randomUUID());
+		mkdirSync(folder, { recursive: true });
+		folders.push(folder);
+		return folder;
+	};
+	afterEach(() => {
+		for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+	});
+
+	const readAllure = (folder: string) =>
+		readdirSync(folder)
+			.filter((file) => file.endsWith("-result.json"))
+			.map((file) => JSON.parse(readFileSync(path.join(folder, file), "utf8")))
+			.sort((one, two) => (one.fullName < two.fullName ? -1 : 1));
+
+	it("T-150: tells each one once, with its file and its cause, and the other results stay", async () => {
+		const run = await runReported([FOLDER], { env: { OUTSIDE: "load,declare,reject,throw,hook" } });
+
+		expect(run.exitCode).toBe(1);
+		expect(outside(run)).toEqual([
+			[fileOf("declare"), "wrong option"],
+			[fileOf("hooks"), "file not cleaned", "not cleaned"],
+			[fileOf("late"), "Unhandled Rejection: nobody waits", "Uncaught Exception: thrown later"],
+			[fileOf("load"), "no config\n  Caused by: refused, password=***"],
+		]);
+		for (const name of ["declare", "hooks", "late", "load"]) {
+			const start = run.of("onStart").find((event) => event.name === fileOf(name));
+			expect(start).toMatchObject({ id: fileOf(name), file: fileOf(name) });
+		}
+		expect(resultsOf(run)).toEqual([
+			"Around > Inner: Passes passed",
+			"Late: After passed",
+			"Late: Before passed",
+			"Late: Leaves passed",
+			"Whole file: Passes passed",
+			"Whole file: Wrong > Passes too passed",
+		]);
+		// As the last ones, when all scenarios are over
+		expect(
+			run
+				.of("onStart")
+				.slice(-4)
+				.every(({ name }) => name.startsWith(FOLDER))
+		).toBe(true);
+	});
+
+	it("T-150: tells nothing when nothing fails", async () => {
+		const run = await runReported([FOLDER]);
+		expect(run.exitCode).toBe(0);
+		expect(run.of("onError")).toEqual([]);
+		expect(run.of("onStart").map(({ name }) => name)).not.toContainEqual(expect.stringContaining(FOLDER));
+	});
+
+	it("T-150: a scenario that has told an error is not followed by its file", async () => {
+		const run = await runReported([FOLDER, "reports/user-hooks"], { env: { OUTSIDE: "whole-file" } });
+		const texts = run.of("onError").map(({ message }) => message);
+		expect(texts.filter((text) => text === "wrong group")).toHaveLength(1);
+		expect(texts.filter((text) => text === "no server")).toHaveLength(1);
+		expect(outside(run).map(([name]) => name)).toEqual(["Around > Inner", "Before all", "Whole file"]);
+	});
+
+	it("T-150: without the colours of a syntax error", async () => {
+		const run = await runReported([fileOf("load")], { env: { OUTSIDE: "color" } });
+		expect(outside(run)).toEqual([[fileOf("load"), "[PARSE_ERROR] Unexpected token"]]);
+	});
+
+	it("T-151: the same error in each try counts once", async () => {
+		const run = await runReported([fileOf("late"), "--retry=2"], { env: { OUTSIDE: "reject,throw,retry" } });
+		expect(run.exitCode).toBe(1);
+		expect(resultsOf(run)).toEqual(["Late: After passed", "Late: Before passed", "Late: Leaves passed"]);
+		expect(outside(run)).toEqual([
+			[fileOf("late"), "Unhandled Rejection: nobody waits", "Uncaught Exception: thrown later"],
+		]);
+	});
+
+	it("T-152: with two projects each file has its project, as far as Vitest knows it", async () => {
+		const env = { OUTSIDE: "load,reject" };
+		const config = "reports/two-projects.config.ts";
+		const run = await runReported([fileOf("load"), fileOf("late")], { env, config });
+		const loadError = "no config\n  Caused by: refused, password=***";
+		expect(outside(run)).toEqual([
+			[`one: ${fileOf("load")}`, loadError],
+			[fileOf("late"), "Unhandled Rejection: nobody waits"],
+			[`two: ${fileOf("load")}`, loadError],
+		]);
+
+		const one = await runReported([fileOf("late"), "--project=one"], { env, config });
+		expect(outside(one)).toEqual([[`one: ${fileOf("late")}`, "Unhandled Rejection: nobody waits"]]);
+	});
+
+	it("T-153: errors without a test file", async () => {
+		const text = await runReported([fileOf("late")], { env: { OUTSIDE: "text" } });
+		expect(outside(text)).toEqual([[NO_FILE, "Unhandled Rejection: only a text"]]);
+		expect(text.of("onStart").at(-1)?.file).toBeUndefined();
+
+		const setup = await runReported([fileOf("late")], { env: { FAIL: "1" }, config: "live/setup.config.ts" });
+		expect(setup.exitCode).toBe(1);
+		expect(outside(setup)).toEqual([[NO_FILE, "Unhandled Error: the setup has failed"]]);
+	});
+
+	it("T-154: a process that ends while its file loads", async () => {
+		const exit = await runReported([fileOf("load")], { env: { OUTSIDE: "exit" } });
+		expect(outside(exit)).toEqual([
+			[fileOf("load"), expect.stringContaining('process.exit unexpectedly called with "3"')],
+		]);
+
+		const killed = await runReported([fileOf("load"), fileOf("late")], { env: { OUTSIDE: "kill" } });
+		expect(killed.exitCode).toBe(1);
+		expect(outside(killed)).toEqual([
+			[fileOf("load"), expect.stringMatching(/^Unhandled Error: .*Worker .*\n {2}Caused by: .*signal SIGKILL/)],
+		]);
+		expect(resultsOf(killed)).toHaveLength(3);
+	});
+
+	it("T-154: the end of a process that its scenarios have told is not told again", async () => {
+		const run = await runReported(["reports/crash"], { env: { CRASH: "test" } });
+		expect(outside(run).map(([name]) => name)).toEqual(["Later"]);
+	});
+
+	it("T-155: nothing that the user told Vitest to ignore", async () => {
+		const run = await runReported([fileOf("late"), "--dangerouslyIgnoreUnhandledErrors"], {
+			env: { OUTSIDE: "reject" },
+		});
+		expect(run.exitCode).toBe(0);
+		expect(outside(run)).toEqual([]);
+	});
+
+	it("T-156: merged shards have the errors of all", async () => {
+		const blobs = newFolder();
+		for (const shard of [1, 2]) {
+			const file = path.join(blobs, `${shard}.json`);
+			const args = [FOLDER, `--shard=${shard}/2`, "--reporter=blob", `--outputFile.blob=${file}`];
+			await runReported(args, { env: { OUTSIDE: "load,declare,reject" } });
+		}
+		const ALLURE_DIR = newFolder();
+		const merged = await runReported([`--merge-reports=${blobs}`], { env: { ALLURE_DIR } });
+		expect(merged.exitCode).toBe(1);
+		expect(outside(merged)).toEqual([
+			[fileOf("declare"), "wrong option"],
+			[fileOf("late"), "Unhandled Rejection: nobody waits"],
+			[fileOf("load"), "no config\n  Caused by: refused, password=***"],
+		]);
+		expect(resultsOf(merged)).toHaveLength(6);
+		expect(readAllure(ALLURE_DIR).filter(({ status }) => status === "broken")).toHaveLength(3);
+	});
+
+	it("T-156: a merged shard whose process has ended", async () => {
+		const blobs = newFolder();
+		const args = [fileOf("load"), "--reporter=blob", `--outputFile.blob=${path.join(blobs, "1.json")}`];
+		await runReported(args, { env: { OUTSIDE: "kill" } });
+		const merged = await runReported([`--merge-reports=${blobs}`]);
+		expect(outside(merged)).toEqual([
+			[fileOf("load"), "The process of the test file has ended before its tests were over."],
+		]);
+	});
+
+	it("T-157: Allure has one broken result for each file, with the same id in every run", async () => {
+		const results = [];
+		for (let index = 0; index < 2; index++) {
+			const ALLURE_DIR = newFolder();
+			const run = await runReported([FOLDER], { env: { ALLURE_DIR, OUTSIDE: "load,declare,reject,throw" } });
+			expect(run.exitCode).toBe(1);
+			results.push(readAllure(ALLURE_DIR));
+		}
+		const [first, second] = results;
+		const broken = first.filter(({ status }) => status === "broken");
+		expect(broken.map(({ name, fullName }) => [name, fullName])).toEqual(
+			["declare", "late", "load"].map((name) => [fileOf(name), fileOf(name)])
+		);
+		expect(broken.map(({ statusDetails }) => statusDetails.message)).toEqual([
+			"wrong option",
+			"Unhandled Rejection: nobody waits\nUncaught Exception: thrown later",
+			"no config\n  Caused by: refused, password=***",
+		]);
+		expect(broken[0].statusDetails.trace).toMatch(/declare\.test\.ts:\d+/);
+		expect(first.filter(({ status }) => status === "passed")).toHaveLength(6);
+		expect(new Set(first.map(({ historyId }) => historyId)).size).toBe(9);
+		expect(second.map(({ historyId }) => historyId)).toEqual(first.map(({ historyId }) => historyId));
+		expect(readable(JSON.stringify(first))).not.toContain("s3cret");
+	});
+
+	it("T-157: Allure shows a scenario that did not run because of a hook", async () => {
+		const ALLURE_DIR = newFolder();
+		await runReported(["reports/user-hooks", "-t", "Before all"], { env: { ALLURE_DIR } });
+		const results = readAllure(ALLURE_DIR);
+		expect(results.map(({ fullName, status, statusDetails }) => [fullName, status, statusDetails.message])).toEqual([
+			["reports/user-hooks.test.ts: Before all", "broken", "no data"],
+		]);
+	});
+});

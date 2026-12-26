@@ -21,7 +21,7 @@ import {
 	type StatusDetails,
 	type TestResultContainer,
 } from "allure-js-commons";
-import type { TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
+import type { EventRef, TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
 import { isSecretField, redactText, redactValue, safeStringify } from "testurio/internal";
 import type { AllureReporterOptions } from "./types";
 import type { AllureWriter } from "./writers/writer";
@@ -315,6 +315,28 @@ export function convertTestCase(
 		parameters: [],
 	};
 	return redactValue(result) as AllureTestResult;
+}
+
+/**
+ * A run that failed without any test case, for example because a test file did not load. Without a result of its own
+ * the report would not show it.
+ */
+export function convertFailedRun(
+	run: TestResult & Partial<EventRef>,
+	options: AllureReporterOptions
+): AllureTestResult {
+	const { name, error, stackTrace, startTime, endTime, duration, warnings } = run;
+	const { id, file } = run.scenario ?? {};
+	const counts = { passedSteps: 0, failedSteps: 0, skippedSteps: 0, totalSteps: 0 };
+	const texts = { name: name || (id ?? "Test run"), error, stackTrace, warnings };
+	const times = { startTime, endTime, duration };
+	return convertTestCase(
+		{ testCaseId: "", status: "broken", passed: false, steps: [], ...texts, ...times, ...counts },
+		options,
+		undefined,
+		// Only with a file the id is the same in every run. The name of such a run can be the file itself
+		file === undefined ? {} : { key: id, scenario: file === name ? undefined : file }
+	);
 }
 
 /**

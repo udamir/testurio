@@ -24,8 +24,8 @@
  *   listenAddress: { host: 'localhost', port: 3000 },
  * });
  *
- * // In test case
- * backend.onRequest('getUsers').mockResponse(() => ({
+ * // In a test case
+ * test.use(server).onRequest('getUsers', { method: 'GET', path: '/users' }).mockResponse(() => ({
  *   code: 200,
  *   body: [{ id: 1, name: 'John' }]
  * }));

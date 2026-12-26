@@ -89,6 +89,7 @@ export {
 } from "./execution/step-executor";
 export { placeOf } from "./execution/test-case";
 export { type PendingComponent, TestCaseBuilder } from "./execution/test-case-builder";
+export { errorText } from "./execution/test-failure";
 export { composeResult, type ScenarioOutcome } from "./execution/test-result";
 export { patience, withLimit } from "./execution/time-limit";
 export {

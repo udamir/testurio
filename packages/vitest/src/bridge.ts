@@ -15,6 +15,7 @@ import {
 	stepMessage,
 	withoutPayloads,
 } from "./messages";
+import { fileOf, OutsideErrors, type OutsideRun, type UnhandledErrors } from "./outside-errors";
 
 type Home = TestSuite | TestModule;
 
@@ -98,6 +99,7 @@ export class Bridge {
 	private readonly running = new Set<TestCase>();
 	/** Ids of the homes that are over */
 	private readonly ended = new Set<string>();
+	private readonly outside = new OutsideErrors();
 
 	/** @param keepsPayloads - Somebody else reads the artifacts at the end of the run */
 	constructor(
@@ -155,7 +157,12 @@ export class Bridge {
 		const { end } = home.meta().testurio ?? {};
 		const errors = [home, ...suitesOf(home)].flatMap((suite) => suite.errors());
 		let run = this.runs.get(home.id);
-		if (!run && isLeftOut(home)) errors.push(...errorsAround(home));
+		if (!run && isLeftOut(home)) {
+			for (const error of errorsAround(home)) {
+				errors.push(error);
+				this.outside.tellError(moduleOf(home), error);
+			}
+		}
 		if (!run && errors.length > 0) run = this.open(home, end?.startTime ?? Date.now());
 		if (run) this.close(run, end, errors.map(shownError));
 	}
@@ -163,12 +170,18 @@ export class Bridge {
 	/**
 	 * Returns the warnings about the reporters when they have handled everything.
 	 *
+	 * @param unhandled - Errors that Vitest could not give to a test or file
 	 * @param isCancelled - Tests that did not run are missing on purpose
 	 */
-	async finish(modules: readonly TestModule[], isCancelled: boolean): Promise<readonly TestWarning[]> {
+	async finish(
+		modules: readonly TestModule[],
+		unhandled: UnhandledErrors,
+		isCancelled: boolean
+	): Promise<readonly TestWarning[]> {
 		for (const home of modules.flatMap((module) => [...homesIn(module)])) {
 			if (!this.ended.has(home.id)) this.homeCrashed(home, isCancelled);
 		}
+		for (const run of this.outside.collect(modules, unhandled, isCancelled)) this.reportOutside(run);
 		await this.queue.settled();
 		return this.warnings;
 	}
@@ -187,13 +200,27 @@ export class Bridge {
 		const isWaiting = !isCancelled && tests.some((test) => test.result().state === "pending");
 		const run = this.runs.get(home.id) ?? (isWaiting ? this.open(home, Date.now()) : undefined);
 		const message = "The process of the test file has ended before the scenario was over.";
-		if (run) this.close(run, home.meta().testurio?.end, [{ name: "Error", message }]);
+		if (!run) return;
+		this.outside.tellCrash(moduleOf(home));
+		this.close(run, home.meta().testurio?.end, [{ name: "Error", message }]);
+	}
+
+	/** Like a scenario without test cases that has failed */
+	private reportOutside({ name, file, errors }: OutsideRun): void {
+		const ref: EventRef = { scenario: { id: name, name, ...(file !== undefined && { file }) } };
+		const time = Date.now();
+		this.queue.send("onStart", { name, startTime: time, ...ref });
+		for (const error of errors) this.queue.send("onError", errorFrom(error), ref);
+		const error = errors.map(({ message }) => message).join("\n");
+		const times = { startTime: time, endTime: time };
+		const result = composeResult({ name, ...times, testCases: [], warnings: [], error, stackTrace: errors[0]?.stack });
+		this.queue.send("onComplete", { ...result, ...ref });
 	}
 
 	private open(home: Home, startTime: number, startErrors: readonly ErrorMessage[] = []): Run {
 		const name = home.meta().testurio?.scenario ?? "";
 		const id = stableId(home, name);
-		const ref: EventRef = { scenario: { id, name, file: fileOf(home) } };
+		const ref: EventRef = { scenario: { id, name, file: fileOf(moduleOf(home)) } };
 		const run: Run = {
 			home,
 			ref,
@@ -234,22 +261,17 @@ export class Bridge {
 	}
 }
 
-/** Vitest writes "/" on every system, and starts at the root of the project */
-function fileOf(home: Home): string {
-	const { relativeModuleId } = home.type === "module" ? home : home.module;
-	const { name } = home.project;
-	return name ? `${name}: ${relativeModuleId}` : relativeModuleId;
-}
+const moduleOf = (home: Home): TestModule => (home.type === "module" ? home : home.module);
 
 /**
  * The same in every run: Vitest knows all scenarios of a file, also those that a filter leaves out. Scenarios with
  * equal names in one file have a number, in the order of the file.
  */
 function stableId(home: Home, name: string): string {
-	const file = home.type === "module" ? home : home.module;
+	const file = moduleOf(home);
 	const namesakes = [...homesIn(file)].filter((other) => other.meta().testurio?.scenario === name);
 	const index = namesakes.findIndex(({ id }) => id === home.id);
-	return `${fileOf(home)}${index > 0 ? `#${index + 1}` : ""}: ${name}`;
+	return `${fileOf(file)}${index > 0 ? `#${index + 1}` : ""}: ${name}`;
 }
 
 /** Of all tests that Vitest has collected. Equal names have a number in their key, in the order of the file. */
