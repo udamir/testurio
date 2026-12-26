@@ -161,8 +161,8 @@ export class AllureReporter implements TestReporter {
 		this.runs.delete(id);
 
 		const writer = this.getWriter();
-		if (!result.passed && result.totalTests === 0) {
-			const failure = convertFailedRun(result, this.options);
+		const failure = convertFailedRun(result, this.options);
+		if (failure) {
 			writer.writeTestResult(failure);
 			testCaseUuids.push(failure.uuid);
 		}

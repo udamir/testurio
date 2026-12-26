@@ -7,11 +7,21 @@ import { createServer, type Server as NetServer } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AllureReporter, type AllureReporterOptions } from "@testurio/reporter-allure";
-import { Client, DataSource, HttpProtocol, Server, scenario, type TestResult, testCase } from "testurio";
+import {
+	Client,
+	DataSource,
+	HttpProtocol,
+	Server,
+	scenario,
+	stopKept,
+	type TestCaseBuilder,
+	type TestResult,
+	testCase,
+} from "testurio";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { expectCleanEnd } from "../helpers/clean-end";
 import { getFreePort } from "../helpers/free-port";
-import { Probe } from "../helpers/probe-component";
+import { Probe, type ProbeOptions } from "../helpers/probe-component";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 interface ReportedStep {
@@ -22,6 +32,7 @@ interface ReportedStep {
 
 interface Reported {
 	uuid: string;
+	historyId: string;
 	name: string;
 	status: string;
 	description?: string;
@@ -238,7 +249,7 @@ describe("Allure files of a run", () => {
 		});
 	});
 
-	it("shows a failing stop() in the tear down", async () => {
+	it("shows a failing stop() in the tear down and as a broken result", async () => {
 		const store = new DataSource("db", { adapter: createFakeAdapter() });
 		const result = await scenario({ name: "s", components: [store] })
 			.addReporter(allure())
@@ -250,9 +261,14 @@ describe("Allure files of a run", () => {
 			.run(testCase("passes", (test) => test.use(store).exec("read", async () => 1)));
 
 		expect(result.passed).toBe(false);
-		expect(statuses()).toEqual({ passes: "passed" });
+		expect(statuses()).toEqual({ passes: "passed", s: "broken" });
+		expect(reported().find(({ name }) => name === "s")?.statusDetails.message).toContain("table is locked");
 		const [container] = containers();
-		expect(container.children).toEqual(reported().map(({ uuid }) => uuid));
+		expect(container.children.toSorted()).toEqual(
+			reported()
+				.map(({ uuid }) => uuid)
+				.sort()
+		);
 		expect(container.afters).toHaveLength(1);
 		expect(container.afters[0]).toMatchObject({ name: "stop()", status: "broken" });
 		expect(container.afters[0].statusDetails.message).toContain("table is locked");
@@ -292,5 +308,117 @@ describe("Allure files of a run", () => {
 
 		expect((await scenario({ name: "Empty" }).addReporter(allure()).run([])).passed).toBe(true);
 		expect(statuses()).toEqual({ "Without tests": "broken" });
+	});
+
+	describe("a red result for each cause of a red run", () => {
+		const busy = (options: ProbeOptions = {}) =>
+			new Probe("p", {
+				...options,
+				onStop: () => {
+					throw new Error("still in use, password=s3cret");
+				},
+			});
+		const works = (probe: Probe, name = "works") => testCase(name, (test) => test.use(probe).run("work"));
+		const breaks = (test: TestCaseBuilder, probe: Probe) =>
+			test.use(probe).run("break", () => {
+				throw new Error("no answer");
+			});
+		const messages = () => reported().map(({ name, statusDetails }) => [name, statusDetails.message?.split("\n")[0]]);
+
+		it("the stop of a component, once and with an equal id in the next run", async () => {
+			const ids = [];
+			for (let index = 0; index < 2; index++) {
+				const probe = busy();
+				const result = await scenario({ name: "Users", components: [probe] })
+					.addReporter(allure())
+					.run(works(probe, "one"), works(probe, "two"));
+				expect(result.passed).toBe(false);
+				expect(statuses()).toEqual({ one: "passed", two: "passed", Users: "broken" });
+				expect(reported()).toHaveLength(3);
+				ids.push(reported().map(({ historyId }) => historyId));
+				expect(JSON.stringify(reported())).toContain("still in use, password=***");
+				expect(JSON.stringify(reported())).not.toContain("s3cret");
+				for (const file of fs.readdirSync(folder)) fs.rmSync(path.join(folder, file));
+			}
+			expect(ids[1]).toEqual(ids[0]);
+			expect(new Set(ids[0]).size).toBe(3);
+		});
+
+		it("the stop of a component beside a kept one", async () => {
+			const kept = new Probe("kept", { lifetime: "run" });
+			const probe = busy();
+			await scenario({ name: "s", components: [kept, probe] })
+				.addReporter(allure())
+				.run(works(kept));
+			expect(statuses()).toEqual({ works: "passed", s: "broken" });
+			await stopKept();
+		});
+
+		it("a test case and the stop: each its own", async () => {
+			const probe = busy();
+			await scenario({ name: "s", components: [probe] })
+				.addReporter(allure())
+				.run(testCase("breaks", (test) => breaks(test, probe)));
+			expect(messages()).toEqual([
+				["breaks", "no answer"],
+				["s", expect.stringContaining("still in use")],
+			]);
+		});
+
+		it("init(), or a component that does not start: only the test cases", async () => {
+			const probe = new Probe("p");
+			await scenario({ name: "s", components: [probe] })
+				.addReporter(allure())
+				.init((test) => breaks(test, probe))
+				.run(works(probe, "one"), works(probe, "two"));
+			expect(statuses()).toEqual({ one: "broken", two: "broken" });
+		});
+
+		it("init() and the stop: the result of the run has only the stop", async () => {
+			const probe = busy();
+			await scenario({ name: "s", components: [probe] })
+				.addReporter(allure())
+				.init((test) => breaks(test, probe))
+				.run(works(probe));
+			expect(statuses()).toEqual({ works: "broken", s: "broken" });
+			const message = reported().find(({ name }) => name === "s")?.statusDetails.message;
+			expect(message).toContain("still in use");
+			expect(message).not.toContain("no answer");
+		});
+
+		it("warnings with failOnWarnings, of the scenario and of a test case", async () => {
+			const probe = new Probe("p");
+			const strict = { components: [probe], failOnWarnings: true };
+			await scenario({ name: "twice", ...strict })
+				.addReporter(allure())
+				.run(works(probe), works(probe));
+			expect(reported().map(({ name, status }) => [name, status])).toEqual([
+				["twice", "broken"],
+				["works", "passed"],
+				["works", "passed"],
+			]);
+
+			for (const file of fs.readdirSync(folder)) fs.rmSync(path.join(folder, file));
+			const unused = testCase("unused", (test) => {
+				test.use(probe).run("work");
+				test.use(probe).on("never");
+			});
+			await scenario({ name: "s", ...strict })
+				.addReporter(allure())
+				.run(unused);
+			expect(reported().map(({ name }) => name)).toEqual(["unused"]);
+			expect(statuses().unused).not.toBe("passed");
+		});
+
+		it("before() and after()", async () => {
+			const probe = new Probe("p");
+			await scenario({ name: "s", components: [probe] })
+				.addReporter(allure())
+				.run([
+					works(probe, "before").before((test) => breaks(test, probe)),
+					works(probe, "after").after((test) => breaks(test, probe)),
+				]);
+			expect(statuses()).toEqual({ before: "broken", after: "broken" });
+		});
 	});
 });

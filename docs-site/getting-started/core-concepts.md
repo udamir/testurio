@@ -94,14 +94,15 @@ const server = new Server('backend', {
 
 const scenario = new TestScenario({
   name: 'My Test Suite',
-  components: [server, client],  // servers first, then clients
+  components: [server, client], // in any order
 });
 ```
 
 Component startup order:
-1. Non-network components (DataSource, Publisher, Subscriber)
-2. Servers (sequentially, in array order)
-3. Clients (in parallel)
+1. `DataSource`, `Publisher` and `Subscriber`, one by one in the order of the list
+2. Mock servers, all at the same time
+3. Proxies, each after the one it forwards to
+4. Clients, all at the same time
 
 At the end of a run the scenario stops the components and closes their adapters. It can run again after that.
 

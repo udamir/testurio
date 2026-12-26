@@ -191,18 +191,19 @@ export class Bridge {
 		const tests = [...testsOf(home)];
 		for (const test of tests) this.testEnded(test);
 		const cut = isCancelled ? [] : tests.filter((test) => this.running.has(test));
+		// The scenario and its test have the same text, because it is one error
+		const end = cut.length > 0 ? "during a test" : "before the scenario was over";
+		const lost: ErrorMessage = { name: "Error", message: `The process of the test file has ended ${end}.` };
 		for (const test of cut) {
 			const startTime = test.diagnostic()?.startTime ?? Date.now();
-			const error = errorFrom({ name: "Error", message: "The process of the test file has ended during this test." });
 			const result = passedResult(test.name, startTime, Date.now() - startTime);
-			this.report(test, home, failedResult(result, error));
+			this.report(test, home, failedResult(result, errorFrom(lost)));
 		}
 		const isWaiting = !isCancelled && tests.some((test) => test.result().state === "pending");
 		const run = this.runs.get(home.id) ?? (isWaiting ? this.open(home, Date.now()) : undefined);
-		const message = "The process of the test file has ended before the scenario was over.";
 		if (!run) return;
 		this.outside.tellCrash(moduleOf(home));
-		this.close(run, home.meta().testurio?.end, [{ name: "Error", message }]);
+		this.close(run, home.meta().testurio?.end, [lost]);
 	}
 
 	/** Like a scenario without test cases that has failed */

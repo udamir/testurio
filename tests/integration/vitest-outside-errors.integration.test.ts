@@ -1,5 +1,6 @@
 /**
- * Errors that belong to no scenario, in the reporters of testurio: a run that is red in Vitest is red there too.
+ * Errors that belong to no scenario or to none of its tests, in the reporters of testurio: a run that is red in
+ * Vitest is red there too.
  */
 
 import { randomUUID } from "node:crypto";
@@ -225,5 +226,105 @@ describe("Errors outside of the scenarios", { timeout: 120_000 }, () => {
 		expect(results.map(({ fullName, status, statusDetails }) => [fullName, status, statusDetails.message])).toEqual([
 			["reports/user-hooks.test.ts: Before all", "broken", "no data"],
 		]);
+	});
+
+	describe("T-159: Allure has a red result for each cause of a red run, and one only", () => {
+		/** Those that did not pass, by scenario: name and first line of the text */
+		const redOf = (folder: string) => {
+			const red: Record<string, string[]> = {};
+			for (const { fullName, name, status, statusDetails } of readAllure(folder)) {
+				if (status === "passed") continue;
+				const scenario = fullName.replace(/^.*?\.test\.ts: /, "").replace(`: ${name}`, "");
+				red[scenario] ??= [];
+				red[scenario].push(`${name} ${status}: ${statusDetails.message.split("\n")[0]}`);
+			}
+			return red;
+		};
+		const run = async (args: string[], options: Parameters<typeof runReported>[1] = {}) => {
+			const ALLURE_DIR = newFolder();
+			const reported = await runReported(args, { ...options, env: { ...options.env, ALLURE_DIR } });
+			return { reported, red: redOf(ALLURE_DIR), results: readAllure(ALLURE_DIR) };
+		};
+		const RED_RUNS = {
+			"Step of stop()": [expect.stringMatching(/^Step of stop\(\) broken: .*clean is done/)],
+			"Stop of a component": [
+				expect.stringMatching(/^Stop of a component broken: .*"component server".*still in use, password=\*\*\*/),
+			],
+			"Stop of a kept component": [expect.stringMatching(/^Stop of a kept component broken: .*own is in use/)],
+			"Test and stop": [
+				expect.stringMatching(/^Fails failed: /),
+				expect.stringMatching(/^Test and stop broken: .*in use as well/),
+			],
+			"Test only": [expect.stringMatching(/^Fails failed: /)],
+			"init()": [
+				expect.stringMatching(/^Does not run broken: .*no data/),
+				expect.stringMatching(/^Does not run either broken: .*no data/),
+			],
+			"init() and stop": [
+				expect.stringMatching(/^Does not run broken: .*prepare is done/),
+				expect.stringMatching(/^init\(\) and stop broken: .*in use after init\(\)/),
+			],
+			"Warning of the scenario": [
+				expect.stringMatching(/^Warning of the scenario broken: .*onRequest\("work"\) .*was never called/),
+			],
+			"Warning of a test": [expect.stringMatching(/^Is warned \w+: .*onRequest\("work"\) .*was never called/)],
+			"before() and after()": [expect.stringMatching(/^Before failed: /), expect.stringMatching(/^After failed: /)],
+		};
+		const inAnyOrder = (red: Record<string, string[]>) =>
+			Object.fromEntries(
+				Object.entries(red).map(([name, texts]) => [name, expect.toSatisfy((all) => all.length === texts.length)])
+			);
+
+		it("in one run, with equal ids in the next", async () => {
+			const [first, second] = [await run(["reports/red-runs"]), await run(["reports/red-runs"])];
+			expect(first.reported.exitCode).toBe(1);
+			expect(first.red).toEqual(inAnyOrder(RED_RUNS));
+			for (const [name, texts] of Object.entries(RED_RUNS)) {
+				expect(first.red[name]).toEqual(expect.arrayContaining(texts));
+			}
+			const ids = ({ results }: typeof first) => results.map(({ historyId }) => historyId);
+			expect(ids(second)).toEqual(ids(first));
+			expect(new Set(ids(first)).size).toBe(first.results.length);
+			expect(readable(JSON.stringify(first.results))).not.toContain("s3cret");
+			// One without the cause of its red test
+			const { statusDetails } = first.results.find(({ name }) => name === "init() and stop");
+			expect(statusDetails.message).not.toContain("prepare is done");
+		});
+
+		it("with retries and in merged shards", async () => {
+			const blobs = newFolder();
+			const blob = path.join(blobs, "1.json");
+			await runReported(["reports/red-runs", "--retry=1", "--reporter=blob", `--outputFile.blob=${blob}`]);
+			const { red } = await run([`--merge-reports=${blobs}`]);
+			expect(red).toEqual(inAnyOrder(RED_RUNS));
+		});
+
+		it("for hooks of the user", async () => {
+			const { red } = await run(["reports/user-hooks"]);
+			expect(red).toEqual({
+				"Around > Inner": ["Around > Inner broken: no server"],
+				"Before all": ["Before all broken: no data"],
+				Groups: ["Groups broken: not cleaned"],
+				"No text": ["No text broken: Error without a message"],
+				"Two errors": ["Two errors broken: in use"],
+			});
+		});
+
+		it("for a component that is kept until the end of its file", async () => {
+			const { red, reported } = await run(["kept/a.test.ts"], { env: { STOP_ERROR: "file" } });
+			expect(reported.exitCode).toBe(1);
+			expect(Object.values(red).flat()).toEqual([expect.stringMatching(/broken: .*still in use/)]);
+		});
+
+		it("for a process that ends: the test that ran, or else the scenario", async () => {
+			const during = await run(["reports/crash"], { env: { CRASH: "test" } });
+			expect(during.red).toEqual({
+				Crash: ["Second broken: The process of the test file has ended during a test."],
+				Later: ["Later broken: The process of the test file has ended before the scenario was over."],
+			});
+			const stopping = await run(["reports/crash"], { env: { CRASH: "hook" } });
+			expect(Object.keys(stopping.red).sort()).toEqual(["Crash", "Later"]);
+			expect(Object.values(stopping.red).flat()).toHaveLength(2);
+		});
 	});
 });

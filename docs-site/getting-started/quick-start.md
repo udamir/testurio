@@ -46,7 +46,7 @@ const client = new Client('api', {
 
 ## Step 4: Write a Test
 
-`scenarioTest()` makes a scenario of the components and returns the function that declares its test cases. List servers before clients, because Testurio starts them in order. Steps are written in the order messages travel through the system:
+`scenarioTest()` makes a scenario of the components and returns the function that declares its test cases. The order of the components does not matter: servers start before clients. Steps are written in the order messages travel through the system:
 
 ```typescript
 import { scenarioTest } from '@testurio/vitest';

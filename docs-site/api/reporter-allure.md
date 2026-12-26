@@ -73,7 +73,7 @@ Every payload is a file of its own: a text as text, bytes as they are, everythin
 | `broken` | Any other error, for example a timeout or a refused connection |
 | `skipped` | A step that did not run because of an earlier error |
 
-A run that failed without a test case is one `broken` result. With `TesturioReporter` this is, for example, a test file that does not load, or an unhandled rejection. The result has the name of the file.
+What fails outside of the test cases is one `broken` result with the name of the scenario: `stop()`, the stop of a component, or a warning of the scenario with `failOnWarnings`. A failed start or `init()` is in the result of each test case instead. With `TesturioReporter` a test file that does not load and an unhandled rejection are also a `broken` result, with the name of the file.
 
 ## History
 
@@ -95,7 +95,7 @@ npx allure-commandline serve allure-results
 
 | File | Content |
 |---|---|
-| `{uuid}-result.json` | A test case, or a failed run without one |
+| `{uuid}-result.json` | A test case, or what failed outside of them |
 | `{uuid}-container.json` | The test cases of a scenario |
 | `{uuid}-attachment.{ext}` | A payload |
 | `environment.properties` | `environmentInfo` |
