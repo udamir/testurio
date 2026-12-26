@@ -80,7 +80,9 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 async function runTests(dir: string): Promise<string> {
 	cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/users.test.ts"), path.join(dir, "users.test.ts"));
 	// Otherwise Vitest finds that of the repository
-	writeFileSync(path.join(dir, "vitest.config.mjs"), "export default {};\n");
+	// Otherwise Vitest takes the cache of this repository, sees another lockfile and deletes it under the running tests
+	const config = { test: { fsModuleCachePath: path.join(dir, "node_modules/.vitest-cache") } };
+	writeFileSync(path.join(dir, "vitest.config.mjs"), `export default ${JSON.stringify(config)};\n`);
 	const vitest = path.join(dir, "node_modules/vitest/vitest.mjs");
 	const env = { ...cleanEnv(), NO_COLOR: "1" };
 	const args = [vitest, "run", "--reporter=verbose", "users.test.ts"];
