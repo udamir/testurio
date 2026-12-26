@@ -24,7 +24,7 @@ const EXTRA = {
 	users: new Set([{ password: "s3cret" }]),
 	headers: new Map([["authorization", "Bearer s3cret"]]),
 	last: new Error("refused: password=s3cret"),
-	bytes: Buffer.from([1, 2, 255]),
+	bytes: Buffer.from("\u0001ann password=s3cret", "latin1"),
 	run: () => 1,
 };
 

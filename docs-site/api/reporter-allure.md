@@ -53,7 +53,7 @@ npx allure-commandline serve allure-results
 
 ## Payloads
 
-Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`.
+Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`. In bytes there can be a `*` for each byte of the secret.
 
 | Component | Payloads |
 |---|---|

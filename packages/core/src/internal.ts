@@ -57,7 +57,15 @@ export {
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
-export { isSecretField, plainValue, redactPair, redactText, redactValue, type ValuePair } from "./errors/redact";
+export {
+	hexOf,
+	isSecretField,
+	plainValue,
+	redactPair,
+	redactText,
+	redactValue,
+	type ValuePair,
+} from "./errors/redact";
 export { type ErrorDetails, renderText } from "./errors/render";
 export { describeValue, shorten, shortList } from "./errors/shorten";
 export { DropMessageError } from "./errors/testurio-error";
