@@ -77,7 +77,7 @@ Kafka has no patterns: a hook names its topic. `waitMessageFrom([...])` waits fo
 |---|---|---|
 | `key` | — | Key of the message |
 | `headers` | — | Headers, as texts |
-| `partition` | by the key | Partition. When it does not exist, the step fails with `ERR_PUBLISH` and nothing of the batch is sent |
+| `partition` | by the key | Partition, also one that was added during the run. When the broker does not have it, the step fails with `ERR_PUBLISH` and nothing of the batch is sent |
 | `timestamp` | now | Time of the message in milliseconds |
 
 ```typescript

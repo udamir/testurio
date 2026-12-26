@@ -3,6 +3,7 @@
 ## Prerequisites
 
 - **Node.js** 24.0.0 or higher
+- With `skipLibCheck: false` in the tsconfig: `@types/node`, which the types of `ioredis`, `mongodb` and other clients use
 - **npm**, **pnpm**, or **yarn** package manager
 
 All packages work in ES module and in CommonJS projects.

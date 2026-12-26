@@ -258,9 +258,50 @@ function publishOrder(test: TestCaseBuilder, pub: Publisher<OrderTopics, KafkaAd
 }
 ```
 
-The same holds for `Subscriber<OrderTopics, KafkaAdapter>`, for `PublisherStepBuilder` and `SubscriberStepBuilder`, and for `class ShopPublisher extends Publisher<OrderTopics, KafkaAdapter>`. The type of a received message is `HookMessage<OrderTopics, KafkaAdapter, 'order-created'>`.
+The same holds for `Subscriber<OrderTopics, KafkaAdapter>`, for `PublisherStepBuilder` and `SubscriberStepBuilder`, and for `class ShopPublisher extends Publisher<OrderTopics, KafkaAdapter>`. The type of a received message is `HookMessage<OrderTopics, KafkaAdapter, 'order-created'>`. A function for any topic takes a check of the whole message:
 
-RabbitMQ has a type for each kind of exchange, for example `RabbitMQAdapter<'topic'>`, and `RabbitMQAdapter<'queue'>` without one. Redis has `RedisPubSubAdapter<Envelope, Patterns>`, for example `RedisPubSubAdapter<false, true>` with `usePatterns: true`.
+```typescript
+import type { HookMessage } from 'testurio';
+
+function waitFor<K extends keyof OrderTopics>(
+  test: TestCaseBuilder,
+  topic: K,
+  check: (message: HookMessage<OrderTopics, KafkaAdapter, K>) => boolean
+) {
+  test.use(subscriber).waitMessage(topic).assert(check);
+}
+
+const withHelpers = testCase('order with helpers', (test) => {
+  publishOrder(test, publisher, 'ORD-2');
+  waitFor(test, 'order-created', (message) => message.payload.total === 10);
+});
+```
+
+RabbitMQ has a type for each kind of exchange, for example `RabbitMQAdapter<'topic'>`, and `RabbitMQAdapter<'queue'>` without one. Redis has `RedisPubSubAdapter<Envelope, Patterns>`, for example `RedisPubSubAdapter<false, true>` with `usePatterns: true`. Without these arguments a variable of the type `RabbitMQAdapter` or `RedisPubSubAdapter` has no patterns:
+
+```typescript
+import { RedisPubSubAdapter, type RedisPubSubSettings } from '@testurio/adapter-redis';
+import type { RabbitMQAdapterConfig } from '@testurio/adapter-rabbitmq';
+
+let redis: RedisPubSubAdapter<false, true>;
+redis = new RedisPubSubAdapter({ host: 'localhost', usePatterns: true });
+
+const topicRabbit = new RabbitMQAdapter<'topic'>({
+  url: 'amqp://localhost:5672',
+  exchange: process.env.EXCHANGE ?? 'events',
+});
+
+// Configs with fields of your own
+interface ShopRabbitConfig extends RabbitMQAdapterConfig {
+  team: string;
+}
+interface ShopRedisConfig extends RedisPubSubSettings<false, true> {
+  host: string;
+  usePatterns: true;
+}
+```
+
+An error with `AdapterTypeNeeded` says that the compiler does not know the adapter. This also happens when an ES module uses an adapter from a CommonJS file. Give the type: `new Publisher<OrderTopics, typeof adapter>(...)`.
 
 ### Adapter Chosen at Run Time
 
@@ -283,6 +324,8 @@ const onAnyBroker = testCase('order on any broker', (test) => {
 - An option that is `undefined`, such as `{ routingKey: properties.replyTo }` when the request has no `replyTo`. It counts as not given. `exactOptionalPropertyTypes` in the tsconfig finds it.
 - `.validate()` without an argument in a component without a schema.
 - An empty list of `brokers`, and a wrong URL.
+- `exchangeType` without `exchange` in a variable of the type `RabbitMQAdapterConfig`, and a missing `host` in one of the type `RedisPubSubAdapterConfig`.
+- On Redis a pattern with `?` next to `*` or `[ab]`: its payload can be the one of more topics than those that fit.
 
 ## Schemas
 

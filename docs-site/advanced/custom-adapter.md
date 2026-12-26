@@ -215,6 +215,7 @@ const orderCreated = testCase('order is published', (test) => {
 - Put `declare module 'testurio'` into the file of the class. Then every file that imports the adapter knows the types.
 - `type` has to be a literal, `readonly type = 'memory-queue'`. With `type: string` the entry is ignored.
 - An option that you do not describe does not compile. Use `undefined` when the adapter has none.
+- The type of an entry of `publishBatch()` needs the field `payload`. Without it no entry compiles.
 - Without an entry topics and payloads are checked, but no option compiles. The error names `AdapterTypeNeeded`. In a single place `new Publisher<OrderTopics, MemoryQueueAdapter>(...)` helps as well.
 
 ### Rules for the Publisher

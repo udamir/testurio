@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Secrets:** passwords and tokens inside a `Map`, `Set` or `Error` and inside bytes are hidden from reporters and error messages too; `JsonReporter` also hides those in objects of a class.
 - **Errors:** no colour codes in differences when `NO_COLOR` is set; on Windows, places are relative to the project under Vitest too.
 - **Reporter types:** typos in error codes, step types and `metadata` no longer compile; [declare the names](https://udamir.github.io/testurio/advanced/custom-reporter.html) of your own components.
-- **Breaking, message queues:** Redis Pub/Sub sends plain payloads, `message.topic` is always the real topic, and wrong topics and options do not compile; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).
+- **Breaking, message queues:** Redis Pub/Sub sends plain payloads and gives a message once when several patterns match, `message.topic` is always the real topic, and wrong topics and options do not compile; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).
 - **RabbitMQ and Kafka:** `publish()` takes options such as `correlationId`, `replyTo` and `partition`, also as a function; `null` is a tombstone on Kafka.
 - **RabbitMQ fixes:** each hook whose pattern matches gets the message, `x-death` and times are readable, and with `autoAck: false` a failed hook sends the message to the dead letter queue.
 

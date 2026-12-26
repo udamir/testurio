@@ -79,7 +79,7 @@ const announced = testCase('order is announced', (test) => {
 
 - Redis keeps no messages: one that is published while nobody is subscribed is lost, and the test case has the warning `WARN_NO_RECEIVER`.
 - `publish()` fails with `ERR_PUBLISH` after 10 s without an answer. `commandTimeout` in `redisOptions` replaces this limit.
-- See [Patterns](/guide/components#patterns) for hooks with overlapping names.
+- Every hook that fits gets a message once, also when several patterns fit. See [Patterns](/guide/components#patterns).
 - For Redis Streams and lists use a `DataSource`, see the [example](/examples/message-queues#redis-streams).
 
 A wrong or unknown option throws `ERR_INVALID_OPTION`.
@@ -92,7 +92,7 @@ The message on the channel is the payload, as the codec writes it. By default th
 |---|---|
 | `topic` | The channel, also in a hook for a pattern |
 | `payload` | The decoded message |
-| `metadata` | `channel`, `pattern`, `isPattern` |
+| `metadata` | `channel`, `pattern`, `isPattern`. When several names of the test case fit, `pattern` is the one that was subscribed first |
 
 `getChannel()`, `getPattern()` and `isPatternSubscription()` take `message.metadata` and return the same values. `isRedisPubSubMetadata()` tells for an [adapter that is chosen at run time](/guide/type-safety#adapter-chosen-at-run-time) whether the message came from Redis.
 
