@@ -16,7 +16,17 @@ import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AllureReporter } from "@testurio/reporter-allure";
-import { type Address, AsyncClient, AsyncServer, Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import {
+	type Address,
+	AsyncClient,
+	AsyncServer,
+	Client,
+	HttpProtocol,
+	Server,
+	type StepMetadata,
+	TestScenario,
+	testCase,
+} from "testurio";
 import { createError } from "testurio/internal";
 
 export interface SmokeOutput {
@@ -28,6 +38,16 @@ export interface SmokeOutput {
 	/** Of the error that an async handler throws */
 	stack: string[];
 }
+
+/** A field of a component of the user: the declaration has to reach the installed types, too */
+declare module "testurio" {
+	interface StepMetadata {
+		smokeQuery?: string;
+	}
+}
+export const queryOf = ({ smokeQuery }: StepMetadata): number | undefined => smokeQuery?.length;
+// @ts-expect-error no such field
+export const typo = (metadata: StepMetadata) => metadata.smokeQery;
 
 interface HttpService {
 	getUser: {

@@ -17,6 +17,7 @@ import {
 	type AsyncServerOptions,
 	Client,
 	type ClientOptions,
+	type KeptAsyncClientOptions,
 	Server,
 	type ServerOptions,
 } from "testurio";
@@ -86,13 +87,17 @@ export function streamServer(
 	});
 }
 
+type KeptStreamOptions = Omit<KeptAsyncClientOptions<GrpcStreamProtocol>, "protocol" | "targetAddress">;
+
 export function streamClient(
 	name: string,
 	target: Listener,
 	{
 		protocol,
 		...options
-	}: Partial<Omit<AsyncClientOptions<GrpcStreamProtocol>, "protocol">> & { protocol?: GrpcStreamProtocolOptions } = {}
+	}: (Omit<Partial<AsyncClientOptions<GrpcStreamProtocol>>, "protocol"> | KeptStreamOptions) & {
+		protocol?: GrpcStreamProtocolOptions;
+	} = {}
 ): AsyncClient<GrpcStreamProtocol> {
 	return new AsyncClient(name, {
 		targetAddress: addressOf(target),

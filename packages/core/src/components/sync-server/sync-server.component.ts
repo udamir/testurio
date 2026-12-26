@@ -30,7 +30,7 @@ import { toRequestResult } from "../../protocols/base";
 import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import type { ComponentAddresses, ComponentRole, ITestCaseContext, Lifetime } from "../base/base.types";
-import { stampMetadata } from "../base/base.utils";
+import { stampMetadata, untilAborted } from "../base/base.utils";
 import {
 	addressCheck,
 	addressOrFunctionCheck,
@@ -40,7 +40,7 @@ import {
 	protocolCheck,
 	switchesCheck,
 } from "../base/component-options";
-import { findProxyLoop } from "../base/component-roles";
+import { findProxyLoop, isKept } from "../base/component-roles";
 import type { Dispatch, HookDecision, StepContext } from "../base/dispatch.types";
 import { CHANGES } from "../base/handler-types";
 import type { Hook } from "../base/hook.types";
@@ -294,7 +294,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private async runChains<T>(dispatch: Dispatch, message: T, { signal }: HandlerContext): Promise<HookDecision<T>> {
 		const { deciding, wait } = dispatch;
 		try {
-			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true });
+			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true, cut: this.isProxy });
 		} catch (error) {
 			// The step of a wait reports its own error
 			if (deciding !== wait) this.trackUnhandledError(toError(error), deciding?.testCaseId);
@@ -384,7 +384,14 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		switch (handler.type) {
 			case "mockResponse": {
 				const answer = params.handler as (payload: unknown) => unknown;
-				const response = await this.callUser(step, "mockResponse", () => answer(payload));
+				const end = this.isProxy && isKept(this) ? this.endOf(step.testCaseId) : undefined;
+				const outcome = await untilAborted(
+					this.callUser(step, "mockResponse", () => answer(payload)),
+					end
+				);
+				// The client gets its answer from the backend then
+				if (!outcome) throw end?.reason;
+				const response = outcome.value;
 				const invalid = this.protocol.checkAnswer?.(response);
 				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
 				const operation = stepOperation(step) ?? "";

@@ -868,6 +868,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				if (this._validation?.validateEvents !== false) {
 					this.autoValidate(eventType, "serverMessage", eventPayload);
 				}
+				// Nothing was sent, so the message of a kept proxy goes to the backend
+				if (signal?.aborted && isKept(this)) throw signal.reason;
 				if (connection && !signal?.aborted) {
 					await this.sendToClient(connection, { type: eventType, payload: eventPayload });
 				}

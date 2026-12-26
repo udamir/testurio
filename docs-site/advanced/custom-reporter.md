@@ -60,7 +60,7 @@ An event may return a promise. The next event comes when it has settled, and `ru
 | `duration`, `startTime`, `endTime` | Times in ms |
 | `error`, `stackTrace` | Texts of the error |
 | `assertions` | `{ passed, description, expected, actual, error, sourceLocation }` of each check |
-| `metadata` | Payloads of the step: `request`, `response`, `message` or `payload` |
+| `metadata` | Payloads of the step: `request`, `response`, `message` or `payload`. Their values are `unknown` |
 
 Passwords, tokens and other secrets in `metadata` and in error texts are already replaced by `***`.
 
@@ -81,6 +81,23 @@ const responseReporter: TestReporter = {
   needsPayloads: true,
   onStepComplete({ metadata }) {
     if (metadata?.response !== undefined) console.log(metadata.response);
+  },
+};
+```
+
+A component of your own can add fields to `metadata`. Declare them once, then every reporter knows them:
+
+```typescript
+declare module 'testurio' {
+  interface StepMetadata {
+    query?: string;
+  }
+}
+
+const queryReporter: TestReporter = {
+  name: 'queries',
+  onStepComplete({ metadata }) {
+    if (metadata?.query) console.log(metadata.query);
   },
 };
 ```

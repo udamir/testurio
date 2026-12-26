@@ -213,6 +213,23 @@ describe("a gRPC unary client after an outage of its backend", () => {
 		expect(network.made()).toBe(connections);
 	});
 
+	it("T-108: a channel of the user stays the channel", async () => {
+		const network = await startNetwork((await startBackend()).address);
+		const pause = { "grpc.initial_reconnect_backoff_ms": 100, "grpc.max_reconnect_backoff_ms": 100 };
+		const target = `${HOST}:${network.address.port}`;
+		const channelOverride = new grpc.Channel(target, grpc.credentials.createInsecure(), pause);
+		const client = await startClient("api", network, { protocol: { channelOptions: { channelOverride } } });
+		await network.cut();
+		await expect(client.request("GetUser", REQUEST)).rejects.toEqual(UNAVAILABLE);
+		await expect(client.request("GetUser", REQUEST)).rejects.toEqual(UNAVAILABLE);
+		await network.restore();
+		// It connects again when its own pause is over
+		const texts: string[] = [];
+		const ask = () => client.request("GetUser", REQUEST).then(() => "answer", String);
+		while (texts.at(-1) !== "answer" && !texts.at(-1)?.includes("shut down")) texts.push(await ask());
+		expect(texts.at(-1)).toBe("answer");
+	});
+
 	it("T-108: a kept proxy and a kept client work again in the next scenario", async () => {
 		const address = await newAddress();
 		const backend = unaryServer("backend", { listenAddress: address });

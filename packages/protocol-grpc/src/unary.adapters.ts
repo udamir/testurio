@@ -199,6 +199,8 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 	private usableClient(): grpc.Client {
 		const old = this.current;
 		const state = old.getChannel().getConnectivityState(false);
+		// A channel of the user is the same one in a new client, and closing the old client would close it
+		if (this.options.channelOptions?.channelOverride) return old;
 		if (this.isClosed || state !== grpc.connectivityState.TRANSIENT_FAILURE) return old;
 		this.current = this.open();
 		this.closeUnused(old);

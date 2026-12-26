@@ -4,6 +4,8 @@
  * Types for test execution: steps, results, metadata.
  */
 
+import type { Step, StepMetadata, StepType } from "../components/base/step.types";
+import type { ErrorCode } from "../errors/catalogue";
 import type { TestWarning } from "../errors/create-error";
 
 // =============================================================================
@@ -25,15 +27,21 @@ export interface StepInfo {
 	description?: string;
 	/** Message, event or topic that the step is about */
 	messageType?: string;
-	metadata?: Record<string, unknown>;
+	metadata?: Step["metadata"];
 }
+
+/** Any other text. The editor still offers the known names of a union with it. */
+type OtherName = string & Record<never, never>;
+
+/** The fields of an interface as an object type, which a function that takes any record accepts as well */
+type FieldsOf<T> = { [Name in keyof T]: T[Name] };
 
 /** What went wrong, for reports */
 export interface TestFailure {
 	/** "failed": a check of the test did not pass; "broken": everything else */
 	status: "failed" | "broken";
 	/** Code of the error; missing for errors that are not from testurio */
-	code?: string;
+	code?: ErrorCode | OtherName;
 	/** Class of the error */
 	label: string;
 	/** The original object */
@@ -102,7 +110,8 @@ export interface TestCaseMetadata {
  */
 export interface TestStepResult {
 	stepNumber: number;
-	type: string;
+	/** The method that declared it, or what a component of your own calls it */
+	type: StepType | OtherName;
 	description: string;
 	componentName?: string;
 	messageType?: string;
@@ -115,8 +124,8 @@ export interface TestStepResult {
 	endTime: number;
 	error?: string;
 	stackTrace?: string;
-	/** Payloads and notes of the component, without secrets */
-	metadata?: Record<string, unknown>;
+	/** What the step has sent and received, without secrets */
+	metadata?: FieldsOf<StepMetadata>;
 	assertions?: AssertionResult[];
 }
 

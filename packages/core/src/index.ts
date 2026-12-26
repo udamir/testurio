@@ -58,7 +58,11 @@ export type { Codec, WireFormat } from "./codecs/codec.types";
 export { defaultJsonCodec, JsonCodec, type JsonCodecOptions } from "./codecs/json.codec";
 
 // Components, with the builders that their steps return
-export { AsyncClient, type AsyncClientOptions } from "./components/async-client/async-client.component";
+export {
+	AsyncClient,
+	type AsyncClientOptions,
+	type KeptAsyncClientOptions,
+} from "./components/async-client/async-client.component";
 export type { AsyncClientHookBuilder } from "./components/async-client/async-client.hook-builder";
 export type { AsyncClientStepBuilder } from "./components/async-client/async-client.step-builder";
 export {
@@ -81,7 +85,7 @@ export {
 } from "./components/base/expect/expect";
 export type { AssertPredicate } from "./components/base/hook-builder";
 export type { RetryOptions, RetryPredicate } from "./components/base/retry.types";
-export type { ValueOrFactory } from "./components/base/step.types";
+export type { StepMetadata, StepType, ValueOrFactory } from "./components/base/step.types";
 export { DataSource } from "./components/datasource/datasource.component";
 export type { DataSourceHookBuilder } from "./components/datasource/datasource.hook-builder";
 export type { DataSourceStepBuilder } from "./components/datasource/datasource.step-builder";

@@ -12,6 +12,7 @@ import {
 	type AsyncServerOptions,
 	type Codec,
 	type IAsyncProtocol,
+	type KeptAsyncClientOptions,
 	scenario,
 	type TestCase,
 	type TestResult,
@@ -46,10 +47,15 @@ export function newServer(
 	return new AsyncServer(name, { protocol: newProtocol(), listenAddress, ...options });
 }
 
+/** Options of a client in part; one with a lifetime connects at its start */
+export type SomeClientOptions<P extends IAsyncProtocol> =
+	| Partial<AsyncClientOptions<P>>
+	| (Partial<KeptAsyncClientOptions<P>> & Pick<KeptAsyncClientOptions<P>, "autoConnect" | "lifetime">);
+
 export function newClient(
 	name: string,
 	targetAddress: Address,
-	options: Partial<AsyncClientOptions<AsyncTestProtocol>> = {}
+	options: SomeClientOptions<AsyncTestProtocol> = {}
 ): AsyncClient<AsyncTestProtocol> {
 	return new AsyncClient(name, { protocol: newProtocol(), targetAddress, ...options });
 }

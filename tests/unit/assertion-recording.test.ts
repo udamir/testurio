@@ -11,7 +11,7 @@ import type { AssertionResult } from "testurio";
 import { recordAssertion, type Step } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
-function makeStep(metadata?: Record<string, unknown>): Step {
+function makeStep(metadata?: Step["metadata"]): Step {
 	return {
 		id: "step_test",
 		type: "assert",
@@ -46,13 +46,13 @@ describe("recordAssertion", () => {
 	});
 
 	it("preserves pre-existing metadata keys", () => {
-		const step = makeStep({ request: { method: "GET" }, traceId: "abc" });
+		const step = makeStep({ request: { method: "GET" }, message: "abc" });
 		const result: AssertionResult = { passed: true, description: "ok" };
 
 		recordAssertion(step, result);
 
 		expect(step.metadata?.request).toEqual({ method: "GET" });
-		expect(step.metadata?.traceId).toBe("abc");
+		expect(step.metadata?.message).toBe("abc");
 		expect(step.metadata?.assertions).toEqual([result]);
 	});
 });

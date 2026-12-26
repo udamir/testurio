@@ -8,6 +8,7 @@ import type { Component } from "../components/base/base.types";
 import { stopGroups } from "../components/base/component-roles";
 import { createError } from "../errors/create-error";
 import { describeValue } from "../errors/shorten";
+import type { TesturioError } from "../errors/testurio-error";
 import { stopError } from "./test-failure";
 import { withLimit } from "./time-limit";
 
@@ -15,9 +16,9 @@ interface Kept {
 	/** Of the scenario that started it (ms), 0: no limit */
 	stopTimeout: number;
 	starting: Promise<void>;
-	/** While a further scenario begins to use it */
+	/** While a further scenario begins to use it. A stop waits for it. */
 	resuming?: Promise<void>;
-	stopping?: Promise<Error | undefined>;
+	stopping?: Promise<TesturioError | undefined>;
 }
 
 /** One list for each process, because the package may be loaded more than once */
@@ -43,12 +44,7 @@ export async function startKept(component: Component, stopTimeout: number, start
 	// An earlier start may go on after a cancel, and stopKept() may be stopping it
 	if (known) await Promise.allSettled([known.starting, known.resuming, known.stopping]);
 	if (known && kept.get(component) === known && component.isStarted()) {
-		// News about the end of a connection may wait to be read
-		await nextTurn();
-		await nextTurn();
-		// Errors of the time before, and of what still runs since then
-		component.clearUnhandledErrors?.();
-		known.resuming = component.resume?.();
+		known.resuming = resume(component);
 		return known.resuming;
 	}
 
@@ -62,13 +58,22 @@ export async function startKept(component: Component, stopTimeout: number, start
 	}
 }
 
+async function resume(component: Component): Promise<void> {
+	// News about the end of a connection may wait to be read
+	await nextTurn();
+	await nextTurn();
+	// Errors of the time before, and of what still runs since then
+	component.clearUnhandledErrors?.();
+	await component.resume?.();
+}
+
 /**
  * Stop the components that are kept with `lifetime`, for scripts that run scenarios without a test runner.
  *
  * @param lifetime - "file" stops only those of a file, "run" stops all
  * @returns The errors of components that did not stop. It never waits longer than their `stopTimeout`.
  */
-export async function stopKept(lifetime: "file" | "run" = "run"): Promise<Error[]> {
+export async function stopKept(lifetime: "file" | "run" = "run"): Promise<TesturioError[]> {
 	if (lifetime !== "file" && lifetime !== "run") {
 		throw createError("ERR_INVALID_ARGUMENT", {
 			method: "stopKept",
@@ -79,7 +84,7 @@ export async function stopKept(lifetime: "file" | "run" = "run"): Promise<Error[
 		});
 	}
 	const due = keptComponents().filter((component) => lifetime === "run" || component.lifetime === "file");
-	const errors: Error[] = [];
+	const errors: TesturioError[] = [];
 	for (const group of stopGroups(due)) {
 		const outcomes = await Promise.all(group.map(stopOne));
 		errors.push(...outcomes.filter((error) => error !== undefined));
@@ -92,7 +97,7 @@ export async function stopOfKept(component: Component): Promise<void> {
 	await keptOnes().get(component)?.stopping;
 }
 
-async function stopOne(component: Component): Promise<Error | undefined> {
+async function stopOne(component: Component): Promise<TesturioError | undefined> {
 	const kept = keptOnes();
 	const entry = kept.get(component);
 	if (!entry) return undefined;

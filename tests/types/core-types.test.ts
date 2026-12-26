@@ -10,6 +10,7 @@ import {
 	type Lifetime,
 	Publisher,
 	stopKept,
+	type TesturioError,
 	type TlsConfig,
 	expect as texpect,
 } from "testurio";
@@ -132,7 +133,7 @@ describe("lifetime", () => {
 		// @ts-expect-error unknown option
 		expect(() => new Publisher("pub", { adapter: createFakeMQAdapter(), lifetime: "run" })).toThrow();
 
-		const errors: Error[] = await stopKept("file");
+		const errors: TesturioError[] = await stopKept("file");
 		expect(errors).toEqual([]);
 		// @ts-expect-error nothing is kept for a scenario
 		await expect(stopKept("scenario")).rejects.toThrow();

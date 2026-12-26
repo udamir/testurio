@@ -61,14 +61,14 @@ try {
 | `'file'` | With the first scenario that uses it | With `stopKept('file')` or `stopKept()` |
 | `'run'` | With the first scenario that uses it | With `stopKept()` |
 
-`stopKept()` stops the clients first, then the proxies and the servers. It resolves with the errors of components that did not stop. Call it at the end: an open port keeps the Node process alive.
+`stopKept()` stops the clients first, then the proxies and the servers. It resolves with the errors of components that did not stop. Call it at the end, when no scenario runs: an open port keeps the Node process alive.
 
 ## What Is Kept
 
 | Component | Kept |
 |---|---|
 | `Server`, `AsyncServer` | The port and all connections, also those of other systems |
-| `AsyncClient` | The connection with its login and subscriptions. Needs `autoConnect` |
+| `AsyncClient` | The connection with its login and subscriptions. Needs `autoConnect` in its options, otherwise it does not compile |
 | `Client` | Its pool of connections |
 | `DataSource` | The connection of its adapter |
 
@@ -82,7 +82,7 @@ Hooks and mocks still belong to their scenario. Between two scenarios a proxy fo
 - One scenario at a time can use it. Another one that starts meanwhile fails with `ERR_COMPONENT_IN_USE`.
 - A hook matches messages, not senders. While a test case runs, its hooks also get matching messages of other systems.
 - A request of another system that starts and fails while a test case runs fails this test case. One that started before the scenario does not.
-- When a scenario or test case ends while a hook works on a message, a kept stream proxy sends the message on. A finished `transform()` and a `drop()` still count.
+- When a scenario or test case ends while a hook works on a message or request, a kept proxy sends it on. A finished `transform()` and a `drop()` still count.
 - With steady traffic and a slow hook, each test case waits up to 1 s at its end for the hook.
 - A kept `AsyncClient` needs a server with the same or a longer `lifetime`. Otherwise the scenario fails with [`ERR_KEPT_TARGET`](/api/errors#err_kept_target).
 - Two `DataSource` components with the same adapter need the same `lifetime`.

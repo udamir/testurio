@@ -127,7 +127,7 @@ The options and steps of each component are in the guide:
 | [`Subscriber`](/guide/components#subscriber) | `KafkaAdapter`, `RabbitMQAdapter`, `RedisPubSubAdapter` |
 | [`DataSource`](/guide/components#datasource) | `RedisAdapter`, `PostgresAdapter`, `MongoAdapter`, `ClickHouseAdapter` |
 
-All except `Publisher` and `Subscriber` have the option `lifetime`: `'scenario'` (default), `'file'` or `'run'`, see [Keep Components Running](/guide/kept-components).
+All except `Publisher` and `Subscriber` have the option `lifetime`: `'scenario'` (default), `'file'` or `'run'`, see [Keep Components Running](/guide/kept-components). The options of an `AsyncClient` with `'file'` or `'run'` have the type `KeptAsyncClientOptions`.
 
 ## Handlers
 
@@ -237,7 +237,7 @@ Every error is a `TesturioError` with a stable `code`, `details` and, if there i
 | Export | Description |
 |---|---|
 | `expect` | [Assertions](/guide/expect) |
-| `stopKept(lifetime?)` | Stop the components that [keep running](/guide/kept-components). Resolves with their errors |
+| `stopKept(lifetime?)` | Stop the components that [keep running](/guide/kept-components). Resolves with their errors, a `TesturioError[]` |
 | `JsonCodec`, `defaultJsonCodec` | [JSON codec](/advanced/custom-codec) |
 | `ConsoleReporter`, `JsonReporter`, `SilentReporter`, `CompositeReporter` | [Reporters](/guide/reporting) |
 | `BaseProtocol`, `BaseSyncProtocol`, `BaseAsyncProtocol`, `toRequestResult` | For [your own protocols](/advanced/custom-protocol) |

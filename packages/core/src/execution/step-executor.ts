@@ -9,7 +9,7 @@
 
 import type { Component } from "../components/base/base.types";
 import type { Hook } from "../components/base/hook.types";
-import type { Step } from "../components/base/step.types";
+import type { Step, StepMetadata } from "../components/base/step.types";
 import { stepOperation } from "../components/base/wait-message";
 import { createError } from "../errors/create-error";
 import type { TestPlace } from "../errors/place";
@@ -487,15 +487,14 @@ function statusOf({ status, passed }: StepExecutionResult): TestStepStatus {
  * remaining metadata. Returns `metadata: undefined` when the remaining bag
  * is empty so downstream code does not see empty objects.
  */
-export function splitMetadataAssertions(source: Record<string, unknown> | undefined): {
-	metadata: Record<string, unknown> | undefined;
+export function splitMetadataAssertions(source: Step["metadata"]): {
+	metadata: StepMetadata | undefined;
 	assertions: AssertionResult[] | undefined;
 } {
 	if (!source) {
 		return { metadata: undefined, assertions: undefined };
 	}
-	const { assertions: rawAssertions, ...rest } = source;
-	const assertions = Array.isArray(rawAssertions) ? (rawAssertions as AssertionResult[]) : undefined;
+	const { assertions, ...rest } = source;
 	const metadata = Object.keys(rest).length > 0 ? rest : undefined;
 	return { metadata, assertions };
 }

@@ -24,7 +24,16 @@ import {
 import type { Component } from "testurio/internal";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { newAddress, newClient, newServer, type ProtocolName } from "../helpers/async-pairs";
-import { ANY_PORT, shapesOptions } from "../helpers/grpc-peers";
+import {
+	ANY_PORT,
+	addressOf,
+	callPlain,
+	shapesOptions,
+	startPlainServer,
+	TEST_PROTO,
+	TEST_SERVICE,
+	unaryServer,
+} from "../helpers/grpc-peers";
 import { call, startBackend } from "../helpers/http-peers";
 import { Probe } from "../helpers/probe-component";
 import { act, warningsOf } from "../helpers/run-case";
@@ -219,6 +228,40 @@ describe("a message inside of a hook when its scenario ends", () => {
 		expect([arrived, returned]).toEqual([["2"], ["mock"]]);
 	});
 
+	it("T-101: a mockEvent() that is ready in the same moment as the end: one answer or the message, never none", async () => {
+		const { proxy, connect, arrived, returned } = await newLine("WebSocket");
+		let send: ((id: string) => Promise<void>) | undefined;
+		// Microtasks by which the end comes after the answer, or before it
+		const offsets = Array.from({ length: 81 }, (_, index) => index - 40);
+		for (const offset of offsets) {
+			const [begun, ready] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+			const answer = async () => {
+				begun.resolve();
+				await ready.promise;
+				return { id: `${offset}` };
+			};
+			const session = scenario({ name: "S", components: [proxy] })
+				.init((test) => test.use(proxy).onMessage(TYPE).mockEvent(TYPE, answer))
+				.session();
+			await session.start();
+			send ??= await connect();
+			await send(`${offset}`);
+			await begun.promise;
+			let ended: Promise<TestResult> | undefined;
+			if (offset < 0) ended = session.stop();
+			else ready.resolve();
+			for (let n = 0; n < Math.abs(offset); n++) await Promise.resolve();
+			ended ??= session.stop();
+			ready.resolve();
+			expectPassed(await ended);
+		}
+		await send?.("last");
+		await until(() => arrived.includes("last"));
+		await turns();
+		const all = [...arrived, ...returned].filter((id) => id !== "last");
+		expect(all.sort()).toEqual(offsets.map(String).sort());
+	});
+
 	it.each(STREAMS)("T-101: %s, without lifetime a hook that is cut off sends nothing on", async (name) => {
 		const { proxy, connect, arrived } = await newLine(name, {});
 		const session = scenario({ name: "first", components: [proxy] }).session();
@@ -307,7 +350,17 @@ describe("a request inside of a hook when its scenario ends", () => {
 		throw late;
 	};
 	it.each<[string, (server: Server<HttpProtocol<Api>>, wait: () => Promise<void>) => (test: TestCaseBuilder) => void]>([
-		["delay()", (server) => (test) => test.use(server).onRequest("x", X).delay(LONG)],
+		[
+			"delay()",
+			(server, wait) => (test) =>
+				test
+					.use(server)
+					.onRequest("x", X)
+					.delay(() => {
+						void wait();
+						return LONG;
+					}),
+		],
 		[
 			"a check that fails later",
 			(server, wait) => (test) =>
@@ -332,18 +385,25 @@ describe("a request inside of a hook when its scenario ends", () => {
 					.onRequest("x", X)
 					.mockResponse(() => wait().then(wrong)),
 		],
+		[
+			"a check of the response that fails later",
+			(server, wait) => (test) =>
+				test
+					.use(server)
+					.onResponse("x", X)
+					.assert(() => wait().then(wrong)),
+		],
 	])("T-102: %s: the kept proxy sends it on once, the next scenario hears nothing of it", async (_, ruleFor) => {
 		const { proxy, request, go, seen } = await newHttpLine();
 		go();
 		const [begun, end] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
 		const session = scenario({ name: "first", components: [proxy] })
-			.init((test) => {
-				test
-					.use(proxy)
-					.onRequest("x", X)
-					.assert(() => begun.resolve());
-				ruleFor(proxy, () => end.promise)(test);
-			})
+			.init(
+				ruleFor(proxy, () => {
+					begun.resolve();
+					return end.promise;
+				})
+			)
 			.session();
 		await session.start();
 		const answer = request();
@@ -352,12 +412,40 @@ describe("a request inside of a hook when its scenario ends", () => {
 
 		const next = testCase("next", (test) =>
 			act(test, async () => {
-				end.resolve();
+				// The other system does not wait for the handler
 				expect(await answer).toEqual({ status: 200, body: "backend" });
+				end.resolve();
+				await turns();
 			})
 		);
 		expectPassed(await run([proxy], next));
 		expect(seen).toHaveLength(1);
+	});
+
+	it("T-102: gRPC unary: the kept proxy sends it on while the handler still runs", async () => {
+		const answers = {
+			GetUser: (_: unknown, reply: (error: null, user: object) => void) => reply(null, { user_id: 7 }),
+		};
+		const backend = await startPlainServer(TEST_PROTO, TEST_SERVICE, answers);
+		onTestFinished(backend.stop);
+		const proxy = unaryServer("proxy", { ...kept, targetAddress: backend.address });
+		const begun = Promise.withResolvers<void>();
+		const session = scenario({ name: "first", components: [proxy] })
+			.init((test) =>
+				test
+					.use(proxy)
+					.onRequest("GetUser")
+					.mockResponse(() => {
+						begun.resolve();
+						return never();
+					})
+			)
+			.session();
+		await session.start();
+		const answer = callPlain(addressOf(proxy)(), "GetUser", { user_id: 1 });
+		await begun.promise;
+		expectPassed(await session.stop());
+		expect((await answer).payload).toMatchObject({ user_id: 7 });
 	});
 
 	it("T-102: a mock server without a proxy: no warning in the next scenario", async () => {
@@ -718,6 +806,35 @@ describe("a kept component that begins or ends while something else happens", ()
 		expect(proxy.getState()).toBe("stopped");
 	});
 
+	describe.each(["had ended", "is open"])("T-106: stopKept() when the connection of a kept client %s", (state) => {
+		it.each([
+			["at the start of the scenario", async () => {}],
+			["one turn after its start", () => nextTurn()],
+			["when it has started", turns],
+		])("%s: no connection stays, the next scenario works", async (_, wait) => {
+			const { feed, ping, sockets, go } = await newFeed();
+			go();
+			if (state === "had ended") {
+				sockets[0].terminate();
+				await untilLost(feed);
+			}
+			const session = scenario({ name: "S", components: [feed] }).session();
+			const starting = session.start();
+			await wait();
+			const stopped = stopKept();
+			await starting;
+			expect(await stopped).toEqual([]);
+			await session.runTestCase(ping);
+			await session.stop();
+			await stopKept();
+			expect(feed.getState()).toBe("stopped");
+			await until(() => sockets.every(({ readyState, CLOSED }) => readyState === CLOSED));
+
+			expectPassed(await run([feed], ping));
+			expect(sockets.filter(({ readyState, OPEN }) => readyState === OPEN)).toHaveLength(1);
+		});
+	});
+
 	it("T-106: stopKept() while a scenario still runs", async () => {
 		const [stopping, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
 		const onStop = () => {
@@ -752,6 +869,34 @@ describe("a kept component that begins or ends while something else happens", ()
 		target.port = next.port;
 		expectPassed(await run([proxy], empty));
 		expect(String((await call({ port: proxy.address.port, path: "/" })).body)).toBe("new");
+	});
+
+	it.each([
+		undefined,
+		"run",
+	] as const)("T-107: a function that returns an object with getters, lifetime %s", async (lifetime) => {
+		const { port } = await startBackend((_, res) => res.end("backend"));
+		class Service {
+			get host() {
+				return HOST;
+			}
+			get port() {
+				return port;
+			}
+		}
+		const proxy = new Server("proxy", {
+			protocol: new HttpProtocol<Api>(),
+			listenAddress: ANY_PORT,
+			targetAddress: () => new Service(),
+			lifetime,
+		});
+		const get = testCase("get", (test) => {
+			test.use(proxy);
+			act(test, async () =>
+				expect(String((await call({ port: proxy.address.port, path: "/x" })).body)).toBe("backend")
+			);
+		});
+		expectPassed(await run([proxy], get));
 	});
 
 	it("T-107: a request that comes while the proxy moves to another backend", async () => {

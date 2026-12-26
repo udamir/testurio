@@ -107,8 +107,16 @@ export interface AsyncClientOptions<P extends IAsyncProtocol = IAsyncProtocol> {
 	 * autoConnect: { metadata: { authorization: 'Bearer token' } }
 	 */
 	autoConnect?: boolean | ProtocolConnectParams<P>;
-	/** How long it runs: `"scenario"` (default), `"file"` or `"run"`. See the guide "Keep Components Running" */
-	lifetime?: Lifetime;
+	/** `"file"` and `"run"` need `autoConnect`, see `KeptAsyncClientOptions` */
+	lifetime?: "scenario";
+}
+
+/** A client that keeps its connection. See the guide "Keep Components Running" */
+export interface KeptAsyncClientOptions<P extends IAsyncProtocol = IAsyncProtocol>
+	extends Omit<AsyncClientOptions<P>, "autoConnect" | "lifetime"> {
+	/** `true`, or the parameters of the connection */
+	autoConnect: true | ProtocolConnectParams<P>;
+	lifetime: "file" | "run";
 }
 
 export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends ServiceComponent<
@@ -159,7 +167,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	readonly role = "client";
 	readonly lifetime: Lifetime;
 
-	constructor(name: string, options: AsyncClientOptions<P>) {
+	constructor(name: string, options: AsyncClientOptions<P> | KeptAsyncClientOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
 			protocol: protocolCheck("async", "createClient"),
 			targetAddress: required(addressOrFunctionCheck(options?.protocol)),
@@ -185,7 +193,10 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		this.connectionId = generateId("conn_");
 	}
 
-	static create<P extends IAsyncProtocol>(name: string, options: AsyncClientOptions<P>): AsyncClient<P> {
+	static create<P extends IAsyncProtocol>(
+		name: string,
+		options: AsyncClientOptions<P> | KeptAsyncClientOptions<P>
+	): AsyncClient<P> {
 		return new AsyncClient<P>(name, options);
 	}
 
@@ -227,6 +238,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	/** With autoConnect: connect again if the connection has ended */
 	async resume(): Promise<void> {
+		// stopKept() may stop it while a scenario runs
+		if (!this.isStarted()) return;
 		// A parallel test case may have begun this, or a scenario that was cancelled then
 		if (!this._autoConnect || this._opening) return this._opening;
 		if (this.holder) return;

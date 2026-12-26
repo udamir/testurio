@@ -112,7 +112,7 @@ export function joinTexts(texts: readonly string[]): string {
 }
 
 /** ERR_COMPONENT_STOP for what the stop of a component has thrown */
-export function stopError(component: Component, cause: unknown): Error {
+export function stopError(component: Component, cause: unknown): TesturioError {
 	const { error } = describeError(cause);
 	if (error instanceof TesturioError && error.code === "ERR_COMPONENT_STOP") return error;
 	const details = { component: component.name, componentType: component.kind, reason: asReason(error) };

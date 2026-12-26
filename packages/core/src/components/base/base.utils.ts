@@ -8,7 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import type { Message, MessageMatcher } from "../../protocols/base";
 import { createDeferred } from "../../utils";
 import type { PayloadMatcher } from "./base.types";
-import type { Step } from "./step.types";
+import type { Step, StepMetadata } from "./step.types";
 
 // =============================================================================
 // Description Utility
@@ -115,7 +115,7 @@ export async function untilAborted<T>(
  * The patch is shallow-merged over any existing `step.metadata`; later writes
  * win on key collision. Used by component `executeStep` (and hook handlers
  * like `handleIncomingRequest`) to record per-step payload data that reporters
- * surface via `step.metadata.{request|response|message|payload|data|body}`.
+ * surface via `step.metadata`.
  *
  * @example
  * ```typescript
@@ -125,6 +125,6 @@ export async function untilAborted<T>(
  * // step.metadata === { request: data, response }
  * ```
  */
-export function stampMetadata(step: Step, patch: Record<string, unknown>): void {
+export function stampMetadata(step: Step, patch: StepMetadata): void {
 	step.metadata = { ...(step.metadata ?? {}), ...patch };
 }
