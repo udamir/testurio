@@ -12,7 +12,7 @@ import type { TestReporter } from "./reporter";
 /** Longest time for one event of a reporter (ms) */
 const REPORTER_LIMIT = 10_000;
 
-type ReporterMethod = Exclude<keyof TestReporter, "name">;
+type ReporterMethod = Exclude<keyof TestReporter, "name" | "needsPayloads">;
 type EventArguments<M extends ReporterMethod> = Parameters<NonNullable<TestReporter[M]>>;
 
 interface Channel {

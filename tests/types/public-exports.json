@@ -177,6 +177,7 @@
 			"defaultJsonCodec",
 			"expect",
 			"scenario",
+			"stopKept",
 			"testCase",
 			"toRequestResult"
 		],
@@ -201,6 +202,7 @@
 			"CodecOperation",
 			"ComponentState",
 			"ConnectionOptions",
+			"CustomStepTypes",
 			"DataSourceAdapter",
 			"DataSourceAdapterEvents",
 			"DataSourceHookBuilder",
@@ -237,6 +239,8 @@
 			"InferSyncService",
 			"InvalidPart",
 			"JsonCodecOptions",
+			"KeptAsyncClientOptions",
+			"Lifetime",
 			"MQSchemaInput",
 			"MQValidationOptions",
 			"Message",
@@ -268,6 +272,8 @@
 			"ServerProtocolConfig",
 			"Severity",
 			"StatusFields",
+			"StepMetadata",
+			"StepType",
 			"StringExpectation",
 			"SubscriberHookBuilder",
 			"SubscriberOptions",
@@ -431,6 +437,23 @@
 			"Link",
 			"Parameter",
 			"TestCaseOrigin"
+		]
+	},
+	"@testurio/vitest": {
+		"values": [
+			"scenarioTest",
+			"scenarioTests"
+		],
+		"types": [
+			"DescribeFunction",
+			"DescribeOptions",
+			"ScenarioTest",
+			"ScenarioTestConfig",
+			"ScenarioTestsOptions",
+			"StepDeclaration",
+			"SyncResult",
+			"TestCaseList",
+			"TestFunction"
 		]
 	}
 }

@@ -42,6 +42,9 @@ export interface TestReporter {
 	/** Reporter name */
 	readonly name: string;
 
+	/** Whether it reads the payloads in `metadata` of the steps. Default false */
+	readonly needsPayloads?: boolean;
+
 	/** Called when test execution starts */
 	onStart?(event: { name?: string; startTime: number } & EventRef): void | Promise<void>;
 

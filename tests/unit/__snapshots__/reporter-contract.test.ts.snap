@@ -10,7 +10,7 @@ exports[`results > T-RPT-07: ConsoleReporter tells what failed, verbose: false 1
    Step 2 wait "pong" on "api"
    Error: Timeout after 20ms: Probe "api" waited for wait "pong".
      Arrived instead: nothing
-     At: test case "fails", step 2/3 wait("pong"), Probe "api", tests/helpers/probe-component.ts:44:8
+     At: test case "fails", step 2/3 wait("pong"), Probe "api", tests/helpers/probe-component.ts:48:8
    Skipped steps: 1
    ⚠️  Probe "api": on("ping") was never called.
      Arrived instead: nothing
@@ -71,7 +71,7 @@ exports[`results > T-RPT-07: ConsoleReporter tells what failed, verbose: true 1`
    Step 2 wait "pong" on "api"
    Error: Timeout after 20ms: Probe "api" waited for wait "pong".
      Arrived instead: nothing
-     At: test case "fails", step 2/3 wait("pong"), Probe "api", tests/helpers/probe-component.ts:44:8
+     At: test case "fails", step 2/3 wait("pong"), Probe "api", tests/helpers/probe-component.ts:48:8
    Skipped steps: 1
    ⚠️  Probe "api": on("ping") was never called.
      Arrived instead: nothing

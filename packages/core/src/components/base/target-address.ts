@@ -14,5 +14,7 @@ export async function resolveTarget({ kind, name, protocol }: Owner, target: Tar
 	const place = { component: name, componentType: kind, function: "targetAddress" };
 	const address = await callUser(target, place);
 	addressCheck(protocol)(componentRef(kind, name), "targetAddress()", address);
-	return address;
+	// The function may return the same object again with another port. Its fields may be getters.
+	const { host, port, path, tls } = address;
+	return { host, port, ...(path !== undefined && { path }), ...(tls !== undefined && { tls }) };
 }

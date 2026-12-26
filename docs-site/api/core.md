@@ -78,9 +78,9 @@ const result = await scenario.run(getUser);
 | `passed` | `true` when it has passed |
 | `status` | `"passed"`, `"failed"` (a check did not pass) or `"broken"` (another error) |
 | `error`, `stackTrace` | Text of the first error with its place in the test, then the further errors |
-| `failure` | The first error as an object: `code`, `label`, `error`, `step`, `component`, `expected`, `actual`, `sourceLocation` |
+| `failure` | The first error as an object: `code`, `label`, `error`, `step`, `component`, `expected`, `actual`, `sourceLocation`. `code` is an `ErrorCode`, or a `WarningCode` with `failOnWarnings` |
 | `warnings` | `{ code, message, details }` of each warning |
-| `steps` | Results of the steps: `stepNumber`, `type`, `description`, `componentName`, `messageType`, `status`, `duration`, `error`, `metadata`, `assertions` |
+| `steps` | Results of the steps: `stepNumber`, `type`, `description`, `componentName`, `messageType`, `status`, `duration`, `error`, `metadata`, `assertions`. `type` is a `StepType` |
 | `totalSteps`, `passedSteps`, `failedSteps`, `skippedSteps` | Numbers of steps |
 | `duration`, `startTime`, `endTime` | Times in ms |
 | `testCaseMetadata` | What `.id()`, `.tags()` and the others have set |
@@ -126,6 +126,8 @@ The options and steps of each component are in the guide:
 | [`Publisher`](/guide/components#publisher) | `KafkaAdapter`, `RabbitMQAdapter`, `RedisPubSubAdapter` |
 | [`Subscriber`](/guide/components#subscriber) | `KafkaAdapter`, `RabbitMQAdapter`, `RedisPubSubAdapter` |
 | [`DataSource`](/guide/components#datasource) | `RedisAdapter`, `PostgresAdapter`, `MongoAdapter`, `ClickHouseAdapter` |
+
+All except `Publisher` and `Subscriber` have the option `lifetime`: `'scenario'` (default), `'file'` or `'run'`, see [Keep Components Running](/guide/kept-components). The options of an `AsyncClient` with `'file'` or `'run'` have the type `KeptAsyncClientOptions`.
 
 ## Handlers
 
@@ -235,6 +237,7 @@ Every error is a `TesturioError` with a stable `code`, `details` and, if there i
 | Export | Description |
 |---|---|
 | `expect` | [Assertions](/guide/expect) |
+| `stopKept(lifetime?)` | Stop the components that [keep running](/guide/kept-components). Resolves with their errors, a `TesturioError[]` |
 | `JsonCodec`, `defaultJsonCodec` | [JSON codec](/advanced/custom-codec) |
 | `ConsoleReporter`, `JsonReporter`, `SilentReporter`, `CompositeReporter` | [Reporters](/guide/reporting) |
 | `BaseProtocol`, `BaseSyncProtocol`, `BaseAsyncProtocol`, `toRequestResult` | For [your own protocols](/advanced/custom-protocol) |

@@ -78,6 +78,7 @@ const OPTION_RULES: OptionRules = {
  */
 export class AllureReporter implements TestReporter {
 	readonly name = "allure";
+	readonly needsPayloads: boolean;
 	private readonly options: AllureReporterOptions & { resultsDir: string };
 	private writer?: AllureWriter;
 	private isCustomWriter = false;
@@ -87,6 +88,7 @@ export class AllureReporter implements TestReporter {
 	constructor(options: AllureReporterOptions = {}) {
 		checkOptions("AllureReporter", options, OPTION_RULES);
 		this.options = { ...options, resultsDir: options.resultsDir ?? "allure-results" };
+		this.needsPayloads = Boolean(options.includePayloads);
 	}
 
 	/**

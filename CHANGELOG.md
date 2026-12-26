@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- **`@testurio/vitest`:** each test case is a test of Vitest 5, with a filter, retries, flows and run buttons in VS Code.
+- **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
+- **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
+- **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
+- **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.
+- **Reporter types:** typos in error codes, step types and `metadata` no longer compile; [declare the names](https://udamir.github.io/testurio/advanced/custom-reporter.html) of your own components.
+
 ## [0.9.1] - 2026-12-26
 
 - **TypeScript 7:** `testurio generate` reads `testurio.config.ts` in projects with TypeScript 7 or without TypeScript; an enum in the config still needs TypeScript 5 or 6.

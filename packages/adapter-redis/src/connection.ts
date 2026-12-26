@@ -16,6 +16,7 @@ import {
 	isObject,
 	type OptionCheck,
 	type OptionRules,
+	patience,
 	secretsOf,
 	withLimit,
 } from "testurio/internal";
@@ -139,7 +140,7 @@ export async function connectClient(client: Redis): Promise<void> {
 	client.on("error", noteError);
 	const limit = client.options.connectTimeout ?? CONNECT_LIMIT;
 	try {
-		await withLimit(client.connect(), limit, () => first ?? new Error(`no answer within ${limit} ms`));
+		await withLimit(client.connect(), patience(limit), () => first ?? new Error(`no answer within ${limit} ms`));
 		// ioredis goes on with database 0 when the server refuses the one of the options
 		if (first?.name === "ReplyError") throw first;
 	} catch (error) {

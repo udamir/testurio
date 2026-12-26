@@ -73,8 +73,8 @@
     "@biomejs/biome": "^2.4.7",
     "@types/node": "^24.19.5",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.0"
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "path-to-regexp": "^9.0.1"

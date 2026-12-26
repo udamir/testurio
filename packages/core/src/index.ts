@@ -58,7 +58,11 @@ export type { Codec, WireFormat } from "./codecs/codec.types";
 export { defaultJsonCodec, JsonCodec, type JsonCodecOptions } from "./codecs/json.codec";
 
 // Components, with the builders that their steps return
-export { AsyncClient, type AsyncClientOptions } from "./components/async-client/async-client.component";
+export {
+	AsyncClient,
+	type AsyncClientOptions,
+	type KeptAsyncClientOptions,
+} from "./components/async-client/async-client.component";
 export type { AsyncClientHookBuilder } from "./components/async-client/async-client.hook-builder";
 export type { AsyncClientStepBuilder } from "./components/async-client/async-client.step-builder";
 export {
@@ -69,7 +73,7 @@ export {
 } from "./components/async-server/async-server.component";
 export type { AsyncServerHookBuilder } from "./components/async-server/async-server.hook-builder";
 export type { AsyncServerStepBuilder } from "./components/async-server/async-server.step-builder";
-export type { ComponentState } from "./components/base/base.types";
+export type { ComponentState, Lifetime } from "./components/base/base.types";
 export {
 	type ArrayExpectation,
 	type Expectation,
@@ -81,7 +85,7 @@ export {
 } from "./components/base/expect/expect";
 export type { AssertPredicate } from "./components/base/hook-builder";
 export type { RetryOptions, RetryPredicate } from "./components/base/retry.types";
-export type { ValueOrFactory } from "./components/base/step.types";
+export type { CustomStepTypes, StepMetadata, StepType, ValueOrFactory } from "./components/base/step.types";
 export { DataSource } from "./components/datasource/datasource.component";
 export type { DataSourceHookBuilder } from "./components/datasource/datasource.hook-builder";
 export type { DataSourceStepBuilder } from "./components/datasource/datasource.step-builder";
@@ -156,6 +160,7 @@ export type {
 	TestStepStatus,
 	TestSummary,
 } from "./execution/execution.types";
+export { stopKept } from "./execution/kept-components";
 export { TestCase, testCase } from "./execution/test-case";
 export type { TestCaseBuilder } from "./execution/test-case-builder";
 export { scenario, TestScenario, type TestScenarioConfig } from "./execution/test-scenario";

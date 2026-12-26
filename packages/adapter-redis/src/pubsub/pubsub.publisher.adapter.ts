@@ -6,7 +6,7 @@
 
 import type { Redis } from "ioredis";
 import type { Codec, IMQPublisherAdapter, PublishOptions, PublishResult } from "testurio";
-import { createError, withLimit } from "testurio/internal";
+import { createError, patience, withLimit } from "testurio/internal";
 import { commandFailure, isClosing, withoutSecrets } from "../connection";
 
 /** How long the server may take to answer (ms), unless the user has set commandTimeout */
@@ -108,7 +108,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 	private inTime<T>(work: Promise<T>): Promise<T> {
 		// ioredis itself applies commandTimeout
 		const limit = this.redis.options.commandTimeout === undefined ? ANSWER_LIMIT : 0;
-		return withLimit(work, limit, () => new Error(`the server did not answer within ${limit} ms`));
+		return withLimit(work, patience(limit), () => new Error(`the server did not answer within ${limit} ms`));
 	}
 
 	private publishError(topic: string, cause: unknown, entries?: string): Error {

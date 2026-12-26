@@ -4,7 +4,7 @@
 
 import { types } from "node:util";
 import type { Component } from "../components/base/base.types";
-import { checkDuration, checkOptions } from "../errors/checks";
+import { checkDuration, checkOptions, isSimilar } from "../errors/checks";
 import { createError } from "../errors/create-error";
 import { describeValue } from "../errors/shorten";
 import type { UsageError } from "../errors/testurio-error";
@@ -121,18 +121,6 @@ export function checkConfig(config: unknown): asserts config is TestScenarioConf
 		});
 	}
 	checkOptions(OWNER, config, RULES);
-}
-
-/** Whether two names have the same letters but for two: a letter swapped, missing, wrong or too many */
-function isSimilar(a: string, b: string): boolean {
-	const rest = [...b.toLowerCase()];
-	let missing = 0;
-	for (const letter of a.toLowerCase()) {
-		const index = rest.indexOf(letter);
-		if (index < 0) missing++;
-		else rest.splice(index, 1);
-	}
-	return missing + rest.length <= 2;
 }
 
 // ─── Functions with steps ───

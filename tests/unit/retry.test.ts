@@ -13,6 +13,9 @@ import { RetryTimeoutError } from "testurio";
 import { normalizeRetryPolicy, runWithRetry } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
+/** Timers count in whole milliseconds, so one can end a little early by the clock of the test */
+const TIMER_ROUNDING = 2;
+
 const alwaysRetry: RetryPredicate<unknown> = () => true;
 const neverRetry: RetryPredicate<unknown> = () => false;
 
@@ -234,6 +237,6 @@ describe("runWithRetry", () => {
 		const elapsed = Date.now() - start;
 
 		expect(elapsed).toBeLessThanOrEqual(400);
-		expect(elapsed).toBeGreaterThanOrEqual(120);
+		expect(elapsed).toBeGreaterThanOrEqual(120 - TIMER_ROUNDING);
 	});
 });

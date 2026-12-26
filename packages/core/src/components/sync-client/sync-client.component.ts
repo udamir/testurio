@@ -6,6 +6,7 @@
  * - waitResponse (strict): Error if response arrives before step starts
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { checkTls, isObject, required } from "../../errors/checks";
 import { createError } from "../../errors/create-error";
 import { TesturioError } from "../../errors/testurio-error";
@@ -22,12 +23,13 @@ import { toRequestResult } from "../../protocols/base";
 import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import { describeComponent } from "../base/arguments";
-import type { ComponentAddresses, ITestCaseContext } from "../base/base.types";
+import type { ComponentAddresses, ITestCaseContext, Lifetime } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
 import {
 	addressOrFunctionCheck,
 	checkComponentOptions,
 	checkedLater,
+	checkLifetime,
 	protocolCheck,
 	switchesCheck,
 } from "../base/component-options";
@@ -55,6 +57,8 @@ export interface ClientOptions<P extends ISyncProtocol = ISyncProtocol> {
 	tls?: TlsConfig;
 	/** Control auto-validation behavior */
 	validation?: SyncValidationOptions;
+	/** How long it runs: `"scenario"` (default), `"file"` or `"run"`. See the guide "Keep Components Running" */
+	lifetime?: Lifetime;
 }
 
 export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComponent<P, SyncClientStepBuilder<P>> {
@@ -71,6 +75,7 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private readonly arrivedAt = new WeakMap<Hook, number>();
 
 	readonly role = "client";
+	readonly lifetime: Lifetime;
 
 	constructor(name: string, options: ClientOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
@@ -78,8 +83,10 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			targetAddress: required(addressOrFunctionCheck(options?.protocol)),
 			tls: checkedLater,
 			validation: switchesCheck("validateRequests", "validateResponses"),
+			lifetime: checkLifetime,
 		});
 		super(name, options.protocol);
+		this.lifetime = options.lifetime ?? "scenario";
 		this._target = options.targetAddress;
 		this._address = typeof options.targetAddress === "function" ? undefined : options.targetAddress;
 		this._tls = checkTls(options.tls, this.place());
@@ -178,7 +185,8 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 				if (hooks.length === 0) throw error;
 			}
 		);
-		const observed = work.catch((error) => this.trackUnhandledError(toError(error), step.testCaseId));
+		const { era } = this;
+		const observed = work.catch((error) => this.trackUnhandledError(toError(error), step.testCaseId, era));
 		// Nothing else waits for a request without a hook
 		if (hooks.length === 0) this.trackRunning(step.testCaseId, observed);
 	}
@@ -321,11 +329,20 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// =========================================================================
 
 	protected async doStart(): Promise<void> {
-		this._address = await resolveTarget(this, this._target);
-		this._clientAdapter = await this.protocol.createClient({
-			targetAddress: this._address,
-			tls: this._tls,
-		});
+		await this.open(await resolveTarget(this, this._target));
+	}
+
+	async resume(): Promise<void> {
+		const address = await resolveTarget(this, this._target);
+		if (isDeepStrictEqual(address, this._address)) return;
+		const old = this._clientAdapter;
+		await this.open(address);
+		await old?.close();
+	}
+
+	private async open(address: Address): Promise<void> {
+		this._clientAdapter = await this.protocol.createClient({ targetAddress: address, tls: this._tls });
+		this._address = address;
 	}
 
 	protected async doStop(): Promise<void> {

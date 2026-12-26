@@ -21,7 +21,6 @@
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {
       "testurio/internal": ["./packages/core/src/internal.ts"],
@@ -37,6 +36,7 @@
       "@testurio/adapter-redis": ["./packages/adapter-redis/src"],
       "@testurio/reporter-allure": ["./packages/reporter-allure/src"],
       "@testurio/codec-protobuf": ["./packages/codec-protobuf/src"],
+      "@testurio/vitest": ["./packages/vitest/src"],
       "@testurio/cli": ["./packages/cli/src"],
       "@testurio/cli/*": ["./packages/cli/src/*"]
     }

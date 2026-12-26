@@ -5,6 +5,8 @@
  * DataSource provides direct SDK access to data stores (Redis, PostgreSQL, MongoDB, etc.)
  */
 
+import type { Lifetime } from "../base/base.types";
+
 // =============================================================================
 // Core Types
 // =============================================================================
@@ -117,4 +119,6 @@ export type ConfigOf<A> = A extends DataSourceAdapter<unknown, infer TConfig> ? 
 export interface DataSourceOptions<A extends DataSourceAdapter<unknown, unknown>> {
 	/** Adapter instance for the data store */
 	adapter: A;
+	/** How long it runs: `"scenario"` (default), `"file"` or `"run"`. See the guide "Keep Components Running" */
+	lifetime?: Lifetime;
 }

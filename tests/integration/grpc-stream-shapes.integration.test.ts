@@ -2,12 +2,7 @@
  * The three shapes of a gRPC stream, the types of its messages, and the end of a server.
  */
 
-import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import path from "node:path";
-import { promisify } from "node:util";
 import type { DisconnectReason } from "testurio";
-import { build } from "tsup";
 import { describe, expect, it } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
 import {
@@ -20,6 +15,7 @@ import {
 	streamServer,
 } from "../helpers/grpc-peers";
 import { act, runCase, warningsOf } from "../helpers/run-case";
+import { runScript } from "../helpers/run-script";
 
 const always = { matcher: () => true };
 
@@ -190,33 +186,9 @@ describe("end of a stream server", () => {
 	});
 
 	it("T-GRP-23 keeps no channel open that would keep the process alive", async () => {
-		const root = path.resolve(import.meta.dirname, "../..");
-		// Below the package, so that the script finds @grpc/grpc-js
-		const outDir = await mkdtemp(path.join(root, "packages/protocol-grpc/node_modules/.temp-exit-"));
-		try {
-			await build({
-				entry: [path.join(root, "tests/fixtures/scripts/grpc-exit.ts")],
-				config: false,
-				outDir,
-				format: "esm",
-				silent: true,
-				external: [/^@grpc\//],
-				noExternal: [/^@?testurio/],
-				esbuildOptions: (options) => {
-					options.alias = {
-						"testurio/internal": path.join(root, "packages/core/src/internal.ts"),
-						testurio: path.join(root, "packages/core/src"),
-						"@testurio/protocol-grpc": path.join(root, "packages/protocol-grpc/src"),
-					};
-				},
-			});
-			const script = path.join(outDir, "grpc-exit.mjs");
-			const { stdout } = await promisify(execFile)(process.execPath, [script], { timeout: 10_000, cwd: root });
-			const { passed, error, lag } = JSON.parse(stdout);
-			expect(passed, error).toBe(true);
-			expect(lag).toBeLessThan(500);
-		} finally {
-			await rm(outDir, { recursive: true, force: true });
-		}
+		const { stdout } = await runScript("grpc-exit", [], { timeout: 10_000, fromPackage: "protocol-grpc" });
+		const { passed, error, lag } = JSON.parse(stdout);
+		expect(passed, error).toBe(true);
+		expect(lag).toBeLessThan(500);
 	});
 });

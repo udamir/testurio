@@ -22,10 +22,11 @@ export type {
 } from "./components/base/base.types";
 export { createMessageMatcher, sleep, stampMetadata, withDesc } from "./components/base/base.utils";
 export { checkBooleanOrObject } from "./components/base/component-options";
-export { formatAddress } from "./components/base/component-roles";
+export { formatAddress, isKept } from "./components/base/component-roles";
 export { connectFailure } from "./components/base/connection-traffic";
 export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
 export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/safe-stringify";
+export { captureSourceFrame } from "./components/base/expect/source-frame";
 export type { Hook } from "./components/base/hook.types";
 export {
 	BaseHookBuilder,
@@ -45,14 +46,24 @@ export type { ClientOf, ConfigOf } from "./components/datasource/datasource.type
 export { connectionError, driverText, hideSecrets, secretsOf } from "./components/datasource/driver-error";
 export type { IsLooseMode } from "./components/mq.base/mq.types";
 export { SyncClientRequestBuilder } from "./components/sync-client/sync-client.step-builder";
-export { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./errors/catalogue";
+export {
+	type CatalogueCode,
+	ERRORS,
+	type ErrorCode,
+	type VitestErrorCode,
+	WARNINGS,
+	type WarningCode,
+} from "./errors/catalogue";
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
-export { isSecretField, redactText, redactValue } from "./errors/redact";
+export { isSecretField, redactPair, redactText, redactValue, type ValuePair } from "./errors/redact";
+export { type ErrorDetails, renderText } from "./errors/render";
 export { describeValue, shorten, shortList } from "./errors/shorten";
 export { DropMessageError } from "./errors/testurio-error";
 export type { StepExecutionResult, StepInfo, TestPhase } from "./execution/execution.types";
+export type { SessionRunOptions } from "./execution/scenario-run";
+export type { ScenarioSession, SessionOptions } from "./execution/scenario-session";
 export {
 	executeSteps,
 	type StepExecutionOptions,
@@ -60,8 +71,9 @@ export {
 	summarizeStepResults,
 	toTestStepResult,
 } from "./execution/step-executor";
+export { placeOf } from "./execution/test-case";
 export { type PendingComponent, TestCaseBuilder } from "./execution/test-case-builder";
-export { withLimit } from "./execution/time-limit";
+export { patience, withLimit } from "./execution/time-limit";
 export {
 	type AsyncClientMessageType,
 	type AsyncServerMessageType,
@@ -91,6 +103,7 @@ export type {
 } from "./protocols/http/http.types";
 export { NO_TLS, NOT_TRUSTED, ServerSockets, serverTls } from "./protocols/tls";
 export { AssertionCollector } from "./recording/assertion-collector";
+export { ReporterQueue } from "./recording/reporter-queue";
 export { createDeferred, type Deferred, generateId, toError } from "./utils";
 export type {
 	DefaultAsyncType,

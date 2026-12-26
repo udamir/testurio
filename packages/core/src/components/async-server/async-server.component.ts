@@ -21,7 +21,7 @@ import { createError, createWarning, type TestWarning } from "../../errors/creat
 import { addPlace } from "../../errors/place";
 import type { ErrorDetails } from "../../errors/render";
 import { TesturioError } from "../../errors/testurio-error";
-import { withLimit } from "../../execution/time-limit";
+import { patience, withLimit } from "../../execution/time-limit";
 import type {
 	Address,
 	AsyncValidationOptions,
@@ -35,17 +35,18 @@ import type {
 import { createDeferred, type Deferred, toError } from "../../utils";
 import type { AsyncSchemaInput, SchemaLike } from "../../validation";
 import { describeComponent } from "../base/arguments";
-import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
-import { stampMetadata } from "../base/base.utils";
+import type { ComponentAddresses, ComponentRole, ITestCaseContext, Lifetime } from "../base/base.types";
+import { stampMetadata, untilAborted } from "../base/base.utils";
 import {
 	addressCheck,
 	addressOrFunctionCheck,
 	checkComponentOptions,
 	checkedLater,
+	checkLifetime,
 	protocolCheck,
 	switchesCheck,
 } from "../base/component-options";
-import { formatAddress, isSameAddress } from "../base/component-roles";
+import { formatAddress, isKept, isSameAddress } from "../base/component-roles";
 import {
 	checkEnvelope,
 	connectFailure,
@@ -83,6 +84,12 @@ const DIRECTIONS = {
 } as const;
 type Direction = keyof typeof DIRECTIONS;
 
+/** From where and when a message came */
+interface Arrival {
+	connection: ServerConnection;
+	era: number;
+}
+
 /** Proxies that run in this process, to find a ring that a function has closed */
 const runningProxies = new Set<RunningProxy>();
 
@@ -111,6 +118,8 @@ export interface AsyncServerOptions<P extends IAsyncProtocol = IAsyncProtocol> {
 	targetTls?: TlsConfig;
 	/** Control auto-validation behavior */
 	validation?: AsyncValidationOptions;
+	/** How long it runs: `"scenario"` (default), `"file"` or `"run"`. See the guide "Keep Components Running" */
+	lifetime?: Lifetime;
 }
 
 export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends ServiceComponent<
@@ -136,8 +145,6 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	/** Steps of the test cases, and those of init() (undefined) */
 	private readonly _declared = new Map<string | undefined, Step[]>();
-	/** Aborted at the end of the test case: what its hooks still do has no effect */
-	private readonly _ends = new Map<string | undefined, AbortController>();
 	private readonly _unexpected = new UnexpectedMessages();
 	private readonly _warnings = new Map<string | undefined, TestWarning[]>();
 	/** Hooks whose wait step runs now */
@@ -150,6 +157,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private _gate?: Deferred<void>;
 
 	readonly role: ComponentRole;
+	readonly lifetime: Lifetime;
 	/** A message belongs to one test case */
 	protected override readonly exclusiveHooks = true;
 
@@ -161,8 +169,10 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			tls: checkedLater,
 			targetTls: checkedLater,
 			validation: switchesCheck("validateMessages", "validateEvents"),
+			lifetime: checkLifetime,
 		});
 		super(name, options.protocol);
+		this.lifetime = options.lifetime ?? "scenario";
 		this.role = options.targetAddress ? "proxy" : "server";
 		this._links = new Links(name);
 		this._listenAddress = options.listenAddress;
@@ -225,7 +235,6 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	async registerHook(step: Step): Promise<Hook> {
 		const { testCaseId, type } = step;
 		this._unexpected.hooksOf(testCaseId);
-		if (!this._ends.has(testCaseId)) this._ends.set(testCaseId, new AbortController());
 		if (testCaseId !== undefined && !this._registered.has(testCaseId)) this.closeGate(testCaseId);
 		if (type === "onConnection") this._connectionHooks++;
 		return super.registerHook(step, step.mode === "wait");
@@ -277,12 +286,10 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	clearHooks(testCaseId?: string): void {
 		this._unexpected.end(testCaseId);
 		if (testCaseId === undefined) {
-			for (const end of this._ends.values()) end.abort();
-			const states = [this._ends, this._declared, this._warnings, this._links, this._linkedBy];
+			const states = [this._declared, this._warnings, this._links, this._linkedBy];
 			for (const state of [...states, this._registering, this._registered]) state.clear();
 		} else {
-			this._ends.get(testCaseId)?.abort();
-			for (const state of [this._ends, this._declared, this._warnings, this._links]) state.delete(testCaseId);
+			for (const state of [this._declared, this._warnings, this._links]) state.delete(testCaseId);
 			for (const ids of [this._registering, this._registered]) ids.delete(testCaseId);
 			for (const hook of this.hooks) if (hook.testCaseId === testCaseId) this._linkedBy.delete(hook.id);
 			for (const connection of this._connections.values()) {
@@ -466,7 +473,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		};
 		if (!find()) for (const connection of this._connections.values()) this.offer(connection, testCaseId);
 		// A client may just have connected again
-		const connection = (await this._links.wait(findOpen, find() ? RECEIVER_LIMIT : LINK_LIMIT)) ?? find();
+		const connection = (await this._links.wait(findOpen, find() ? RECEIVER_LIMIT : patience(LINK_LIMIT))) ?? find();
 		if (!connection) throw this._links.unknown(linkId, this.linksOf(testCaseId));
 		return connection;
 	}
@@ -498,9 +505,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			this.admit(connection);
 		}
 
-		adapter.onMessage((message) => {
-			connection.messages.add(() => this.handleClientMessage(message, connection));
-		});
+		adapter.onMessage((message) => this.enqueue("message", message, connection));
 		adapter.onClose((reason = {}) => {
 			connection.ending ??= describeEnding(reason);
 			// Behind the messages that have arrived before
@@ -515,8 +520,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		if (this._targetAddress) connection.backend = this.connectBackend(connection, this._targetAddress);
 	}
 
-	private handleConnectionError(error: Error): void {
-		this.trackUnhandledError(error instanceof TesturioError ? error.withPlace(this.place()) : error);
+	private handleConnectionError(error: Error, era?: number): void {
+		this.trackUnhandledError(error instanceof TesturioError ? error.withPlace(this.place()) : error, undefined, era);
 		const unreadable = unreadableMessage(error);
 		if (unreadable) this.noteUnmatched(unreadable);
 	}
@@ -644,8 +649,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		connection.done.resolve();
 	}
 
-	private reportOf({ testCaseId }: Hook, error: unknown): void {
-		this.trackUnhandledError(toError(error), testCaseId);
+	private reportOf(hook: Hook, error: unknown): void {
+		this.trackHookError(toError(error), hook);
 	}
 
 	private connectionClosed(step: Step, reason: DisconnectReason): Error {
@@ -658,31 +663,37 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	// Message Handling
 	// =========================================================================
 
-	private async handleClientMessage(value: unknown, connection: ServerConnection): Promise<void> {
-		const message = await this.receive("message", value, connection);
-		if (message && this.isProxy) await this.sendToBackend(connection, message);
-	}
-
-	private async handleBackendEvent(value: unknown, connection: ServerConnection): Promise<void> {
-		const message = await this.receive("event", value, connection);
-		if (message) await this.sendToClient(connection, message);
+	/** Handle a message behind those that arrived before it on this connection */
+	private enqueue(direction: Direction, value: unknown, connection: ServerConnection): void {
+		const { era } = this;
+		const queue = direction === "message" ? connection.messages : connection.events;
+		queue.add(async () => {
+			try {
+				const message = await this.receive(direction, value, { connection, era });
+				if (message && direction === "event") await this.sendToClient(connection, message);
+				else if (message && this.isProxy) await this.sendToBackend(connection, message);
+			} catch (error) {
+				this.trackUnhandledError(toError(error), undefined, era);
+			}
+		});
 	}
 
 	/**
 	 * Give a message to its hooks.
 	 *
 	 * @returns What a proxy sends on: also when a check has failed, so that the other side does not wait.
-	 *   undefined when a hook has dropped or answered it, or when its test case has ended.
+	 *   undefined when a hook has dropped or answered it, or when its test case has ended. A kept proxy sends
+	 *   it on then, because other systems use it as well.
 	 */
 	private async receive(
 		direction: Direction,
 		value: unknown,
-		connection: ServerConnection
+		{ connection, era }: Arrival
 	): Promise<Message | undefined> {
 		try {
 			checkEnvelope(value, this.protocol, this.place());
 		} catch (error) {
-			this.handleConnectionError(toError(error));
+			this.handleConnectionError(toError(error), era);
 			return undefined;
 		}
 		const { type, payload } = value;
@@ -693,7 +704,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			try {
 				this.autoValidate(type, DIRECTIONS[direction].schema, payload);
 			} catch (error) {
-				this.handleInvalidMessage(value, toError(error), accepts);
+				this.handleInvalidMessage(value, toError(error), { accepts, era });
 				return value;
 			}
 		}
@@ -709,11 +720,12 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		// Stamp the payload before the handlers run, so that it is visible even if one throws
 		for (const { step } of dispatch.hooks) stampMetadata(step, { message: payload });
 		const context: ServerHandlerContext = { connectionId: connection.adapter.id };
-		const end = this._ends.get(first.testCaseId)?.signal;
+		// The hooks of a kept server look at the end themselves
+		const end = isKept(this) ? undefined : first.end;
 		try {
-			const work = this.runHooks(dispatch, payload, { context, runWait: true });
+			const work = this.runHooks(dispatch, payload, { context, runWait: true, cut: true });
 			const result = await untilAborted(work, end);
-			const sent = result && messageOf(value, result);
+			const sent = result && messageOf(value, result.value);
 			if (sent && sent !== value && this.isProxy) {
 				const { schema } = DIRECTIONS[direction];
 				this.checkOutgoing(first.testCaseId, { operation: type, direction: schema, message: sent.payload });
@@ -736,13 +748,17 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	/** The wait step for this message fails at once; without one the error belongs to all test cases */
-	private handleInvalidMessage(message: Message, error: Error, accepts: (hook: Hook) => boolean): void {
+	private handleInvalidMessage(
+		message: Message,
+		error: Error,
+		{ accepts, era }: { accepts: (hook: Hook) => boolean; era: number }
+	): void {
 		for (const hook of this.hooks.candidates(message.type)) {
 			if (!hook.pending || hook.taken || !accepts(hook) || !this.matches(hook, message)) continue;
 			this.rejectHook(hook, error);
 			return;
 		}
-		this.trackUnhandledError(error);
+		this.trackUnhandledError(error, undefined, era);
 		this.noteUnmatched(message.type, undefined, message.payload);
 	}
 
@@ -831,14 +847,20 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		const params = handler.params as Record<string, unknown>;
 		const { connectionId } = (context ?? {}) as Partial<ServerHandlerContext>;
 		const connection = connectionId === undefined ? undefined : this._connections.get(connectionId);
-		const signal = this._ends.get(step.testCaseId)?.signal;
+		const signal = this.endOf(step.testCaseId);
 
 		switch (handler.type) {
 			case "mockEvent": {
 				// Send event to the triggering connection (not broadcast)
 				const eventType = params.eventType as string;
 				const eventHandler = params.handler as (p: unknown) => unknown | Promise<unknown>;
-				const eventPayload = await this.callUser(step, "mockEvent", () => eventHandler(payload));
+				const answer = await untilAborted(
+					this.callUser(step, "mockEvent", () => eventHandler(payload)),
+					isKept(this) ? signal : undefined
+				);
+				// The client gets its answer from the backend then
+				if (!answer) throw signal?.reason;
+				const eventPayload = answer.value;
 				const event = { operation: eventType, direction: "serverMessage", message: eventPayload } as const;
 				this.checkOutgoing(step.testCaseId, event);
 
@@ -846,6 +868,8 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				if (this._validation?.validateEvents !== false) {
 					this.autoValidate(eventType, "serverMessage", eventPayload);
 				}
+				// Nothing was sent, so the message of a kept proxy goes to the backend
+				if (signal?.aborted && isKept(this)) throw signal.reason;
 				if (connection && !signal?.aborted) {
 					await this.sendToClient(connection, { type: eventType, payload: eventPayload });
 				}
@@ -878,6 +902,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		target: ProxyTarget
 	): Promise<IAsyncClientAdapter | undefined> {
 		const { adapter } = connection;
+		const { era } = this;
 		try {
 			const route = typeof target === "function" ? await this.chooseRoute(connection, target) : target;
 			if (!("host" in route)) {
@@ -889,7 +914,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			this.setupBackendHandlers(connection, backend);
 			return backend;
 		} catch (error) {
-			this.trackUnhandledError(toError(error));
+			this.trackUnhandledError(toError(error), undefined, era);
 			// The client is told what the user threw, not where in the test
 			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
 			adapter.close({ error: toError((isUpstream && error.cause) || error) }).catch(() => {});
@@ -916,7 +941,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		let route: ProxyRoute;
 		try {
 			const work = callUser(() => target(connection.context), place);
-			route = await withLimit(work, timeout, () => new Error(`it gave no address within ${timeout} ms`));
+			route = await withLimit(work, patience(timeout), () => new Error(`it gave no address within ${timeout} ms`));
 		} catch (error) {
 			const thrown = error instanceof TesturioError && error.code === "ERR_HANDLER_THREW" ? error.cause : error;
 			throw this.upstreamError("of targetAddress()", "connection", thrown);
@@ -950,9 +975,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	private setupBackendHandlers(connection: ServerConnection, backend: IAsyncClientAdapter): void {
-		backend.onMessage((message) => {
-			connection.events.add(() => this.handleBackendEvent(message, connection));
-		});
+		backend.onMessage((message) => this.enqueue("event", message, connection));
 
 		backend.onClose((reason) => {
 			// A failure, unless onBackendDisconnect() or a disconnect hook of the client expects it
@@ -1024,20 +1047,6 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		await this._serverAdapter?.stop();
 		this._serverAdapter = undefined;
 		this.clearHooks();
-	}
-}
-
-/** The result of the hooks, or undefined when their test case ends before */
-async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
-	if (!signal) return work;
-	const aborted = createDeferred<undefined>();
-	const abort = () => aborted.resolve(undefined);
-	if (signal.aborted) abort();
-	signal.addEventListener("abort", abort, { once: true });
-	try {
-		return await Promise.race([work, aborted.promise]);
-	} finally {
-		signal.removeEventListener("abort", abort);
 	}
 }
 

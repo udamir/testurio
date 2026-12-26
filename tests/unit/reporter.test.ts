@@ -51,7 +51,7 @@ const createTestCaseResult = (overrides?: Partial<TestCaseResult>): TestCaseResu
 
 const createStepResult = (overrides?: Partial<TestStepResult>): TestStepResult => ({
 	stepNumber: 1,
-	type: "wait",
+	type: "waitMessage",
 	status: "passed",
 	passed: true,
 	duration: 10,

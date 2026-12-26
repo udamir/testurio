@@ -16,7 +16,19 @@ import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { AllureReporter } from "@testurio/reporter-allure";
-import { type Address, AsyncClient, AsyncServer, Client, HttpProtocol, Server, TestScenario, testCase } from "testurio";
+import {
+	type Address,
+	AsyncClient,
+	AsyncServer,
+	Client,
+	HttpProtocol,
+	Server,
+	type StepMetadata,
+	type TestFailure,
+	TestScenario,
+	type TestStepResult,
+	testCase,
+} from "testurio";
 import { createError } from "testurio/internal";
 
 export interface SmokeOutput {
@@ -28,6 +40,25 @@ export interface SmokeOutput {
 	/** Of the error that an async handler throws */
 	stack: string[];
 }
+
+/** For a component of the user: the declarations have to reach the installed types, too */
+declare module "testurio" {
+	interface StepMetadata {
+		smokeQuery?: string;
+	}
+	interface CustomStepTypes {
+		smokeStep: true;
+	}
+}
+export const queryOf = ({ smokeQuery }: StepMetadata): number | undefined => smokeQuery?.length;
+// @ts-expect-error no such field
+export const typo = (metadata: StepMetadata) => metadata.smokeQery;
+export const isKnownStep = ({ type }: TestStepResult): boolean => type === "smokeStep" || type === "onResponse";
+// @ts-expect-error no such step
+export const wrongStep = ({ type }: TestStepResult) => type === "smokeStp";
+export const isTimeout = ({ code }: TestFailure): boolean => code === "ERR_WAIT_TIMEOUT";
+// @ts-expect-error no such code
+export const wrongCode = ({ code }: TestFailure) => code === "ERR_WAIT_TIMEOT";
 
 interface HttpService {
 	getUser: {

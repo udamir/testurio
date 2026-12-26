@@ -51,7 +51,7 @@ it.each(PAGES)("T-PKG-07: the examples of %s pass without a warning", async (pag
 });
 
 /** Blocks that need another test runner, a package that is not installed, or files of the reader */
-const NEEDS_MORE = /from ['"](?:vitest|msgpackr|\.\/generated\/.+)['"]|readFileSync\(/;
+const NEEDS_MORE = /from ['"](?:vitest(?:\/config)?|@testurio\/vitest|msgpackr|\.\/generated\/.+)['"]|readFileSync\(/;
 
 const PORT = /\bport: (\d+)/g;
 

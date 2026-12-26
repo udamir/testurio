@@ -48,6 +48,8 @@ export default defineConfig({
             { text: 'Proxy Mode', link: '/guide/proxy-mode' },
             { text: 'Schema Validation', link: '/guide/schema-validation' },
             { text: 'Test Lifecycle', link: '/guide/test-lifecycle' },
+            { text: 'Test Runner', link: '/guide/test-runner' },
+            { text: 'Keep Components Running', link: '/guide/kept-components' },
             { text: 'CLI', link: '/guide/cli' },
             { text: 'Reporting', link: '/guide/reporting' },
             { text: 'Kafka Broker for Tests', link: '/guides/kafka-test-broker' },
@@ -67,6 +69,7 @@ export default defineConfig({
         {
           text: 'Migration',
           items: [
+            { text: 'To 0.10', link: '/migration/0.10' },
             { text: 'To 0.9', link: '/migration/0.9' },
             { text: 'gRPC Message Shape', link: '/migration/grpc-message-shape' },
             { text: 'Subscriber per Test Case', link: '/migration/subscriber-per-test-case' },
@@ -98,6 +101,12 @@ export default defineConfig({
             { text: 'adapter-mongo', link: '/api/adapter-mongo' },
             { text: 'adapter-pg', link: '/api/adapter-pg' },
             { text: 'adapter-clickhouse', link: '/api/adapter-clickhouse' },
+          ]
+        },
+        {
+          text: 'Test Runner',
+          items: [
+            { text: 'vitest', link: '/api/vitest' },
           ]
         },
         {

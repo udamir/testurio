@@ -1,0 +1,138 @@
+# Test Runner
+
+With `@testurio/vitest` each test case is a test of [Vitest](https://vitest.dev) 5: with its own line in the output, a filter, a retry, and a run button in the editor.
+
+```bash
+npm install testurio @testurio/vitest vitest --save-dev
+```
+
+## First Test
+
+Call `scenarioTest()` in the `describe()` that the scenario belongs to. It returns the function that declares its test cases:
+
+```typescript
+import { scenarioTest } from '@testurio/vitest';
+import { Client, HttpProtocol, Server } from 'testurio';
+import { describe } from 'vitest';
+
+interface UserApi {
+  getUser: {
+    request: { method: 'GET'; path: '/users/{id}' };
+    response: { code: 200; body: { id: number; name: string } };
+  };
+}
+
+const backend = new Server('backend', {
+  protocol: new HttpProtocol<UserApi>(),
+  listenAddress: { host: 'localhost', port: 3000 },
+});
+const api = new Client('api', {
+  protocol: new HttpProtocol<UserApi>(),
+  targetAddress: { host: 'localhost', port: 3000 },
+});
+
+describe('Users', () => {
+  const test = scenarioTest({ components: [backend, api] });
+
+  test('Get user', (t) => {
+    t.use(api).request('getUser', { method: 'GET', path: '/users/1' });
+    t.use(backend)
+      .onRequest('getUser', { method: 'GET', path: '/users/{id}' })
+      .mockResponse(() => ({ code: 200, body: { id: 1, name: 'Alice' } }));
+    t.use(api).onResponse('getUser').assert('is Alice', (res) => res.body.name === 'Alice');
+  });
+});
+```
+
+```bash
+npx vitest run
+npx vitest run -t "Users > Get user"
+```
+
+The components start before the first test of the scenario and stop after the last one. When no test of a scenario is selected, nothing starts.
+
+The function given to `test()` declares steps and is not `async`. `test()` returns the test case, so `.before()`, `.after()`, `.tags()` and the others work as with `testCase()`. All options are in the [reference](/api/vitest).
+
+## Order
+
+| Wish | Code |
+|---|---|
+| One after another (default) | `scenarioTest({ components })` |
+| All at the same time | `scenarioTest({ components, concurrent: true })` |
+| A part at the same time | `test.describe('Batch', { concurrent: true }, () => { ... })` |
+| Stop at the first failure | `test.describe('Checkout', { stopOnFailure: true }, () => { ... })` |
+| Two scenarios at the same time | `describe.concurrent('Users', ...)` and `describe.concurrent('Orders', ...)` |
+
+Vitest runs at most `maxConcurrency` tests of a file at the same time, 5 by default. Test files run in parallel, so each file needs its own ports or `port: 0`. `fileParallelism: false` in `vitest.config.ts` runs them one after another.
+
+## Flows
+
+In a `test.describe()` with `stopOnFailure` the test cases build on each other:
+
+```typescript
+import { scenarioTest } from '@testurio/vitest';
+import { describe } from 'vitest';
+
+describe('Shop', () => {
+  const test = scenarioTest({ components: [] });
+
+  test.describe('Checkout', { stopOnFailure: true }, () => {
+    test('Log in', (t) => { /* steps */ });
+    test('Order', (t) => { /* steps */ });
+    test('Pay', (t) => { /* steps */ });
+  });
+});
+```
+
+- After a failure the later ones are skipped, with the note `"Log in" failed`.
+- With `--retry` the failed one runs again, and when it passes, the later ones run too.
+- When only `Pay` is selected, by `-t` or in the editor, `Log in` and `Order` run first inside of its test.
+
+A plain `describe()` may stand in a scenario too. It only groups names.
+
+## Existing Test Cases
+
+`scenarioTests()` runs test cases that you have made with `testCase()`:
+
+```typescript
+import { scenarioTests } from '@testurio/vitest';
+import { scenario, testCase } from 'testurio';
+import { describe } from 'vitest';
+
+describe('Existing shop', () => {
+  const shop = scenario({ name: 'Shop' });
+  const logIn = testCase('Log in', () => { /* steps */ });
+  const pay = testCase('Pay', () => { /* steps */ });
+  const search = testCase('Search', () => { /* steps */ });
+
+  // The inner list is one flow: a describe() with the name "Log in -> Pay"
+  scenarioTests(shop, [[logIn, pay], search], { stopOnFailure: true });
+});
+```
+
+## Time Limits and Retries
+
+The limits of testurio count, and their errors tell what a test waited for: `timeout` and `stopTimeout` in `scenarioTest()`. `testTimeout` and `hookTimeout` of Vitest do not apply to these tests.
+
+A retry of Vitest runs only the test case again. The components, `init` and `stop` run once.
+
+## Editors
+
+- **VS Code** with the Vitest extension: each `test()`, `test.describe()` and `describe()` has a button to run or debug it.
+- **WebStorm, IntelliJ IDEA:** expected to work, not tested. Vitest 5 needs version 2026.2.4 or later. Name the function `test`, because other names get no button. If `test.describe()` has none, use a plain `describe()` for the group.
+
+Time limits are off while a debugger is attached. What has no button is listed in [Limits](/guide/limits#vitest).
+
+## Ctrl+C
+
+| Command | What is cleaned up |
+|---|---|
+| `vitest run`, then Ctrl+C | Processes and ports. `after()`, `stop` and the end of kept components do not run, so test data stay behind |
+| `vitest` (watch mode), then Ctrl+C | Everything |
+| A failure, a time limit or `--bail` | Everything |
+
+If old data can break the next run, remove them in `init`.
+
+## Several Files
+
+Components that all files use, such as a proxy between two real systems, can keep running from the first to the last file: see [Keep Components Running](/guide/kept-components#several-test-files).

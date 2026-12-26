@@ -1,0 +1,153 @@
+/**
+ * Runs files of tests/fixtures/vitest in a Vitest of its own and tells what happened.
+ */
+
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dirname, "../..");
+export const FIXTURES = path.join(ROOT, "tests/fixtures/vitest");
+export const TEMP = path.join(ROOT, "temp/vitest-runs");
+
+export interface RanTest {
+	/** "passed", "failed", or "skipped" for each reason that a test did not run */
+	status: string;
+	errors: string[];
+	file: string;
+}
+
+export interface VitestRun {
+	exitCode: number | null;
+	/** Both streams */
+	output: string;
+	/** By the full name: names of the describes and the test with " > " in between */
+	tests: Map<string, RanTest>;
+	/** What the fixtures recorded, in its order */
+	events: string[];
+	/** Processes that recorded something */
+	pids: Set<number>;
+	/** Names of the tests with this status, in the order of the file */
+	named(status: string): string[];
+	/** The events that start with one of these words */
+	only(...words: string[]): string[];
+}
+
+export interface RunOptions {
+	env?: Record<string, string>;
+	config?: string;
+}
+
+interface Report {
+	testResults: Array<{
+		name: string;
+		assertionResults: Array<{
+			ancestorTitles: string[];
+			title: string;
+			status: string;
+			failureMessages: string[] | null;
+		}>;
+	}>;
+}
+
+/** Variables that tell a Vitest that it is a part of this one */
+const INHERITED = /^(VITEST|TEST$|VITE_|NODE_ENV$|NODE_V8_COVERAGE$|NODE_OPTIONS$|CI$|GITHUB_|TINYPOOL)/;
+
+export function cleanEnv(): NodeJS.ProcessEnv {
+	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)));
+}
+
+/**
+ * On a loaded computer Vitest itself, also without testurio, sometimes ends like this after its last test: a library
+ * of Vite in machine code fails at the exit. Such a run is repeated.
+ */
+export const isNativeCrash = (output: string) => /^memory allocation of \d+ bytes failed/m.test(output);
+
+/** @param args - Files, as a part of their path, and options of Vitest */
+export async function runVitest(args: string[], { env, config }: RunOptions = {}): Promise<VitestRun> {
+	mkdirSync(TEMP, { recursive: true });
+	const base = path.join(TEMP, randomUUID());
+	const [reportFile, recordFile] = [`${base}.json`, `${base}.jsonl`];
+	const configFile = path.join(FIXTURES, config ?? "vitest.config.ts");
+	const reporters = ["--reporter=verbose", "--reporter=json", `--outputFile.json=${reportFile}`];
+	const command = args[0] === "list" ? args : ["run", ...args, ...reporters];
+	// Not that of the root: see package-vitest.mts
+	const vitest = path.join(ROOT, "packages/vitest/node_modules/vitest/vitest.mjs");
+	const variables = { RECORD: recordFile, ...env };
+	const { exitCode, output } = await runNode([vitest, ...command, "--config", configFile], variables);
+
+	const report: Report = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, "utf8")) : { testResults: [] };
+	const records = readRecords(recordFile);
+	rmSync(reportFile, { force: true });
+	if (isNativeCrash(output)) return runVitest(args, { env, config });
+
+	const tests = new Map<string, RanTest>();
+	for (const { name, assertionResults } of report.testResults) {
+		for (const { ancestorTitles, title, status, failureMessages } of assertionResults) {
+			tests.set([...ancestorTitles, title].join(" > "), {
+				status,
+				errors: failureMessages ?? [],
+				file: path.relative(FIXTURES, name).replaceAll("\\", "/"),
+			});
+		}
+	}
+	return {
+		exitCode,
+		output,
+		tests,
+		events: records.map(({ event }) => event),
+		pids: new Set(records.map(({ pid }) => pid)),
+		only: (...words) => records.map(({ event }) => event).filter((event) => words.includes(event.split(" ")[0])),
+		named: (status) => [...tests].filter(([, test]) => test.status === status).map(([name]) => name),
+	};
+}
+
+/** Runs a script of the fixtures that uses Vitest itself */
+export async function runScript(name: string): Promise<Pick<VitestRun, "output" | "events">> {
+	mkdirSync(TEMP, { recursive: true });
+	const recordFile = path.join(TEMP, `${randomUUID()}.jsonl`);
+	const { output } = await runNode([path.join(FIXTURES, name)], { RECORD: recordFile });
+	const events = readRecords(recordFile).map(({ event }) => event);
+	return isNativeCrash(output) ? runScript(name) : { output, events };
+}
+
+/** Fails when a signal has ended the process */
+async function runNode(args: string[], env: Record<string, string>): Promise<Pick<VitestRun, "exitCode" | "output">> {
+	const child = spawn(process.execPath, args, { cwd: FIXTURES, env: { ...cleanEnv(), NO_COLOR: "1", ...env } });
+	let output = "";
+	for (const stream of [child.stdout, child.stderr]) {
+		stream.setEncoding("utf8").on("data", (text: string) => {
+			output += text;
+		});
+	}
+	const exitCode = await new Promise<number | null>((resolve, reject) => {
+		child.once("error", reject).once("close", (code, signal) => {
+			if (signal && !isNativeCrash(output)) reject(new Error(`The process was ended by ${signal}:\n${output}`));
+			else resolve(code);
+		});
+	});
+	return { exitCode, output };
+}
+
+/** Lines that record() of the fixtures has written */
+function readRecords(file: string): Array<{ event: string; pid: number }> {
+	if (!existsSync(file)) return [];
+	const lines = readFileSync(file, "utf8").trim().split("\n");
+	rmSync(file);
+	return lines.map((line) => JSON.parse(line));
+}
+
+/** The first line of the user in an error */
+export function firstPlace(error: string): string | undefined {
+	return /^ {4}at .*?([\w-]+\.(?:test\.)?ts:\d+):\d+\)?$/m.exec(error)?.[1];
+}
+
+/** Number of the first line of a fixture that contains the text */
+export function lineOf(file: string, text: string): number {
+	return (
+		readFileSync(path.join(FIXTURES, file), "utf8")
+			.split("\n")
+			.findIndex((line) => line.includes(text)) + 1
+	);
+}

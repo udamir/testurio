@@ -54,6 +54,8 @@ The order in `components` does not matter for servers and clients: mock servers 
 
 A component that is not in the list can be passed to `test.use()` as well. It starts for this test case and stops after it.
 
+With the option `lifetime` a component [keeps running](/guide/kept-components) for the following scenarios.
+
 If a component does not start, no test case runs. Each of them ends as `broken` with `ERR_COMPONENT_START`.
 
 ## Init and Stop
@@ -209,3 +211,7 @@ const limited = new TestScenario({
 ```
 
 A test case that reaches `timeout` ends as `broken` with `ERR_TEST_TIMEOUT`, and the text names the step that was running.
+
+**With a debugger** (`node --inspect`, or a debug run in the editor) these limits are off, so a breakpoint does not fail the test. The limits for cleaning up stay, such as `stopTimeout`. One line on stderr says so. Limits that a database or broker driver applies by itself are not affected.
+
+**When a test case is cancelled**, for example because its test runner was stopped, the running step ends and the rest is skipped. The steps of `after()` with their hooks and those of `stop()` still run, and the components stop. From then on each of these parts gets no more time than the shorter of `timeout` and `stopTimeout`, 5 s by default: the start of the components together with `init()`, the steps of `after()`, and the steps of `stop()`. When the components did not start in time, `stop()` does not run.

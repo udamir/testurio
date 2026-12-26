@@ -8,6 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SmokeOutput } from "../fixtures/packages/smoke";
+import { cleanEnv } from "../helpers/run-vitest";
 
 const run = promisify(execFile);
 
@@ -52,6 +53,7 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 	const dependencies = {
 		"@types/node": manifestOf(".").devDependencies?.["@types/node"],
 		...Object.fromEntries(folders.map((folder, index) => [manifestOf(folder).name, `file:${archives[index]}`])),
+		vitest: manifestOf(".").devDependencies?.vitest,
 	};
 	writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, private: true, type, dependencies }));
 	writeFileSync(
@@ -64,12 +66,32 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 				sourceMap: false,
 				types: ["node"],
 			},
-			files: ["smoke.ts"],
+			files: ["smoke.ts", "users.test.ts"],
 		})
 	);
-	cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/smoke.ts"), path.join(dir, "smoke.ts"));
+	for (const file of ["smoke.ts", "users.test.ts"]) {
+		cpSync(path.join(ROOT_DIR, "tests/fixtures/packages", file), path.join(dir, file));
+	}
 	await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
 	return dir;
+}
+
+/** The output of Vitest in a project. It ends with an error, because a test fails on purpose. */
+async function runTests(dir: string): Promise<string> {
+	cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/users.test.ts"), path.join(dir, "users.test.ts"));
+	// Otherwise Vitest finds that of the repository
+	// Otherwise Vitest takes the cache of this repository, sees another lockfile and deletes it under the running tests
+	const config = { test: { fsModuleCachePath: path.join(dir, "node_modules/.vitest-cache") } };
+	writeFileSync(path.join(dir, "vitest.config.mjs"), `export default ${JSON.stringify(config)};\n`);
+	const vitest = path.join(dir, "node_modules/vitest/vitest.mjs");
+	const env = { ...cleanEnv(), NO_COLOR: "1" };
+	const args = [vitest, "run", "--reporter=verbose", "users.test.ts"];
+	const failed = await run(process.execPath, args, { cwd: dir, env }).then(
+		() => undefined,
+		(error: unknown) => error
+	);
+	if (!(failed instanceof Error && "stdout" in failed && "stderr" in failed)) throw new Error("No test has failed");
+	return `${failed.stdout}${failed.stderr}`;
 }
 
 async function runSmoke(dir: string): Promise<SmokeOutput> {
@@ -88,7 +110,9 @@ afterAll(() => rmSync(WORK_DIR, { recursive: true, force: true }));
 describe("Packed packages", () => {
 	it.each(folders)("T-PKG-01: publint and attw find nothing in %s", { timeout: 60_000 }, async (folder) => {
 		await runIn(ROOT_DIR, "publint", "run", archiveOf(folder), "--strict");
-		await runIn(ROOT_DIR, "attw", archiveOf(folder));
+		// Vitest 5 is an ES module, so the package for it is one too
+		const profile = folder === "packages/vitest" ? ["--profile", "esm-only"] : [];
+		await runIn(ROOT_DIR, "attw", archiveOf(folder), ...profile);
 	});
 
 	it.each(["module", "commonjs"] as const)("T-PKG-02: compile and run in a project of type %s", {
@@ -96,6 +120,8 @@ describe("Packed packages", () => {
 	}, async (type) => {
 		const dir = await createProject(type, type, folders.map(archiveOf));
 		await runIn(dir, "tsc");
+		// The repository uses TypeScript 7, users may still have TypeScript 5
+		await runIn(dir, "../typescript-5/bin/tsc", "--noEmit");
 		const output = await runSmoke(dir);
 
 		expect(output).toMatchObject({ missing: [] });
@@ -106,6 +132,15 @@ describe("Packed packages", () => {
 		expect(frames.slice(0, 5).join("\n")).toContain(path.join(dir, "smoke.js"));
 		// The bundler must not rename classes: errors have their names
 		expect(output.stack.join("\n")).toContain('of Server "server"');
+		// T-54
+		const tests = await runTests(dir);
+		expect(tests).toContain("✓ users.test.ts > Users > Get user");
+		expect(tests).toContain("✓ users.test.ts > Existing > Empty");
+		expect(tests).toContain("× users.test.ts > Users > Fails");
+		expect(tests).toContain("AssertionFailedError: Assertion failed: has the id");
+		// Only the line of the user, no frame of the packages
+		expect(tests.match(/^ ❯ .*$/gm)).toEqual([expect.stringMatching(/^ ❯ users\.test\.ts:44:\d+$/)]);
+
 		expect(await runIn(dir, "pnpm", "exec", "testurio", "--version")).toBe(`${manifestOf("packages/cli").version}\n`);
 		// Without Biome, which only the repository has
 		cpSync(path.join(ROOT_DIR, "tests/fixtures/petstore.yaml"), path.join(dir, "petstore.yaml"));
@@ -136,6 +171,35 @@ describe("Packed packages", () => {
 
 		writeFileSync(path.join(dir, "testurio.config.ts"), "enum A { B }\nexport default { generate: A.B };\n");
 		await expect(runIn(dir, "pnpm", "exec", "testurio", "generate")).rejects.toThrow("install TypeScript 5 or 6");
+	});
+
+	it.each(["4.1.0", "99.0.0"])("T-38: names the supported versions when it finds Vitest %s", {
+		timeout: 180_000,
+	}, async (version) => {
+		const dir = path.join(WORK_DIR, `vitest-${version}`);
+		const isReal = version === "4.1.0";
+		mkdirSync(path.join(dir, "next"), { recursive: true });
+		// A version that nobody knows, without the exports of today
+		const next = {
+			name: "vitest",
+			version,
+			type: "module",
+			exports: { ".": "./index.js", "./package.json": "./package.json" },
+		};
+		writeFileSync(path.join(dir, "next/package.json"), JSON.stringify(next));
+		writeFileSync(path.join(dir, "next/index.js"), "export const it = () => {};\n");
+		const dependencies = {
+			testurio: `file:${archiveOf("packages/core")}`,
+			"@testurio/vitest": `file:${archiveOf("packages/vitest")}`,
+			vitest: isReal ? version : "file:./next",
+		};
+		writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "old", private: true, dependencies }));
+		await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
+		const load = () => run(process.execPath, ["--input-type=module", "-e", 'import "@testurio/vitest"'], { cwd: dir });
+		const output = isReal ? await runTests(dir) : await load().catch(({ stderr }) => String(stderr));
+
+		expect(output).toContain(`@testurio/vitest needs Vitest 5.1 or later of version 5, found ${version}.`);
+		expect(output).toContain("Fix: pnpm add -D vitest@5");
 	});
 
 	it("T-PKG-02: a package without its dist fails", { timeout: 180_000 }, async () => {

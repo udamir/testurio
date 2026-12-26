@@ -6,7 +6,7 @@
 
 import type { Consumer, ConsumerConfig, EachMessagePayload, Kafka } from "kafkajs";
 import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import { createError, invalidOption } from "testurio/internal";
+import { createError, invalidOption, patience } from "testurio/internal";
 import { ConsumerJoinTimeoutError } from "./kafka.errors";
 import { ConsumerGroup, type GroupMember } from "./kafka.group";
 import { noteStarts, TopicCreation } from "./kafka.topics";
@@ -277,6 +277,7 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 			await new Promise<void>((resolve, reject) => {
 				const limit = (timeout: number, isJoined: boolean) => {
 					clearTimeout(timer);
+					if (patience(timeout) === undefined) return;
 					timer = setTimeout(
 						() => reject(new ConsumerJoinTimeoutError({ groupId, topics, timeout, isJoined })),
 						timeout

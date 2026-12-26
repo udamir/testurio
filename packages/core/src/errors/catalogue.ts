@@ -139,8 +139,15 @@ export const ERRORS = {
 	ERR_NOT_STARTED: {
 		type: "UsageError",
 		text: [
-			'{componentType} "{component}" is not started (state: {state}), {method}() needs a running component.',
-			"  Fix: list it in components of the scenario, or call use() inside the test case.",
+			'{componentType} "{component}" is not started (state: {state}), {method}() needs {needed|a running component}.',
+			"  Fix: {hint|list it in components of the scenario, or call use() inside the test case.}",
+		],
+	},
+	ERR_KEPT_TARGET: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" has lifetime "{lifetime}", but {targetType} "{target}" ({address}), to which it connects, has lifetime "{targetLifetime}". The connection would end with each {targetLifetime}.',
+			"  Fix: use the same lifetime for both.",
 		],
 	},
 	ERR_INTERNAL: {
@@ -401,10 +408,29 @@ export const WARNINGS = {
 			'{componentType} "{component}": "{operation}" has fields that {message} does not know: {fields}. They are not sent.',
 		],
 	},
+	WARN_KEPT_RECONNECTED: {
+		text: [
+			'{componentType} "{component}" keeps its connection, but it had ended ({reason}). A new connection was opened.',
+			"  What belonged to the old one is gone: login, subscriptions.",
+		],
+	},
 	WARN_REPORTER_FAILED: {
 		text: ['Reporter "{reporter}" failed in {method}(): {reason}. The result of the run is not affected.'],
 	},
 } as const;
 
-export type ErrorCode = keyof typeof ERRORS;
+/** Errors that have their text here */
+export type CatalogueCode = keyof typeof ERRORS;
+
+/** Errors that only @testurio/vitest throws. Their texts are in that package. */
+export type VitestErrorCode =
+	| "ERR_LATE_TEST"
+	| "ERR_TEST_OUTSIDE_SCENARIO"
+	| "ERR_SCENARIO_SUITE"
+	| "ERR_NESTED_DESCRIBE"
+	| "ERR_VITEST_VERSION"
+	| "ERR_KEPT_ISOLATED"
+	| "ERR_KEPT_PARALLEL";
+
+export type ErrorCode = CatalogueCode | VitestErrorCode;
 export type WarningCode = keyof typeof WARNINGS;

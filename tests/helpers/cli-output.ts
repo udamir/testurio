@@ -11,13 +11,13 @@ import { OpenApiGenerator } from "@testurio/cli/generators/openapi/generator";
 import type { GeneratedFile } from "@testurio/cli/generators/types";
 import { writeGeneratedFiles } from "@testurio/cli/output/writer";
 import { createLogger } from "@testurio/cli/utils/logger";
-import ts from "typescript";
+import { API, flattenDiagnosticMessage, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript/sync";
 
 const ROOT_DIR = path.resolve(__dirname, "../..");
-const COMPILER_OPTIONS: ts.CompilerOptions = {
-	target: ts.ScriptTarget.ES2022,
-	module: ts.ModuleKind.ESNext,
-	moduleResolution: ts.ModuleResolutionKind.Bundler,
+const COMPILER_OPTIONS = {
+	target: ScriptTarget.ES2022,
+	module: ModuleKind.ESNext,
+	moduleResolution: ModuleResolutionKind.Bundler,
 	strict: true,
 	noEmit: true,
 	skipLibCheck: true,
@@ -25,6 +25,7 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
 	types: ["node"],
 	typeRoots: [path.join(ROOT_DIR, "node_modules/@types")],
 	paths: {
+		"testurio/internal": [path.join(ROOT_DIR, "packages/core/src/internal.ts")],
 		testurio: [path.join(ROOT_DIR, "packages/core/src")],
 		"@testurio/protocol-grpc": [path.join(ROOT_DIR, "packages/protocol-grpc/src")],
 	},
@@ -82,12 +83,19 @@ export class OutputDirectory {
 
 /** Compiles the files in one program with `strict` and returns the errors as text. */
 export function compile(files: string[]): string[] {
-	const program = ts.createProgram(files, COMPILER_OPTIONS);
-	return ts.getPreEmitDiagnostics(program).map((diagnostic) => {
-		const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-		if (!diagnostic.file || diagnostic.start === undefined) return text;
-		const { line } = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
-		return `${path.basename(diagnostic.file.fileName)}:${line + 1} TS${diagnostic.code} ${text}`;
+	using api = new API();
+	const program = api.createProgram(files, COMPILER_OPTIONS);
+	const diagnostics = [
+		...program.getProgramDiagnostics(),
+		...program.getSyntacticDiagnostics(),
+		...program.getSemanticDiagnostics(),
+		...program.getGlobalDiagnostics(),
+	];
+	return diagnostics.map((diagnostic) => {
+		const text = flattenDiagnosticMessage(diagnostic, "\n");
+		const { fileName, startPosition, code } = diagnostic;
+		if (!fileName || !startPosition) return text;
+		return `${path.basename(fileName)}:${startPosition.line + 1} TS${code} ${text}`;
 	});
 }
 
