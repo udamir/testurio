@@ -368,8 +368,8 @@ export const createPetBody = z.object({
 				"utf-8"
 			);
 
-			// Run tsc --noEmit to verify TypeScript compilation
-			const result = execSync(`npx tsc --project ${tsconfigPath} 2>&1 || true`, {
+			// Run tsc --noEmit to verify TypeScript compilation. TypeScript 7 has no `moduleResolution: node` anymore
+			const result = execSync(`node node_modules/typescript-5/bin/tsc --project ${tsconfigPath} 2>&1 || true`, {
 				cwd: process.cwd(),
 				encoding: "utf-8",
 			});

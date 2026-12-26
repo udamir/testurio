@@ -21,7 +21,6 @@
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {
       "testurio/internal": ["./packages/core/src/internal.ts"],

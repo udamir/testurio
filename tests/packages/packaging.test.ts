@@ -96,6 +96,8 @@ describe("Packed packages", () => {
 	}, async (type) => {
 		const dir = await createProject(type, type, folders.map(archiveOf));
 		await runIn(dir, "tsc");
+		// The repository uses TypeScript 7, users may still have TypeScript 5
+		await runIn(dir, "../typescript-5/bin/tsc", "--noEmit");
 		const output = await runSmoke(dir);
 
 		expect(output).toMatchObject({ missing: [] });
