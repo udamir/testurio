@@ -430,7 +430,8 @@ export type VitestErrorCode =
 	| "ERR_NESTED_DESCRIBE"
 	| "ERR_VITEST_VERSION"
 	| "ERR_KEPT_ISOLATED"
-	| "ERR_KEPT_PARALLEL";
+	| "ERR_KEPT_PARALLEL"
+	| "ERR_KEPT_PROCESSES";
 
 export type ErrorCode = CatalogueCode | VitestErrorCode;
 export type WarningCode = keyof typeof WARNINGS;

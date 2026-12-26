@@ -779,6 +779,17 @@ A component is to run for all test files, but the files run at the same time. Th
 
 Class `UsageError`, thrown when the scenario starts.
 
+### ERR_KEPT_PROCESSES
+
+A component is to run for all test files, but Vitest needs several processes for them. Found by [`TesturioReporter`](/api/vitest#testurioreporter).
+
+```text
+{componentType} "{component}" has lifetime "run", but the test files of this run need more than one process: they are in several projects with `isolate: false`, or have different environments.
+  Fix: put the files that use it in one project with one environment, or use lifetime: "file".
+```
+
+Class `UsageError`, thrown when the scenario starts.
+
 ## Command line
 
 ### CLI_CONFIG

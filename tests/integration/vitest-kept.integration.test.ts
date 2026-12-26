@@ -2,8 +2,11 @@
  * Components with a `lifetime` in several test files of Vitest.
  */
 
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { runVitest, type VitestRun } from "../helpers/run-vitest";
+import { lineOf, OWN_REPORTER, runVitest, TEMP, type VitestRun } from "../helpers/run-vitest";
 
 const FILES = ["kept/a.test.ts", "kept/b.test.ts", "kept/c.test.ts"];
 const ONE_PROCESS = ["--no-isolate", "--no-file-parallelism"];
@@ -115,5 +118,76 @@ describe("Kept components", { timeout: 60_000 }, () => {
 		const run = await runVitest([...FILES, ...ONE_PROCESS], { env: { STOP_ERROR: "run" } });
 		expect(run.exitCode).toBe(0);
 		expect(run.output).toContain('Server "run server" did not stop cleanly: still in use.');
+	});
+
+	it.each([
+		["the defaults of Vitest", ["--maxWorkers=3"], "but test files run at the same time"],
+		["files at the same time, not isolated", ["--no-isolate", "--maxWorkers=3"], "but test files run at the same time"],
+		["one file after another", ["--no-file-parallelism"], "but each test file runs in its own process"],
+	])('T-98: with the reporter no file starts "run" when it would start again: %s', async (_, options, text) => {
+		const run = await runVitest([...FILES, ...options], { reporter: OWN_REPORTER });
+
+		expect(run.exitCode).toBe(1);
+		expect(kept(run)).not.toContain("start run");
+		expect(run.named("failed")).toHaveLength(12);
+		for (const { errors } of run.tests.values()) {
+			expect(errors[0]).toContain(`UsageError: Server "run server" has lifetime "run", ${text}`);
+		}
+	});
+
+	it("T-98: with the reporter one process, or one file, is enough", async () => {
+		const [all, one] = await Promise.all([
+			runVitest([...FILES, ...ONE_PROCESS], { reporter: OWN_REPORTER }),
+			runVitest(["kept/b.test.ts"], { reporter: OWN_REPORTER }),
+		]);
+		expect(all.exitCode).toBe(0);
+		expect(kept(all)).toEqual(["start run", ...perFile, ...perFile, ...perFile, "stop run"]);
+		expect(one.exitCode).toBe(0);
+		expect(kept(one)).toEqual(["start run", ...perFile, "stop run"]);
+	});
+
+	it.each([
+		["two projects that share a process", { PROJECTS: "two-shared" }],
+		["a file with another environment", { PROJECTS: "environment" }],
+		["a file with other options of the environment", { PROJECTS: "options" }],
+	])("T-98: with the reporter these are more than one process: %s", async (_, env) => {
+		const run = await runVitest([], { reporter: OWN_REPORTER, config: "processes.config.ts", env });
+
+		expect(run.exitCode).toBe(1);
+		expect(kept(run)).not.toContain("start run");
+		expect(run.named("passed")).toEqual([]);
+		for (const { errors } of run.tests.values()) {
+			expect(errors[0]).toContain('has lifetime "run", but the test files of this run need more than one process');
+			expect(errors[0]).toContain("put the files that use it in one project with one environment");
+		}
+	});
+
+	it("T-98: options of the environment that differ only in spaces are the same process", async () => {
+		const env = { PROJECTS: "same-options" };
+		const run = await runVitest([], { reporter: OWN_REPORTER, config: "processes.config.ts", env });
+		expect(run.named("passed")).toHaveLength(2);
+		expect(kept(run).filter((event) => event === "start run")).toHaveLength(1);
+	});
+
+	it("T-98: with the reporter a project with one process works beside one without", async () => {
+		const run = await runVitest([], { reporter: OWN_REPORTER, config: "projects.config.ts" });
+		expect(run.named("failed")).toEqual([]);
+		expect(kept(run).filter((event) => event === "start run")).toHaveLength(1);
+	});
+
+	it("T-98: a new connection of a kept component is a warning in the lines and in JUnit", async () => {
+		const file = "reports/reconnect.test.ts";
+		const junit = path.join(TEMP, `${randomUUID()}.xml`);
+		const run = await runVitest([file, "--reporter=junit", `--outputFile.junit=${junit}`], { reporter: OWN_REPORTER });
+		const xml = readFileSync(junit, "utf8");
+		rmSync(junit);
+
+		expect(run.exitCode).toBe(0);
+		const text = /AsyncClient "feed" keeps its connection, but it had ended/g;
+		expect(run.output).toContain(
+			`   ❯ ${file}:${lineOf(file, 'test("Second"')}:2 warning\n     ↳ AsyncClient "feed" keeps`
+		);
+		expect(run.output.match(text)).toHaveLength(1);
+		expect(xml).toMatch(/<property name="warning" value="AsyncClient &quot;feed&quot; keeps its connection/);
 	});
 });

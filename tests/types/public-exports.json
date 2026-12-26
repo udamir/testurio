@@ -455,5 +455,14 @@
 			"TestCaseList",
 			"TestFunction"
 		]
+	},
+	"@testurio/vitest/reporter": {
+		"values": [
+			"TesturioReporter",
+			"default"
+		],
+		"types": [
+			"TesturioReporterOptions"
+		]
 	}
 }

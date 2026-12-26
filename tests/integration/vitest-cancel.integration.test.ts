@@ -15,3 +15,8 @@ it("T-06, T-28: a cancel ends the step and cleans up", { timeout: 60_000 }, asyn
 	const [, value, unit] = /Duration\s+([\d.]+)(m?s)/.exec(output) ?? [];
 	expect(Number(value) * (unit === "s" ? 1000 : 1)).toBeLessThan(4000);
 });
+
+it("the script ends when the event for which it waits does not come", { timeout: 60_000 }, async () => {
+	const { events } = await runScript("cancel-run.mts", { RECORD: "/not/there/events.jsonl" });
+	expect(events).toEqual([]);
+});

@@ -44,10 +44,10 @@ It can also be a class: `class MyReporter implements TestReporter`.
 
 All events are optional. Each argument also has
 
-- `scenario: { id, name }`. The id stays the same in all runs of a scenario.
+- `scenario: { id, name, file? }`. The id stays the same in all runs of a scenario. `file` is the test file, only [with Vitest](#with-vitest).
 - `testCase: { id, name }` for the events of test cases and steps. Test cases may run at the same time, so use this id to tell their steps apart. Every run of a test case has a new id.
 
-An event may return a promise. The next event comes when it has settled, and `run()` ends after the last one. An error, or an event that takes longer than 10 s, gives a `WARN_REPORTER_FAILED` warning and does not change the result.
+An event may return a promise. The next event comes when it has settled, and `run()` ends after the last one. An error, or an event that takes longer than 10 s, gives a `WARN_REPORTER_FAILED` warning and does not change the result. After such an event the run waits only for `onComplete`, and no longer once that has taken too long.
 
 ## Results of Steps
 
@@ -73,7 +73,7 @@ const payloadReporter: TestReporter = {
 };
 ```
 
-A reporter that reads payloads sets `needsPayloads: true`. With `scenario.run()` the payloads are always there, also without it. It is meant for test runners that report from another process and may leave them out.
+A reporter that reads payloads sets `needsPayloads: true`. With `scenario.run()` the payloads are always there, also without it. [`TesturioReporter`](#with-vitest) leaves them out when no reporter needs them.
 
 ```typescript
 const responseReporter: TestReporter = {
@@ -106,6 +106,17 @@ const queryReporter: TestReporter = {
 ```
 
 Without the declaration the component works as well, but a comparison with an unknown name does not compile. Keep a `default` in a `switch` over `type`: a reporter also gets steps that nobody has declared.
+
+## With Vitest
+
+[`TesturioReporter`](/api/vitest#testurioreporter) calls your reporter in the main process of Vitest, once for all test files. The events and their order are the same, with these differences:
+
+- `scenario.file` is the path of the test file from the root of its project, always with `/`: `tests/users.test.ts`. A project with a name stands before it: `api: tests/users.test.ts`. So scenarios with the same name in two files can be told apart.
+- All events of a test case come together when it has ended, and only for its last try. With `repeats` it is the last failed one.
+- An error in a hook of Vitest, such as `beforeAll()`, fails its scenario and comes as `onError`. So does a process that ends before its test file. An `afterAll()` around the `describe()` of the scenario runs later and belongs to Vitest only.
+- Values in `metadata` and `assertions` are copies: an object of a class is what its `toJSON()` returns, or a plain object, and a function is a text. Payloads are there only with `needsPayloads: true`.
+- `failure.error` is a new `Error` with the name, the text and the stack of the original one.
+- Skipped tests have no events.
 
 ## Publishing
 

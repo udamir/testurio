@@ -1,3 +1,5 @@
+import { isSecretKey } from "../../../errors/redact";
+
 export interface SafeStringifyOpts {
 	maxBytes: number;
 	/** Fields whose value is printed as "***" */
@@ -109,7 +111,11 @@ class Printer {
 
 /** The printed form of the classes of JavaScript, and what `toJSON()` gives for the others */
 function unwrap(value: object): unknown {
-	if (value instanceof Map) return { __type: "Map", entries: Array.from(value.entries()) };
+	if (value instanceof Map) {
+		// Always: nobody finds the secret of an entry in the text
+		const entries = Array.from(value, ([key, item]) => [key, item != null && isSecretKey(value, key) ? "***" : item]);
+		return { __type: "Map", entries };
+	}
 	if (value instanceof Set) return { __type: "Set", values: Array.from(value.values()) };
 	if (value instanceof Date) return { __type: "Date", iso: Number.isNaN(value.getTime()) ? null : value.toISOString() };
 	if (value instanceof RegExp) return String(value);

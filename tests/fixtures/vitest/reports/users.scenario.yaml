@@ -1,0 +1,5 @@
+# A test file of another kind: a plugin of Vite turns it into a call of scenarioTests()
+scenario: Users of a file
+steps:
+  - Get user
+  - Create user

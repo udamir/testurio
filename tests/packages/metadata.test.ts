@@ -52,6 +52,10 @@ describe("package.json", () => {
 					types: { import: "./dist/index.d.ts", require: "./dist/require.d.ts" },
 					default: "./dist/index.js",
 				},
+				"./reporter": {
+					types: { import: "./dist/reporter.d.ts", require: "./dist/reporter.require.d.ts" },
+					default: "./dist/reporter.js",
+				},
 				"./package.json": "./package.json",
 			},
 			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.1" },

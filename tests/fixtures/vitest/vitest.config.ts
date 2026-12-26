@@ -25,6 +25,8 @@ export default defineConfig({
 			"@testurio/protocol-grpc": code("protocol-grpc"),
 			"@testurio/protocol-tcp": code("protocol-tcp"),
 			"@testurio/protocol-ws": code("protocol-ws"),
+			"@testurio/reporter-allure": code("reporter-allure"),
+			"@testurio/vitest/reporter": code("vitest", "reporter"),
 			"@testurio/vitest": code("vitest"),
 		},
 	},

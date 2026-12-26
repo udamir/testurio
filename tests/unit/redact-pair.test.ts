@@ -77,6 +77,17 @@ it("T-08: a secret on one side only is hidden without a mark", () => {
 	expect(pairOf({ password: "s3cret" }, "password=0ther").actual).toBe("password=***");
 });
 
+it("T-08: entries of a Map are compared like fields", () => {
+	const session = (token: string, id: number) =>
+		new Map<string, unknown>([
+			["token", token],
+			["id", id],
+		]);
+	const pair = redactPair(session("s3cret", 1), session("0ther", 2));
+	expect(pair).toEqual({ expected: session(HIDDEN, 1), actual: session(OTHER, 2) });
+	expect(redactPair(new Map(), session("0ther", 2)).actual).toEqual(session(HIDDEN, 2));
+});
+
 it("T-08: cycles end, and what cannot be read is named", () => {
 	const ring = (token: string) => {
 		const value: Record<string, unknown> = { token };

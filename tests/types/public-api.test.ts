@@ -21,6 +21,11 @@ type Exports = Record<string, { values: string[]; types: string[] }>;
 const folders = readdirSync(PACKAGES);
 const nameOf = (folder: string) => (folder === "core" ? "testurio" : `@testurio/${folder}`);
 const entryOf = (folder: string) => path.join(PACKAGES, folder, "src/index.ts");
+/** By the name for an import. testurio/internal is not public. */
+const entries: Record<string, string> = {
+	...Object.fromEntries(folders.map((folder) => [nameOf(folder), entryOf(folder)])),
+	"@testurio/vitest/reporter": path.join(PACKAGES, "vitest/src/reporter.ts"),
+};
 
 const api = new API();
 afterAll(() => api.close());
@@ -86,7 +91,7 @@ function declarationsOf(program: Program, entry: string): Map<string, string> {
 }
 
 describe("exports", () => {
-	const program = api.createProgram(folders.map(entryOf), {
+	const program = api.createProgram(Object.values(entries), {
 		...options,
 		noEmit: false,
 		allowImportingTsExtensions: false,
@@ -96,7 +101,7 @@ describe("exports", () => {
 
 	it("T-TYP-04: every package exports the names of the list, and nothing else", () => {
 		const actual: Exports = Object.fromEntries(
-			folders.map((folder) => [nameOf(folder), exportsOf(program, entryOf(folder))])
+			Object.entries(entries).map(([name, entry]) => [name, exportsOf(program, entry)])
 		);
 		if (process.env.UPDATE_EXPORTS) writeFileSync(LIST, `${JSON.stringify(actual, null, "\t")}\n`);
 		expect(actual).toEqual(JSON.parse(readFileSync(LIST, "utf8")));
@@ -150,14 +155,14 @@ function packageOf(file: string): string {
 }
 
 describe("examples in the package comments", () => {
-	it.each(folders)("T-TYP-06: that of %s compiles", (folder) => {
-		const [comment = ""] = readFileSync(entryOf(folder), "utf8").match(/^\/\*\*[\s\S]*?\*\//) ?? [];
+	it.each(Object.entries(entries))("T-TYP-06: that of %s compiles", (name, entry) => {
+		const [comment = ""] = readFileSync(entry, "utf8").match(/^\/\*\*[\s\S]*?\*\//) ?? [];
 		const text = comment.replace(/^ \* ?/gm, "");
 		const examples = [...text.matchAll(/```typescript\n([\s\S]*?)```/g)].map((match, index) => {
-			const file = path.join(ROOT, `tests/types/example-${folder}-${index}.ts`);
+			const file = path.join(ROOT, `tests/types/example-${name.replaceAll("/", "-")}-${index}.ts`);
 			return [file, match[1]] as const;
 		});
-		if (folder === "core") expect(examples).toHaveLength(1);
+		if (name === "testurio") expect(examples).toHaveLength(1);
 		expect(errorsOf(new Map(examples))).toEqual([]);
 	});
 });

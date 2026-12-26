@@ -26,6 +26,13 @@
       },
       "default": "./dist/index.js"
     },
+    "./reporter": {
+      "types": {
+        "import": "./dist/reporter.d.ts",
+        "require": "./dist/reporter.require.d.ts"
+      },
+      "default": "./dist/reporter.js"
+    },
     "./package.json": "./package.json"
   },
   "sideEffects": false,
@@ -36,7 +43,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --sourcemap --clean && node require-types.mjs",
+    "build": "tsup src/index.ts src/reporter.ts --format esm --splitting --dts --sourcemap --clean && node require-types.mjs",
     "test": "vitest run",
     "lint": "biome check src",
     "typecheck": "tsc --noEmit"

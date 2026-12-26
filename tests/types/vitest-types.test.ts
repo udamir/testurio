@@ -10,18 +10,23 @@ import {
 	scenarioTests,
 	type TestCaseList,
 } from "@testurio/vitest";
+import TesturioReporter, { type TesturioReporterOptions } from "@testurio/vitest/reporter";
 import {
 	type Address,
 	AsyncClient,
 	Client,
 	HttpProtocol,
+	type ScenarioRef,
 	Server,
+	SilentReporter,
 	scenario,
 	type TestCase,
 	type TestCaseBuilder,
+	type TestReporter,
 	testCase,
 } from "testurio";
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { defineConfig } from "vitest/config";
 import { MemoryProtocol } from "../helpers/memory-protocol";
 
 interface UserApi {
@@ -216,5 +221,48 @@ describe("types of scenarioTests()", () => {
 			scenarioTests(users, [one], { concurent: true });
 		});
 		expect(lists).toHaveLength(1);
+	});
+});
+
+describe("types of the reporter for Vitest", () => {
+	it("T-115: a scenario may have a file", () => {
+		expectTypeOf<ScenarioRef["file"]>().toEqualTypeOf<string | undefined>();
+		const refs: ScenarioRef[] = [
+			{ id: "1", name: "Users" },
+			{ id: "1", name: "Users", file: "tests/users.test.ts" },
+			// @ts-expect-error - a text
+			{ id: "1", name: "Users", file: { path: "tests/users.test.ts" } },
+			// @ts-expect-error - misspelled
+			{ id: "1", name: "Users", files: "tests/users.test.ts" },
+		];
+		expect(refs).toHaveLength(4);
+		const reporter: TestReporter = {
+			name: "files",
+			// @ts-expect-error - it may be missing
+			onError: (_, { scenario }) => void scenario.file.length,
+		};
+		expect(reporter.name).toBe("files");
+	});
+
+	it("T-56: takes reporters of testurio, and stands in the config of Vitest", () => {
+		const options: TesturioReporterOptions[] = [
+			{},
+			{ verbose: true, reporters: [new SilentReporter()] },
+			{ reporters: Object.freeze([new SilentReporter()]) },
+			// @ts-expect-error - misspelled
+			{ reporter: [new SilentReporter()] },
+			// @ts-expect-error - one reporter is no list
+			{ reporters: new SilentReporter() },
+			// @ts-expect-error - a reporter of Vitest belongs beside this one
+			{ reporters: ["junit"] },
+			// @ts-expect-error - the class
+			{ reporters: [SilentReporter] },
+			// @ts-expect-error - true or false
+			{ verbose: "yes" },
+		];
+		expect(options).toHaveLength(8);
+		unused(() => defineConfig({ test: { reporters: [new TesturioReporter({ verbose: true }), "junit"] } }));
+		// @ts-expect-error - a list of options
+		unused(() => new TesturioReporter([new SilentReporter()]));
 	});
 });

@@ -57,10 +57,11 @@ export {
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
-export { isSecretField, redactPair, redactText, redactValue, type ValuePair } from "./errors/redact";
+export { isSecretField, plainValue, redactPair, redactText, redactValue, type ValuePair } from "./errors/redact";
 export { type ErrorDetails, renderText } from "./errors/render";
 export { describeValue, shorten, shortList } from "./errors/shorten";
 export { DropMessageError } from "./errors/testurio-error";
+export { checkReporter } from "./execution/argument-checks";
 export type { StepExecutionResult, StepInfo, TestPhase } from "./execution/execution.types";
 export type { SessionRunOptions } from "./execution/scenario-run";
 export type { ScenarioSession, SessionOptions } from "./execution/scenario-session";
@@ -73,6 +74,7 @@ export {
 } from "./execution/step-executor";
 export { placeOf } from "./execution/test-case";
 export { type PendingComponent, TestCaseBuilder } from "./execution/test-case-builder";
+export { composeResult, type ScenarioOutcome } from "./execution/test-result";
 export { patience, withLimit } from "./execution/time-limit";
 export {
 	type AsyncClientMessageType,

@@ -39,6 +39,18 @@ scenario.addReporter(
 
 A wrong or unknown option throws `ERR_INVALID_OPTION`.
 
+With [`@testurio/vitest`](/guide/test-runner#reports) give it to `TesturioReporter` in `vitest.config.ts`.
+
+## Ordinary Tests of Vitest
+
+`AllureReporter` writes the test cases of testurio. For ordinary tests there is [`allure-vitest`](https://allurereport.org/docs/vitest/). It writes every test of its run, so in one run with both the test cases of testurio would be there twice, also when the tests are in separate projects. Use two runs with one folder:
+
+```bash
+vitest run --config vitest.scenarios.config.ts   # TesturioReporter with AllureReporter
+vitest run --config vitest.unit.config.ts        # allure-vitest
+npx allure-commandline serve allure-results
+```
+
 ## Payloads
 
 Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`.
@@ -64,6 +76,11 @@ Every payload is a file of its own: a text as text, bytes as they are, everythin
 ## History
 
 Allure finds the earlier results of a test case by the names of its scenario and of the test case. Test cases with the same name in one scenario are told apart by their order.
+
+With `TesturioReporter` of [`@testurio/vitest`](/api/vitest#testurioreporter) the test file counts too, so equal names in two files or projects are two tests. The history of a test starts again when
+
+- it moves from `scenario.run()` to `@testurio/vitest`,
+- its file or its project is renamed, or the file is moved.
 
 ## Create the Report
 

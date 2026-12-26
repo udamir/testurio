@@ -6,7 +6,7 @@
 import { stopKept } from "testurio";
 import type { Component } from "testurio/internal";
 import { vitestError } from "./errors";
-import { test, workerSettings } from "./vitest-api";
+import { reporterSettings, test, workerSettings } from "./vitest-api";
 
 /** Fixtures of a file and of a process end after all hooks of the user */
 const withKept = test
@@ -35,17 +35,20 @@ export function throwAll(errors: readonly unknown[]): void {
 	if (errors.length === 1) throw errors[0];
 }
 
-/** Why a component cannot run until the end of all files. The first process of a run may start it. */
+/**
+ * Why a component cannot run until the end of all files. The reporter knows all files of the run. Without it the first
+ * process may start the component, and a later one may not.
+ */
 export function checkKept({ kind, name }: Component): Error | undefined {
+	const oneProcess = reporterSettings()?.oneProcess;
+	if (oneProcess) return undefined;
 	const settings = workerSettings();
-	if (!settings || settings.worker === 1) return undefined;
-	const { isolate, maxWorkers, pool } = settings;
+	if (oneProcess === undefined && (!settings || settings.worker === 1)) return undefined;
+	const { isolate = true, maxWorkers = 1, pool = "" } = settings ?? {};
 	// These pools load the modules again for each file, whatever `isolate` says
 	const isVm = pool.startsWith("vm");
-	if (!isolate && maxWorkers === 1 && !isVm) return undefined;
-	return vitestError(maxWorkers > 1 ? "ERR_KEPT_PARALLEL" : "ERR_KEPT_ISOLATED", {
-		componentType: kind,
-		component: name,
-		pool: isVm ? 'pool: "forks",' : undefined,
-	});
+	const details = { componentType: kind, component: name, pool: isVm ? 'pool: "forks",' : undefined };
+	if (maxWorkers > 1) return vitestError("ERR_KEPT_PARALLEL", details);
+	if (isolate || isVm) return vitestError("ERR_KEPT_ISOLATED", details);
+	return oneProcess === undefined ? undefined : vitestError("ERR_KEPT_PROCESSES", details);
 }

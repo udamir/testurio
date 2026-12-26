@@ -55,6 +55,23 @@ describe('Users', () => {
 
 `scenarioTests(scenario, [getUser, createUser])` runs test cases that were made with `testCase()`.
 
+## Reporter
+
+Steps of failed tests, warnings, and one Allure report for all files:
+
+```typescript
+// vitest.config.ts
+import { AllureReporter } from '@testurio/reporter-allure';
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter({ reporters: [new AllureReporter()] })],
+  },
+});
+```
+
 ## Documentation
 
 - [Test Runner](https://udamir.github.io/testurio/guide/test-runner.html)

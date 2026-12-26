@@ -2,13 +2,15 @@
  * A scenario in a describe() or file of Vitest: it starts before the first and stops after the last of its tests.
  */
 
-import type { TestCase, TestScenario } from "testurio";
+import type { TestCase, TestResult, TestScenario } from "testurio";
 import { type ScenarioSession, toError } from "testurio/internal";
 import { inOwnWords } from "./checks";
 import { vitestError } from "./errors";
 import { failureOf, setFrames } from "./failure";
 import type { Flow, Member } from "./flow";
 import { beforeTests, checkKept, throwAll } from "./kept";
+import { type ErrorMessage, errorMessage, hiddenWarnings, plainCopy } from "./messages";
+import { type ScenarioStart, type TryContext, TryReport } from "./try-report";
 import {
 	afterAll,
 	currentPosition,
@@ -20,6 +22,7 @@ import {
 	type Mode,
 	outcomeOf,
 	type Position,
+	reporterSettings,
 	type Suite,
 	type Task,
 	test,
@@ -54,6 +57,9 @@ export class ScenarioSuite {
 	private readonly errors: Error[] = [];
 	private session?: ScenarioSession;
 	private startError?: Error;
+	/** Errors outside of the test cases since the start, or since its end */
+	private readonly failures: ErrorMessage[] = [];
+	private readonly startInfo: ScenarioStart = { startTime: 0, errors: [] };
 
 	/** Fails when the current describe() or file has a scenario already */
 	constructor(
@@ -65,8 +71,14 @@ export class ScenarioSuite {
 			throw vitestError("ERR_SCENARIO_SUITE", { scenario: scenario.name, otherScenario });
 		}
 		homes.set(keyOf(this.home), scenario.name);
+		this.meta.testurio = { scenario: scenario.name };
 		beforeTests(() => this.start());
 		afterAll(() => this.stop(), 0);
+	}
+
+	/** Of the describe() or file: Vitest sends it to the reporter */
+	private get meta(): Suite["meta"] {
+		return keyOf(this.home).meta;
 	}
 
 	/** Fails when a test or group cannot be added where the call stands */
@@ -97,19 +109,23 @@ export class ScenarioSuite {
 	/** Vitest looks for the line of the user on a short stack: this is called with few calls in between */
 	addTest(own: OwnTest): Task | undefined {
 		const { testCase, mode, flow } = own;
+		const report = { shown: new Set<string>(), places: [own.place, this.settings.place] };
 		const member: Member = {
 			name: testCase.name,
 			isSkipped: mode === "skip",
 			outcome: () => task && outcomeOf(task),
-			run: (signal) => this.runTestCase(own, signal),
+			run: (context) => this.runTestCase(own, context),
 		};
 		flow?.add(member);
 		const add = mode === "run" ? test : test[mode];
-		add(testCase.name, { timeout: 0, concurrent: own.concurrent }, async ({ signal, skip }) => {
+		const meta = { testurio: { scenario: this.scenario.name } };
+		add(testCase.name, { timeout: 0, concurrent: own.concurrent, meta }, async (test) => {
 			const inFlow = this.startError ? undefined : flow;
 			const note = inFlow?.skipNote(member);
-			if (note) skip(note);
-			const error = await (inFlow ? inFlow.run(member, signal) : member.run(signal));
+			if (note) test.skip(note);
+			const context = { signal: test.signal, report: new TryReport(test, report) };
+			const error = await (inFlow ? inFlow.run(member, context) : member.run(context));
+			await context.report.end(testCase, this.startInfo, error);
 			if (error) throw error;
 		});
 		const task = currentTasks().at(-1);
@@ -130,16 +146,22 @@ export class ScenarioSuite {
 			if (!isCollected(task)) this.errors.push(lateError("test", name));
 		}
 		if (!this.own.some(({ task }) => isSelected(task))) return;
+		const { startInfo, failures } = this;
+		startInfo.startTime = Date.now();
 		try {
-			this.session = this.scenario.session({ checkKept });
+			this.session = this.scenario.session({ checkKept, onError: (error) => failures.push(errorMessage(error)) });
 			this.startError = await this.session.start();
 		} catch (error) {
 			this.startError = toError(inOwnWords(error));
 			setFrames(this.startError, [this.settings.place]);
 		}
+		startInfo.errors.push(...failures.splice(0));
 	}
 
-	private async runTestCase({ testCase, error, place }: OwnTest, signal: AbortSignal): Promise<Error | undefined> {
+	private async runTestCase(
+		{ testCase, error, place }: OwnTest,
+		{ signal, report }: TryContext
+	): Promise<Error | undefined> {
 		const { session, startError } = this;
 		if (!session) return startError ?? new Error("The scenario is not started.");
 		if (error && !startError) return error;
@@ -147,7 +169,8 @@ export class ScenarioSuite {
 		const cancel = () => session.cancel(toError(signal.reason));
 		signal.addEventListener("abort", cancel, { once: true });
 		try {
-			const result = await session.runTestCase(testCase, { signal });
+			const result = await session.runTestCase(testCase, { signal, ...report.callbacks });
+			report.add(result);
 			return result.passed ? undefined : failureOf(result, startError ? this.settings.place : place);
 		} finally {
 			signal.removeEventListener("abort", cancel);
@@ -156,6 +179,7 @@ export class ScenarioSuite {
 
 	private async stop(): Promise<void> {
 		const result = await this.session?.stop();
+		if (result) this.reportEnd(result);
 		// Every test has shown the error of the start
 		const shown = this.startError ? result?.testCases[0]?.error : undefined;
 		const text = result?.error?.replace(shown ?? "", "").trim();
@@ -165,6 +189,18 @@ export class ScenarioSuite {
 			this.errors.push(error);
 		}
 		throwAll(this.errors);
+	}
+
+	private reportEnd({ startTime, endTime, error, stackTrace, warnings }: TestResult): void {
+		if (!reporterSettings()) {
+			for (const text of hiddenWarnings(warnings, error)) console.warn(text);
+			return;
+		}
+		const lateErrors = this.errors.map(errorMessage);
+		const stopErrors = [...this.failures, ...lateErrors];
+		const texts = [error, ...lateErrors.map(({ message }) => message)].filter(Boolean);
+		const end = { startTime, endTime, error: texts.join("\n") || undefined, stackTrace, warnings, stopErrors };
+		this.meta.testurio = { scenario: this.scenario.name, end: plainCopy(end) };
 	}
 }
 

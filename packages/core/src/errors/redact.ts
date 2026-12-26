@@ -58,9 +58,17 @@ function keepMark(secret: unknown): string {
 	return typeof secret === "string" && secret.trim() === HIDDEN_OTHER ? secret : HIDDEN;
 }
 
-/** A copy of plain objects and arrays without secrets; other objects stay what they are */
+/** A copy of plain objects, lists, Map, Set and Error without secrets; other objects stay what they are */
 export function redactValue(value: unknown): unknown {
-	return copy(value, new Map());
+	return copy(value, { done: new Map(), toPlain: false });
+}
+
+/**
+ * A copy without secrets that another process can get. An object of a class becomes what `toJSON()` gives, or a plain
+ * object with its fields, and a function or a symbol becomes a text. So it looks like the original in a report.
+ */
+export function plainValue(value: unknown): unknown {
+	return copy(value, { done: new Map(), toPlain: true });
 }
 
 /** Whether the field `name` of `holder` is a secret. `key` alone is a normal field, for example of a Kafka message. */
@@ -68,7 +76,19 @@ export function isSecretField(holder: object, name: string): boolean {
 	return SECRET_NAME.test(name) || (name === "key" && ("cert" in holder || "ca" in holder));
 }
 
+/** The same for the entries of a Map */
+export function isSecretKey(map: ReadonlyMap<unknown, unknown>, key: unknown): boolean {
+	if (typeof key !== "string") return false;
+	return isSecretField({}, key) || (key === "key" && (map.has("cert") || map.has("ca")));
+}
+
 type PlainObject = Record<string, unknown>;
+
+interface Copies {
+	/** By the original. An object that is used twice or in a cycle has one copy. */
+	done: Map<object, unknown>;
+	toPlain: boolean;
+}
 
 function isPlain(value: unknown): value is PlainObject {
 	if (typeof value !== "object" || value === null) return false;
@@ -76,11 +96,11 @@ function isPlain(value: unknown): value is PlainObject {
 	return prototype === Object.prototype || prototype === null;
 }
 
-function copy(value: unknown, copies: Map<object, unknown>): unknown {
+function copy(value: unknown, copies: Copies): unknown {
 	if (typeof value === "string") return redactText(value);
+	if (typeof value === "function" || typeof value === "symbol") return copies.toPlain ? nameOf(value) : value;
 	if (typeof value !== "object" || value === null) return value;
-	const known = copies.get(value);
-	if (known) return known;
+	if (copies.done.has(value)) return copies.done.get(value);
 	try {
 		return copyObject(value, copies);
 	} catch {
@@ -89,20 +109,109 @@ function copy(value: unknown, copies: Map<object, unknown>): unknown {
 	}
 }
 
-function copyObject(value: object, copies: Map<object, unknown>): unknown {
+/** As safeStringify() writes it */
+function nameOf(value: symbol | { name: string }): string {
+	if (typeof value === "symbol") return String(value);
+	return `[Function${value.name ? `: ${value.name}` : ""}]`;
+}
+
+function copyObject(value: object, copies: Copies): unknown {
+	const { done, toPlain } = copies;
 	if (Array.isArray(value)) {
 		const list: unknown[] = [];
-		copies.set(value, list);
+		done.set(value, list);
 		for (const item of value) list.push(copy(item, copies));
 		return list;
 	}
-	if (!isPlain(value)) return value;
+	if (value instanceof Map) {
+		const map = new Map<unknown, unknown>();
+		done.set(value, map);
+		for (const [key, item] of value) {
+			const isHidden = item != null && isSecretKey(value, key);
+			map.set(copy(key, copies), isHidden ? keepMark(item) : copy(item, copies));
+		}
+		return map;
+	}
+	if (value instanceof Set) {
+		const set = new Set<unknown>();
+		done.set(value, set);
+		for (const item of value) set.add(copy(item, copies));
+		return set;
+	}
+	if (value instanceof Error) return copyError(value, copies);
+	if (toPlain) {
+		// Before toJSON(), which bytes and dates have as well
+		if (Buffer.isBuffer(value)) return Buffer.from(value);
+		if (ArrayBuffer.isView(value) || isBuiltIn(value)) return structuredClone(value);
+		if (hasToJson(value)) {
+			done.set(value, "[Circular]");
+			const plain = copy(callToJson(value), copies);
+			done.set(value, plain);
+			return plain;
+		}
+	} else if (!isPlain(value)) {
+		return value;
+	}
 
 	const result: PlainObject = {};
-	copies.set(value, result);
-	for (const [name, item] of Object.entries(value)) {
-		result[name] = item != null && isSecretField(value, name) ? keepMark(item) : copy(item, copies);
+	done.set(value, result);
+	copyFields(value, result, copies);
+	return result;
+}
+
+/** Of these a copy has all that they hold */
+function isBuiltIn(value: object): boolean {
+	return value instanceof Date || value instanceof RegExp || value instanceof ArrayBuffer;
+}
+
+interface WithToJson {
+	toJSON(): unknown;
+}
+
+function hasToJson(value: object): value is WithToJson {
+	return "toJSON" in value && typeof value.toJSON === "function";
+}
+
+function callToJson(value: WithToJson): unknown {
+	try {
+		return value.toJSON();
+	} catch (error) {
+		return `[toJSON() threw ${error}]`;
 	}
+}
+
+function copyFields(source: object, target: object, copies: Copies): void {
+	for (const name of Object.keys(source)) {
+		let item: unknown;
+		try {
+			item = Reflect.get(source, name);
+		} catch (error) {
+			if (!copies.toPlain) throw error;
+			item = `[Threw ${error}]`;
+		}
+		// JSON leaves it out as well
+		if (copies.toPlain && typeof item === "symbol") continue;
+		const plain = item != null && isSecretField(source, name) ? keepMark(item) : copy(item, copies);
+		// Not an assignment: that of "__proto__" would change the target
+		Object.defineProperty(target, name, { value: plain, enumerable: true, writable: true, configurable: true });
+	}
+}
+
+/** An Error of the same class, unless it has to be plain */
+function copyError(error: Error, copies: Copies): Error {
+	const result = new Error(redactText(String(error.message)));
+	copies.done.set(error, result);
+	const hidden = { enumerable: false, writable: true, configurable: true };
+	if (!copies.toPlain) Object.setPrototypeOf(result, Object.getPrototypeOf(error));
+	// Another process learns the class by this name only
+	if (result.name !== error.name) Object.defineProperty(result, "name", { ...hidden, value: String(error.name) });
+	const stack = typeof error.stack === "string" ? redactText(error.stack) : undefined;
+	Object.defineProperty(result, "stack", { ...hidden, value: stack });
+	for (const name of ["cause", "errors"]) {
+		if (!Object.hasOwn(error, name)) continue;
+		Object.defineProperty(result, name, { ...hidden, value: copy(Reflect.get(error, name), copies) });
+	}
+	copyFields(error, result, copies);
 	return result;
 }
 
@@ -118,15 +227,19 @@ export interface ValuePair {
  * becomes `*** (other value)`, so that a diff shows where they differ.
  */
 export function redactPair(expected: unknown, actual: unknown): ValuePair {
-	return copyPair(expected, actual, { pairs: new Map(), expected: new Map(), actual: new Map() });
+	const [first, second]: [Copies, Copies] = [
+		{ done: new Map(), toPlain: false },
+		{ done: new Map(), toPlain: false },
+	];
+	return copyPair(expected, actual, { pairs: new Map(), expected: first, actual: second });
 }
 
 interface PairCopies {
 	/** By the expected and then by the actual object */
 	pairs: Map<object, Map<object, ValuePair>>;
 	/** Of objects without a counterpart */
-	expected: Map<object, unknown>;
-	actual: Map<object, unknown>;
+	expected: Copies;
+	actual: Copies;
 }
 
 function copyPair(expected: unknown, actual: unknown, copies: PairCopies): ValuePair {
@@ -134,6 +247,7 @@ function copyPair(expected: unknown, actual: unknown, copies: PairCopies): Value
 	try {
 		if (Array.isArray(expected) && Array.isArray(actual)) return copyLists(expected, actual, copies);
 		if (isPlain(expected) && isPlain(actual)) return copyObjects(expected, actual, copies);
+		if (expected instanceof Map && actual instanceof Map) return copyMaps(expected, actual, copies);
 	} catch {
 		// One of them cannot be read
 	}
@@ -159,24 +273,47 @@ function copyObjects(expected: PlainObject, actual: PlainObject, copies: PairCop
 	const [first, second]: [PlainObject, PlainObject] = [{}, {}];
 	const result = { expected: first, actual: second };
 	notePair(copies, expected, actual, result);
-	for (const [name, value] of Object.entries(expected)) {
-		const other = Object.hasOwn(actual, name) ? actual[name] : undefined;
-		const isHidden = value != null && isSecretField(expected, name);
-		const isOtherHidden = other != null && isSecretField(actual, name);
+	const entries = copyEntries(new Map(Object.entries(expected)), new Map(Object.entries(actual)), copies);
+	Object.assign(first, Object.fromEntries(entries.expected));
+	Object.assign(second, Object.fromEntries(entries.actual));
+	return result;
+}
+
+function copyMaps(expected: Entries, actual: Entries, copies: PairCopies): ValuePair {
+	const known = copies.pairs.get(expected)?.get(actual);
+	if (known) return known;
+	const [first, second] = [new Map<unknown, unknown>(), new Map<unknown, unknown>()];
+	const result = { expected: first, actual: second };
+	notePair(copies, expected, actual, result);
+	const entries = copyEntries(expected, actual, copies);
+	for (const [key, value] of entries.expected) first.set(copy(key, copies.expected), value);
+	for (const [key, value] of entries.actual) second.set(copy(key, copies.actual), value);
+	return result;
+}
+
+type Entries = ReadonlyMap<unknown, unknown>;
+
+/** With the keys as they are */
+function copyEntries(expected: Entries, actual: Entries, copies: PairCopies): { expected: Entries; actual: Entries } {
+	const [first, second] = [new Map<unknown, unknown>(), new Map<unknown, unknown>()];
+	for (const [name, value] of expected) {
+		const other = actual.get(name);
+		const isHidden = value != null && isSecretKey(expected, name);
+		const isOtherHidden = other != null && isSecretKey(actual, name);
 		if (isHidden && isOtherHidden) {
-			first[name] = HIDDEN;
-			second[name] = isDeepEqual(value, other, { strict: true }) ? HIDDEN : HIDDEN_OTHER;
+			first.set(name, HIDDEN);
+			second.set(name, isDeepEqual(value, other, { strict: true }) ? HIDDEN : HIDDEN_OTHER);
 			continue;
 		}
 		const pair = copyPair(value, other, copies);
-		first[name] = isHidden ? HIDDEN : pair.expected;
-		if (Object.hasOwn(actual, name)) second[name] = isOtherHidden ? HIDDEN : pair.actual;
+		first.set(name, isHidden ? HIDDEN : pair.expected);
+		if (actual.has(name)) second.set(name, isOtherHidden ? HIDDEN : pair.actual);
 	}
-	for (const [name, value] of Object.entries(actual)) {
-		if (Object.hasOwn(expected, name)) continue;
-		second[name] = value != null && isSecretField(actual, name) ? HIDDEN : copy(value, copies.actual);
+	for (const [name, value] of actual) {
+		if (expected.has(name)) continue;
+		second.set(name, value != null && isSecretKey(actual, name) ? HIDDEN : copy(value, copies.actual));
 	}
-	return result;
+	return { expected: first, actual: second };
 }
 
 function notePair({ pairs }: PairCopies, expected: object, actual: object, pair: ValuePair): void {

@@ -34,6 +34,25 @@ An error in a reporter does not change the result. It gives a `WARN_REPORTER_FAI
 
 You can also write [your own reporter](/advanced/custom-reporter).
 
+## With Vitest
+
+With [`@testurio/vitest`](/guide/test-runner) give the reporters to `TesturioReporter`. One object gets the results of all test files:
+
+```typescript
+// vitest.config.ts
+import { AllureReporter } from '@testurio/reporter-allure';
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter({ reporters: [new AllureReporter()] })],
+  },
+});
+```
+
+A reporter that is added with `addReporter()` works too, but each test file has an object of its own.
+
 ## Allure
 
 ```bash

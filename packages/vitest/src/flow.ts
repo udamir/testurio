@@ -3,6 +3,7 @@
  */
 
 import { prefixed, setFrames } from "./failure";
+import type { TryContext } from "./try-report";
 
 export interface Member {
 	name: string;
@@ -10,8 +11,8 @@ export interface Member {
 	isSkipped: boolean;
 	/** What Vitest says after its own test and all hooks. undefined: its test was left out, for example by a filter */
 	outcome(): string | undefined;
-	/** Returns why it failed */
-	run(signal: AbortSignal): Promise<Error | undefined>;
+	/** Returns why it failed. The context is that of the test in Vitest, also when this one runs inside of a later one. */
+	run(context: TryContext): Promise<Error | undefined>;
 }
 
 export class Flow {
@@ -32,17 +33,17 @@ export class Flow {
 	}
 
 	/** Runs a test, and before it those that a filter has left out */
-	async run(member: Member, signal: AbortSignal): Promise<Error | undefined> {
+	async run(member: Member, context: TryContext): Promise<Error | undefined> {
 		for (const earlier of this.before(member)) {
 			if (earlier.isSkipped || earlier.outcome() || this.passed.has(earlier)) continue;
 			// Vitest counts expect.soft() for the test that is running, and testurio does not see it
-			const error = (await earlier.run(signal)) ?? (member.outcome() === "fail" ? softError() : undefined);
+			const error = (await earlier.run(context)) ?? (member.outcome() === "fail" ? softError() : undefined);
 			if (error) {
 				return prefixed(error, `"${earlier.name}", which runs before "${member.name}" in "${this.name}", failed: `);
 			}
 			this.passed.add(earlier);
 		}
-		return member.run(signal);
+		return member.run(context);
 	}
 
 	private before(member: Member): Member[] {

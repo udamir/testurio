@@ -50,6 +50,7 @@ const NOT_GENERATED = [
 	"fixtures/petstore-split/models.yaml",
 	"fixtures/proto/broken.proto",
 	"fixtures/proto/missing-import.proto",
+	"fixtures/vitest/reports/users.scenario.yaml",
 	"proto/mq-events.proto",
 ];
 

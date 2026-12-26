@@ -19,8 +19,9 @@ describe("require-types.mjs", () => {
 	});
 	afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-	const write = (types: string) => {
+	const write = (types: string, reporterTypes = types) => {
 		writeFileSync(path.join(folder, "dist/index.d.ts"), types);
+		writeFileSync(path.join(folder, "dist/reporter.d.ts"), reporterTypes);
 		const { status, stderr } = spawnSync(process.execPath, [SCRIPT], { cwd: folder, encoding: "utf8" });
 		return { status, stderr, types: () => readFileSync(path.join(folder, "dist/require.d.ts"), "utf8") };
 	};
@@ -33,6 +34,15 @@ describe("require-types.mjs", () => {
 		expect(result.types()).toBe(
 			`import type { TestCase } from "testurio" ${mode};\nimport type { Step } from "testurio/internal" ${mode};\nimport { Suite } from 'vitest';\nexport {};\n`
 		);
+	});
+
+	it("does the same for the types of the reporter", () => {
+		const types = "import { TestReporter } from 'testurio';\n";
+		expect(write(types).status).toBe(0);
+		expect(readFileSync(path.join(folder, "dist/reporter.require.d.ts"), "utf8")).toBe(
+			`import type { TestReporter } from "testurio" ${mode};\n`
+		);
+		expect(write(types, "import 'vitest/node';\n").stderr).toContain("dist/reporter.d.ts");
 	});
 
 	it.each([

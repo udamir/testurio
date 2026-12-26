@@ -189,6 +189,34 @@ describe("session()", () => {
 		expectCleanEnd(...components, probe);
 	});
 
+	it("T-51: `onError` gets the errors of the start and of the stop, in their order", async () => {
+		const errors: string[] = [];
+		const onError = ({ message }: Error) => {
+			errors.push(message);
+		};
+		const probe = new Probe("probe");
+		const passes = testCase("passes", (test) => test.use(probe).run("work"));
+
+		const broken = scenario({ name: "Users", components: [probe] }).init(() => {
+			throw new Error("no data");
+		});
+		const first = broken.session({ onError });
+		await first.start();
+		expect(errors).toEqual([expect.stringContaining("no data")]);
+		await first.stop();
+		expect(errors).toHaveLength(1);
+
+		const late = scenario({ name: "Users", components: [probe] }).stop(() => {
+			throw new Error("no cleanup");
+		});
+		const second = late.session({ onError });
+		await second.start();
+		await second.runTestCase(passes);
+		expect(errors).toHaveLength(1);
+		await second.stop();
+		expect(errors.slice(1)).toEqual([expect.stringContaining("no cleanup")]);
+	});
+
 	it("T-03: a scenario runs once at a time", async () => {
 		const probe = new Probe("probe");
 		const users = scenario({ name: "Users", components: [probe] });

@@ -84,6 +84,35 @@ describe('Shop', () => {
 | `concurrent` | `boolean` | `false` | Test cases and lists run at the same time |
 | `stopOnFailure` | `boolean` | `false` | A failed test case skips the later ones of its list. Needs inner lists |
 
+## TesturioReporter
+
+A reporter for `vitest.config.ts`. It extends the `verbose` reporter of Vitest:
+
+```typescript
+// vitest.config.ts
+import { AllureReporter } from '@testurio/reporter-allure';
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter({ reporters: [new AllureReporter()] })],
+  },
+});
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `verbose` | `boolean` | `false` | Print the steps of all tests, and one line for each payload |
+| `reporters` | `TestReporter[]` | `[]` | [Reporters of testurio](/guide/reporting). Each is one object for all test files |
+
+- `new TesturioReporter()` checks its options when it compiles. With the name in a list, `["@testurio/vitest/reporter", { verbose: true }]`, a wrong option is found only at the start: Vitest accepts any object there.
+- The reporters get a test case when Vitest has its final result: after its retries, and with errors of `afterEach()`. Skipped tests are not reported.
+- Reporters that are added to a scenario with `addReporter()` still run in the process of the test file.
+- The reporter also checks that a component with `lifetime: 'run'` has [one process](/guide/kept-components#several-test-files).
+
+On the command line: `vitest run --reporter=@testurio/vitest/reporter`.
+
 ## Errors
 
 All codes are in [Errors and Warnings](/api/errors#vitest).

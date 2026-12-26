@@ -21,6 +21,7 @@ import type { TestCase } from "./test-case";
 import { TestCaseBuilder } from "./test-case-builder";
 import { brokenResult, TestCaseRun } from "./test-case-run";
 import { type DescribedError, describeError, errorText, joinTexts, plainMessage } from "./test-failure";
+import { composeResult } from "./test-result";
 import type { TestScenarioConfig } from "./test-scenario";
 import { DEFAULT_STOP_TIMEOUT, Deadline, limitAfterCancel } from "./time-limit";
 import { UnhandledErrors } from "./unhandled-errors";
@@ -37,6 +38,8 @@ export interface ScenarioParts {
 	reporters: readonly TestReporter[];
 	/** Called before a component with lifetime "run" starts. The returned error fails the start */
 	checkKept?: (component: Component) => Error | undefined;
+	/** Called like the method of a reporter with this name */
+	onError?: (error: Error) => void;
 }
 
 /** For one test case of a session. The callbacks get the steps of this execution only; their errors are warnings. */
@@ -175,6 +178,7 @@ export class ScenarioRun {
 		const described = describeError(error);
 		this.errors.push(described);
 		this.reporters.send("onError", described.error, this.ref);
+		this.parts.onError?.(described.error);
 		return described;
 	}
 
@@ -374,43 +378,19 @@ export class ScenarioRun {
 	}
 
 	private compose(testCases: TestCaseResult[]): TestResult {
-		const startTime = this.startTime;
-		const { warnings } = this;
+		const { warnings, startTime } = this;
 		const { config } = this.parts;
-		const endTime = Date.now();
-		const passedTests = testCases.filter(({ passed }) => passed).length;
-		const failedTests = testCases.length - passedTests;
 		// The test does not depend on its reporters
 		const failing = config.failOnWarnings ? warnings.filter(({ code }) => code !== "WARN_REPORTER_FAILED") : [];
 		const texts = [...this.errors.map(({ text }) => text), ...failing.map(({ message }) => message)];
-		const sum = (count: (result: TestCaseResult) => number) =>
-			testCases.reduce((total, result) => total + count(result), 0);
-
-		return {
+		return composeResult({
 			name: config.name,
-			passed: failedTests === 0 && texts.length === 0,
-			duration: endTime - startTime,
 			startTime,
-			endTime,
+			endTime: Date.now(),
 			testCases,
-			passedTests,
-			failedTests,
-			totalTests: testCases.length,
 			warnings,
 			error: joinTexts(texts) || undefined,
 			stackTrace: this.errors[0]?.error.stack,
-			summary: {
-				totalTestCases: testCases.length,
-				passedTestCases: passedTests,
-				failedTestCases: failedTests,
-				totalSteps: sum(({ totalSteps }) => totalSteps),
-				passedSteps: sum(({ passedSteps }) => passedSteps),
-				failedSteps: sum(({ failedSteps }) => failedSteps),
-				skippedSteps: sum(({ skippedSteps }) => skippedSteps),
-				totalDuration: endTime - startTime,
-				averageDuration: testCases.length > 0 ? Math.round((endTime - startTime) / testCases.length) : 0,
-				passRate: testCases.length > 0 ? passedTests / testCases.length : 0,
-			},
-		};
+		});
 	}
 }

@@ -37,6 +37,10 @@ export const VITEST_ERRORS = {
 		"    isolate: false,",
 		"    {pool}",
 	],
+	ERR_KEPT_PROCESSES: [
+		'{componentType} "{component}" has lifetime "run", but the test files of this run need more than one process: they are in several projects with `isolate: false`, or have different environments.',
+		'  Fix: put the files that use it in one project with one environment, or use lifetime: "file".',
+	],
 } as const satisfies Record<VitestErrorCode, readonly string[]>;
 
 export function vitestError(code: VitestErrorCode, details: ErrorDetails): UsageError {

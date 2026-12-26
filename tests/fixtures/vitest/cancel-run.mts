@@ -18,4 +18,6 @@ const timer = setInterval(() => {
 	vitest.cancelCurrentRun("keyboard-input").catch(console.error);
 }, 20);
 await vitest.start(["cancel.test.ts"]);
+// The run may end without the event, and then this process would never end
+clearInterval(timer);
 await vitest.close();

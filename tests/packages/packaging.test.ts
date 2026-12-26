@@ -3,7 +3,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { cpSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,6 +46,8 @@ async function runIn(cwd: string, command: string, ...args: string[]): Promise<s
 	}
 }
 
+const FIXTURES = ["smoke.ts", "users.test.ts", "vitest.config.ts"];
+
 /** A project that has the archives installed */
 async function createProject(name: string, type: "module" | "commonjs", archives: string[]): Promise<string> {
 	const dir = path.join(WORK_DIR, name);
@@ -66,12 +68,10 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 				sourceMap: false,
 				types: ["node"],
 			},
-			files: ["smoke.ts", "users.test.ts"],
+			files: FIXTURES,
 		})
 	);
-	for (const file of ["smoke.ts", "users.test.ts"]) {
-		cpSync(path.join(ROOT_DIR, "tests/fixtures/packages", file), path.join(dir, file));
-	}
+	for (const file of FIXTURES) cpSync(path.join(ROOT_DIR, "tests/fixtures/packages", file), path.join(dir, file));
 	await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
 	return dir;
 }
@@ -79,12 +79,9 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 /** The output of Vitest in a project. It ends with an error, because a test fails on purpose. */
 async function runTests(dir: string): Promise<string> {
 	cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/users.test.ts"), path.join(dir, "users.test.ts"));
-	// Otherwise Vitest takes the cache of this repository, sees another lockfile and deletes it under the running tests
-	const config = { test: { fsModuleCachePath: path.join(dir, "node_modules/.vitest-cache") } };
-	writeFileSync(path.join(dir, "vitest.config.mjs"), `export default ${JSON.stringify(config)};\n`);
 	const vitest = path.join(dir, "node_modules/vitest/vitest.mjs");
 	const env = { ...cleanEnv(), NO_COLOR: "1" };
-	const args = [vitest, "run", "--reporter=verbose", "users.test.ts"];
+	const args = [vitest, "run", "users.test.ts"];
 	const failed = await run(process.execPath, args, { cwd: dir, env }).then(
 		() => undefined,
 		(error: unknown) => error
@@ -100,7 +97,8 @@ async function runSmoke(dir: string): Promise<SmokeOutput> {
 
 beforeAll(async () => {
 	mkdirSync(ARCHIVES_DIR, { recursive: true });
-	await runIn(ROOT_DIR, "pnpm", "build");
+	// With coverage other tests use the built packages at this time, so they are built before the run
+	if (!process.env.NODE_V8_COVERAGE) await runIn(ROOT_DIR, "pnpm", "build");
 	await runIn(ROOT_DIR, "pnpm", "--recursive", "--filter", "./packages/*", "pack", "--pack-destination", ARCHIVES_DIR);
 }, 180_000);
 
@@ -139,6 +137,11 @@ describe("Packed packages", () => {
 		expect(tests).toContain("AssertionFailedError: Assertion failed: has the id");
 		// Only the line of the user, no frame of the packages
 		expect(tests.match(/^ ❯ .*$/gm)).toEqual([expect.stringMatching(/^ ❯ users\.test\.ts:44:\d+$/)]);
+
+		expect(tests).toContain("     ✗ 3 Handle response for getUser");
+		const allure = readdirSync(path.join(dir, "allure"));
+		expect(allure.filter((file) => file.endsWith("-result.json"))).toHaveLength(3);
+		expect(allure.filter((file) => file.endsWith("-container.json"))).toHaveLength(2);
 
 		expect(await runIn(dir, "pnpm", "exec", "testurio", "--version")).toBe(`${manifestOf("packages/cli").version}\n`);
 		// Without Biome, which only the repository has
@@ -194,6 +197,9 @@ describe("Packed packages", () => {
 		};
 		writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "old", private: true, dependencies }));
 		await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
+		// Otherwise Vitest takes the cache of this repository, sees another lockfile and deletes it under the running tests
+		const config = { test: { fsModuleCachePath: path.join(dir, "node_modules/.vitest-cache") } };
+		writeFileSync(path.join(dir, "vitest.config.mjs"), `export default ${JSON.stringify(config)};\n`);
 		const load = () => run(process.execPath, ["--input-type=module", "-e", 'import "@testurio/vitest"'], { cwd: dir });
 		const output = isReal ? await runTests(dir) : await load().catch(({ stderr }) => String(stderr));
 

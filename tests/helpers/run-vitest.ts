@@ -6,10 +6,13 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 export const FIXTURES = path.join(ROOT, "tests/fixtures/vitest");
 export const TEMP = path.join(ROOT, "temp/vitest-runs");
+
+export const OWN_REPORTER = "./reports/reporter.ts";
 
 export interface RanTest {
 	/** "passed", "failed", or "skipped" for each reason that a test did not run */
@@ -37,6 +40,8 @@ export interface VitestRun {
 export interface RunOptions {
 	env?: Record<string, string | undefined>;
 	config?: string;
+	/** Beside the one of JSON. Default: verbose */
+	reporter?: string;
 }
 
 interface Report {
@@ -52,11 +57,25 @@ interface Report {
 }
 
 /** Variables that tell a Vitest that it is a part of this one */
-const INHERITED = /^(VITEST|TEST$|VITE_|NODE_ENV$|NODE_V8_COVERAGE$|NODE_OPTIONS$|CI$|GITHUB_|TINYPOOL)/;
+const INHERITED = /^(VITEST|TEST$|VITE_|NODE_ENV$|NODE_OPTIONS$|CI$|GITHUB_|TINYPOOL)/;
 
 export function cleanEnv(): NodeJS.ProcessEnv {
 	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)));
 }
+
+/**
+ * With `--coverage` Node writes that of the child processes too. It needs the built packages, because Vite changes the
+ * places of the sources.
+ */
+const COVERAGE: NodeJS.ProcessEnv = process.env.NODE_V8_COVERAGE
+	? {
+			TESTURIO_DIST: "1",
+			NODE_OPTIONS: `--import=${pathToFileURL(path.join(import.meta.dirname, "coverage-at-exit.mjs")).href}`,
+		}
+	: {};
+
+/** A child ends before the test that waits for it (ms) */
+const RUN_LIMIT = 55_000;
 
 /**
  * On a loaded computer Vitest itself, also without testurio, sometimes ends like this after its last test: a library
@@ -83,12 +102,12 @@ export function runVitest(args: string[], options?: RunOptions): Promise<VitestR
 	return repeatAfterCrash(() => runOnce(args, options));
 }
 
-async function runOnce(args: string[], { env, config }: RunOptions = {}): Promise<VitestRun> {
+async function runOnce(args: string[], { env, config, reporter = "verbose" }: RunOptions = {}): Promise<VitestRun> {
 	mkdirSync(TEMP, { recursive: true });
 	const base = path.join(TEMP, randomUUID());
 	const [reportFile, recordFile] = [`${base}.json`, `${base}.jsonl`];
 	const configFile = path.join(FIXTURES, config ?? "vitest.config.ts");
-	const reporters = ["--reporter=verbose", "--reporter=json", `--outputFile.json=${reportFile}`];
+	const reporters = [`--reporter=${reporter}`, "--reporter=json", `--outputFile.json=${reportFile}`];
 	const command = args[0] === "list" ? args : ["run", ...args, ...reporters];
 	// Not that of the root: see package-vitest.mts
 	const vitest = path.join(ROOT, "packages/vitest/node_modules/vitest/vitest.mjs");
@@ -121,21 +140,29 @@ async function runOnce(args: string[], { env, config }: RunOptions = {}): Promis
 }
 
 /** Runs a script of the fixtures that uses Vitest itself */
-export async function runScript(name: string): Promise<Pick<VitestRun, "output" | "events">> {
+export async function runScript(
+	name: string,
+	env: RunOptions["env"] = {}
+): Promise<Pick<VitestRun, "output" | "events">> {
 	mkdirSync(TEMP, { recursive: true });
 	const recordFile = path.join(TEMP, `${randomUUID()}.jsonl`);
 	return repeatAfterCrash(async () => {
-		const { output } = await runNode([path.join(FIXTURES, name)], { RECORD: recordFile });
+		const { output } = await runNode([path.join(FIXTURES, name)], { RECORD: recordFile, ...env });
 		return { output, events: readRecords(recordFile).map(({ event }) => event) };
 	});
 }
 
-/** Fails when a signal has ended the process */
-async function runNode(
+/** Fails when a signal has ended the process, or when it takes too long */
+export async function runNode(
 	args: string[],
-	env: Record<string, string | undefined>
+	env: Record<string, string | undefined> = {},
+	limit = RUN_LIMIT
 ): Promise<Pick<VitestRun, "exitCode" | "output">> {
-	const child = spawn(process.execPath, args, { cwd: FIXTURES, env: { ...cleanEnv(), NO_COLOR: "1", ...env } });
+	const child = spawn(process.execPath, args, {
+		cwd: FIXTURES,
+		env: { ...cleanEnv(), ...COVERAGE, NO_COLOR: "1", ...env },
+		timeout: limit,
+	});
 	let output = "";
 	for (const stream of [child.stdout, child.stderr]) {
 		stream.setEncoding("utf8").on("data", (text: string) => {
@@ -144,7 +171,9 @@ async function runNode(
 	}
 	const exitCode = await new Promise<number | null>((resolve, reject) => {
 		child.once("error", reject).once("close", (code, signal) => {
-			if (signal && !NATIVE_CRASH.test(output)) reject(new Error(`The process was ended by ${signal}:\n${output}`));
+			if (child.killed) reject(new Error(`The process did not end within ${limit} ms:\n${output}`));
+			else if (signal && !NATIVE_CRASH.test(output))
+				reject(new Error(`The process was ended by ${signal}:\n${output}`));
 			else resolve(code);
 		});
 	});

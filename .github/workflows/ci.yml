@@ -92,6 +92,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The coverage of child processes comes from the built packages
+      - name: Build
+        run: pnpm build
+
       - name: Tests with coverage
         run: pnpm test:coverage
 

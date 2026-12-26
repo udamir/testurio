@@ -120,6 +120,33 @@ describe("a reporter that fails", () => {
 		]);
 	});
 
+	it("T-RPT-02: a hanging onComplete costs its limit once, not for each scenario", async () => {
+		const limit = vi.fn();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const calls: string[] = [];
+		const stuck: TestReporter = {
+			name: "stuck",
+			onComplete: ({ scenario }) => {
+				calls.push(scenario.name);
+				return new Promise(() => {});
+			},
+		};
+		const warnings: TestResult["warnings"] = [];
+		const queue = new ReporterQueue([stuck], warnings);
+		const { passed, error, ...result } = await run();
+		for (const name of ["one", "two", "three"]) {
+			queue.send("onComplete", { ...result, passed, error, scenario: { id: name, name } });
+		}
+		queue.settled().then(limit);
+
+		await vi.advanceTimersByTimeAsync(9999);
+		expect(limit).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(limit).toHaveBeenCalled();
+		expect(calls).toEqual(["one", "two", "three"]);
+		expect(warnings).toHaveLength(1);
+	});
+
 	it("T-RPT-02: has 10 s for an event", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		let isOver = false;
@@ -136,6 +163,11 @@ describe("a reporter that fails", () => {
 });
 
 describe("results", () => {
+	it("T-49: JsonReporter prints the payloads, so it asks for them", () => {
+		expect(new JsonReporter().needsPayloads).toBe(true);
+		expect(new CompositeReporter([new SilentReporter(), new JsonReporter()]).needsPayloads).toBe(true);
+	});
+
 	it("T-RPT-03: JsonReporter writes every value as valid JSON", async () => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		const circular: Record<string, unknown> = {};
@@ -328,6 +360,11 @@ describe("the list of reporters", () => {
 
 		await run.addReporter(composite).run(testCase("t", (test) => test.use(probe).run("work")));
 		expect([first, second, third].map((reporter) => reporter.getResults().length)).toEqual([3, 2, 1]);
+	});
+
+	it("CompositeReporter needs payloads when one of its reporters does", () => {
+		expect(new CompositeReporter([{ name: "one" }]).needsPayloads).toBe(false);
+		expect(new CompositeReporter([{ name: "one" }, { name: "two", needsPayloads: true }]).needsPayloads).toBe(true);
 	});
 
 	it("CompositeReporter calls all of its reporters, and tells which one failed", async () => {

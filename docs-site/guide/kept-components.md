@@ -96,21 +96,27 @@ describe('Orders', () => {
 });
 ```
 
-`'run'` needs one process for all files. Without these two lines only the first process that Vitest starts may use the component. Tests in the others fail, also those of the only file with the component. The error is [`ERR_KEPT_PARALLEL`](/api/errors#err_kept_parallel) or [`ERR_KEPT_ISOLATED`](/api/errors#err_kept_isolated):
+`'run'` needs one process for all files, and [`TesturioReporter`](/api/vitest#testurioreporter) checks that:
 
 ```typescript
 // vitest.config.ts
+import TesturioReporter from '@testurio/vitest/reporter';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     fileParallelism: false,
     isolate: false,
+    reporters: [new TesturioReporter()],
   },
 });
 ```
 
-These files have to be in one project of Vitest and have one environment. For a second project, or a file with `// @vitest-environment`, Vitest starts another process, and the component stops and starts again without an error.
+Without the two lines above it, every scenario with the component fails with [`ERR_KEPT_PARALLEL`](/api/errors#err_kept_parallel) or [`ERR_KEPT_ISOLATED`](/api/errors#err_kept_isolated), and nothing starts. A run of a single file needs no settings.
+
+The files that use the component have to be in one project of Vitest and have one environment. Several projects with `isolate: false`, or a file with `// @vitest-environment`, need more processes: [`ERR_KEPT_PROCESSES`](/api/errors#err_kept_processes).
+
+Without the reporter only the first process that Vitest starts may use the component, and tests in the others fail. Then nobody checks projects and environments: the component stops and starts again without an error.
 
 The files share module state, module mocks, globals and fake timers. Put tests that need isolation into a [project](https://vitest.dev/guide/projects) of their own.
 

@@ -1,0 +1,275 @@
+/**
+ * Gives the reporters of testurio the results that arrive from the tests of all files.
+ */
+
+import type { EventRef, TestCaseResult, TestReporter, TestWarning } from "testurio";
+import { composeResult, ReporterQueue } from "testurio/internal";
+import type { TestCase, TestModule, TestSuite } from "vitest/node";
+import {
+	type ErrorMessage,
+	errorFrom,
+	plainCopy,
+	type ResultArtifact,
+	type ResultMessage,
+	type ScenarioEnd,
+	stepMessage,
+	withoutPayloads,
+} from "./messages";
+
+type Home = TestSuite | TestModule;
+
+/** A scenario that the reporters know */
+interface Run {
+	home: Home;
+	ref: EventRef;
+	startTime: number;
+	results: TestCaseResult[];
+}
+
+/** The describe() or file with the scenario of a test. undefined: it is no test of testurio */
+export function homeOf(test: TestCase): Home | undefined {
+	const own = test.meta().testurio;
+	if (!own) return undefined;
+	for (let parent: Home = test.parent; ; parent = parent.parent) {
+		if (parent.meta().testurio?.scenario === own.scenario) return parent;
+		if (parent.type === "module") return undefined;
+	}
+}
+
+/** The describe() calls below a scenario that belong to no other one */
+function* suitesOf(home: Home): Generator<TestSuite> {
+	for (const suite of home.children.suites()) {
+		if (suite.meta().testurio) continue;
+		yield suite;
+		yield* suitesOf(suite);
+	}
+}
+
+/** Every scenario in a describe() or file, with that of its own */
+function* homesIn(suite: Home): Generator<Home> {
+	if (suite.meta().testurio) yield suite;
+	for (const child of suite.children.allSuites()) if (child.meta().testurio) yield child;
+}
+
+function* testsOf(home: Home): Generator<TestCase> {
+	for (const test of home.children.allTests()) if (homeOf(test) === home) yield test;
+}
+
+/** Number of the try that decides, from 1: the last one, or the last failed one with `repeats` */
+function decidingTry(test: TestCase): number {
+	const attempts = test.attempts();
+	const failed = test.result().state === "failed" ? attempts.findLastIndex(({ state }) => state === "failed") : -1;
+	return failed < 0 ? attempts.length : failed + 1;
+}
+
+const isResult = (artifact: ReturnType<TestCase["artifacts"]>[number]): artifact is ResultArtifact =>
+	artifact.type === "testurio:result";
+
+/** What this try of a test has sent. undefined: the test case did not run in it, or it was not sent */
+export function sentResult(test: TestCase): ResultArtifact | undefined {
+	const attempt = decidingTry(test);
+	return test
+		.artifacts()
+		.filter(isResult)
+		.findLast((artifact) => artifact.attempt === attempt);
+}
+
+/** For one run of Vitest */
+export class Bridge {
+	private readonly warnings: TestWarning[] = [];
+	private readonly queue: ReporterQueue;
+	/** By the id of the home */
+	private readonly runs = new Map<string, Run>();
+	private readonly reported = new Set<TestCase>();
+	/** Tests that run now */
+	private readonly running = new Set<TestCase>();
+	/** Ids of the homes that are over */
+	private readonly ended = new Set<string>();
+
+	/** @param keepsPayloads - Somebody else reads the artifacts at the end of the run */
+	constructor(
+		reporters: readonly TestReporter[],
+		private readonly keepsPayloads = false
+	) {
+		this.queue = new ReporterQueue(reporters, this.warnings);
+	}
+
+	testStarted(test: TestCase): void {
+		if (homeOf(test)) this.running.add(test);
+	}
+
+	testEnded(test: TestCase): void {
+		const { state } = test.result();
+		if (state !== "pending") this.running.delete(test);
+		if (state === "pending" || state === "skipped" || this.reported.has(test)) return;
+		const home = homeOf(test);
+		if (!home) return;
+		this.reported.add(test);
+		const sent = sentResult(test);
+		this.report(home, finalResult(test, sent?.result), sent);
+		if (this.keepsPayloads) return;
+		for (const artifact of test.artifacts().filter(isResult)) artifact.result = withoutPayloads(artifact.result);
+	}
+
+	private report(home: Home, result: TestCaseResult, sent?: ResultArtifact): void {
+		const run = this.runs.get(home.id) ?? this.open(home, sent?.startTime ?? result.startTime, sent?.startErrors);
+		const { name, steps } = result;
+		const ref = { ...run.ref, testCase: { id: result.testCaseId, name } };
+		this.queue.send("onTestCaseStart", { name, ...ref });
+		for (const step of steps) {
+			if (step.status === "skipped") continue;
+			const { status, duration, error, ...start } = stepMessage(step);
+			this.queue.send("onStepStart", { ...start, ...ref });
+			this.queue.send("onStepComplete", { ...step, ...ref });
+		}
+		this.queue.send("onTestCaseComplete", { ...result, ...ref });
+		run.results.push(result);
+	}
+
+	/** Called for every describe() and file */
+	suiteEnded(suite: Home): void {
+		// Vitest does not tell the end of a describe() that did not run because of a hook around it
+		for (const home of homesIn(suite)) this.homeEnded(home);
+	}
+
+	private homeEnded(home: Home): void {
+		if (this.ended.has(home.id)) return;
+		this.ended.add(home.id);
+		// The messages of Vitest about a test and its describe() may overtake each other
+		for (const test of testsOf(home)) this.testEnded(test);
+		const { end } = home.meta().testurio ?? {};
+		const errors = [home, ...suitesOf(home)].flatMap((suite) => suite.errors());
+		let run = this.runs.get(home.id);
+		if (!run && isLeftOut(home)) errors.push(...errorsAround(home));
+		if (!run && errors.length > 0) run = this.open(home, end?.startTime ?? Date.now());
+		if (run) this.close(run, end, errors.map(shownError));
+	}
+
+	/**
+	 * Returns the warnings about the reporters when they have handled everything.
+	 *
+	 * @param isCancelled - Tests that did not run are missing on purpose
+	 */
+	async finish(modules: readonly TestModule[], isCancelled: boolean): Promise<readonly TestWarning[]> {
+		for (const home of modules.flatMap((module) => [...homesIn(module)])) {
+			if (!this.ended.has(home.id)) this.homeCrashed(home, isCancelled);
+		}
+		await this.queue.settled();
+		return this.warnings;
+	}
+
+	/** The process of its file has ended before its end */
+	private homeCrashed(home: Home, isCancelled: boolean): void {
+		const tests = [...testsOf(home)];
+		for (const test of tests) this.testEnded(test);
+		const cut = isCancelled ? [] : tests.filter((test) => this.running.has(test));
+		for (const test of cut) {
+			const startTime = test.diagnostic()?.startTime ?? Date.now();
+			const error = errorFrom({ name: "Error", message: "The process of the test file has ended during this test." });
+			const result = passedResult(test.name, startTime, Date.now() - startTime);
+			this.report(home, failedResult({ ...result, testCaseId: `${test.id}:${startTime}` }, error));
+		}
+		const isWaiting = !isCancelled && tests.some((test) => test.result().state === "pending");
+		const run = this.runs.get(home.id) ?? (isWaiting ? this.open(home, Date.now()) : undefined);
+		const message = "The process of the test file has ended before the scenario was over.";
+		if (run) this.close(run, home.meta().testurio?.end, [{ name: "Error", message }]);
+	}
+
+	private open(home: Home, startTime: number, startErrors: readonly ErrorMessage[] = []): Run {
+		const name = home.meta().testurio?.scenario ?? "";
+		const ref: EventRef = { scenario: { id: home.id, name, file: fileOf(home) } };
+		const run: Run = { home, ref, startTime, results: [] };
+		this.runs.set(home.id, run);
+		this.queue.send("onStart", { name, startTime, ...ref });
+		for (const error of startErrors) this.queue.send("onError", errorFrom(error), ref);
+		return run;
+	}
+
+	/** @param errors - All that Vitest has for the scenario, also those of testurio */
+	private close({ home, ref, startTime, results }: Run, end: ScenarioEnd | undefined, errors: ErrorMessage[]): void {
+		this.runs.delete(home.id);
+		// Those of testurio come with their class; the others are from hooks of the user, or from a crash
+		const others = errors.filter(({ message }) => !hasLines(end?.error, message));
+		for (const error of [...(end?.stopErrors ?? []), ...others]) this.queue.send("onError", errorFrom(error), ref);
+		const texts = [end?.error, ...others.map(({ message }) => message)].filter(Boolean);
+		const result = composeResult({
+			name: ref.scenario.name,
+			startTime,
+			endTime: end?.endTime ?? Date.now(),
+			testCases: results,
+			warnings: end?.warnings ?? [],
+			error: texts.join("\n") || undefined,
+			stackTrace: end?.stackTrace ?? others[0]?.stack,
+		});
+		this.queue.send("onComplete", { ...result, ...ref });
+	}
+}
+
+/** Vitest writes "/" on every system, and starts at the root of the project */
+function fileOf(home: Home): string {
+	const { relativeModuleId } = home.type === "module" ? home : home.module;
+	const { name } = home.project;
+	return name ? `${name}: ${relativeModuleId}` : relativeModuleId;
+}
+
+/** Whether the lines of `part` stand in the text, not only a piece of a line */
+function hasLines(text: string | undefined, part: string): boolean {
+	return `\n${text ?? ""}\n`.includes(`\n${part}\n`);
+}
+
+/** Whether tests that nobody has marked or filtered out did not run */
+function isLeftOut(home: Home): boolean {
+	return [...testsOf(home)].some((test) => test.options.mode === "run" && test.result().state === "skipped");
+}
+
+/** Of the hooks around a scenario: one of them kept it from running */
+function errorsAround(home: Home): ShownError[] {
+	const errors: ShownError[] = [];
+	for (let suite = home; suite.type !== "module"; ) {
+		suite = suite.parent;
+		errors.push(...suite.errors());
+	}
+	return errors;
+}
+
+type ShownError = ReturnType<Home["errors"]>[number];
+
+function shownError({ name = "Error", message, stack }: ShownError): ErrorMessage {
+	return plainCopy({ name, message: message || "Error without a message", stack });
+}
+
+/** Names of the errors of checks */
+const CHECKS = ["AssertionError", "AssertionFailedError", "ExpectAssertionError"];
+
+/** The result as Vitest shows it: a hook, an expect.soft() or `fails` can change that of a test case */
+function finalResult(test: TestCase, sent: ResultMessage | undefined): TestCaseResult {
+	const attempt = test.attempts()[decidingTry(test) - 1];
+	const { startTime = Date.now(), duration = 0 } = attempt ?? {};
+	const testCaseId = `${test.id}:${sent?.startTime ?? startTime}`;
+	const result = { ...(sent ? withError(sent) : passedResult(test.name, startTime, duration)), testCaseId };
+	const { state, errors = [] } = test.result();
+	if (state !== "failed") {
+		return { ...result, status: "passed", passed: true, error: undefined, stackTrace: undefined, failure: undefined };
+	}
+	const [error] = attempt?.errors ?? errors;
+	return result.passed && error ? failedResult(result, errorFrom(shownError(error))) : result;
+}
+
+function failedResult(result: TestCaseResult, error: Error): TestCaseResult {
+	const { name: label, message, stack: stackTrace } = error;
+	const status = CHECKS.includes(label) ? "failed" : "broken";
+	return { ...result, status, passed: false, error: message, stackTrace, failure: { status, label, error } };
+}
+
+function withError({ failure, ...result }: ResultMessage): TestCaseResult {
+	if (!failure) return result;
+	const error = errorFrom({ name: failure.label, message: result.error ?? "", stack: result.stackTrace });
+	return { ...result, failure: { ...failure, error } };
+}
+
+/** Of a test case whose result did not arrive */
+function passedResult(name: string, startTime: number, duration: number): TestCaseResult {
+	const counts = { passedSteps: 0, failedSteps: 0, skippedSteps: 0, totalSteps: 0 };
+	const times = { startTime, duration, endTime: startTime + duration };
+	return { testCaseId: "", name, status: "passed", passed: true, ...times, steps: [], ...counts, warnings: [] };
+}

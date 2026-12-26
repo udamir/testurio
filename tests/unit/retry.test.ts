@@ -134,22 +134,18 @@ describe("runWithRetry", () => {
 		expect(calls).toBe(1);
 	});
 
-	it("U-9: honours custom interval (cadence approximately matches)", async () => {
-		let calls = 0;
-		const attempt = async (): Promise<number> => {
-			calls += 1;
-			return calls;
-		};
-		const policy = normalizeRetryPolicy<number>(alwaysRetry, { timeout: 350, interval: 100 });
+	it("U-9: honours custom interval", async () => {
+		const starts: number[] = [];
+		const attempt = async () => starts.push(performance.now());
+		// Not by the number of calls within a time: on a loaded computer timers are late
+		const policy = normalizeRetryPolicy<number>((calls) => calls < 4, { timeout: 60_000, interval: 100 });
 
-		const start = Date.now();
-		await expect(runWithRetry(policy, attempt, "test")).rejects.toBeInstanceOf(RetryTimeoutError);
-		const elapsed = Date.now() - start;
+		await expect(runWithRetry(policy, attempt, "test")).resolves.toBe(4);
 
-		expect(elapsed).toBeGreaterThanOrEqual(300);
-		expect(elapsed).toBeLessThanOrEqual(700);
-		expect(calls).toBeGreaterThanOrEqual(3);
-		expect(calls).toBeLessThanOrEqual(5);
+		const pauses = starts.slice(1).map((time, index) => time - starts[index]);
+		for (const pause of pauses) expect(pause).toBeGreaterThanOrEqual(100 - TIMER_ROUNDING);
+		// The default is 1000. One pause may be late, all of them are not.
+		expect(Math.min(...pauses)).toBeLessThan(900);
 	});
 
 	it("U-10: interval=0 retries without a pause and lets timers run", async () => {

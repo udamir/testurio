@@ -141,7 +141,7 @@ export class AllureReporter implements TestReporter {
 		const { scenario, testCaseId } = result;
 		const run = this.runs.get(scenario?.id);
 		const writer = this.getWriter();
-		const origin = { scenario: scenario?.name, index: run?.indexes.get(testCaseId) };
+		const origin = { scenario: scenario?.name, file: scenario?.file, index: run?.indexes.get(testCaseId) };
 		const allureResult = convertTestCase(result, this.options, writer, origin);
 		writer.writeTestResult(allureResult);
 		run?.testCaseUuids.push(allureResult.uuid);

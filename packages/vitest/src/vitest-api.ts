@@ -1,29 +1,27 @@
 /**
- * Everything that is taken from Vitest. No other file imports it, because a part of this is experimental
- * (`TestRunner`) or not documented (`collectDuration`, the settings in a worker, writing `task.location`).
+ * Everything that the tests take from Vitest. No other file of the worker imports it, because a part of this is
+ * experimental (`TestRunner`, `recordArtifact`) or not documented (`collectDuration`, the settings in a worker,
+ * writing `task.location`).
  */
 
 import { createRequire } from "node:module";
 import { isObject, pathBelow } from "testurio/internal";
-import type { RunnerTestFile, RunnerTestSuite, SuiteCollector } from "vitest";
+import type { RunnerTestFile, RunnerTestSuite, SuiteCollector, TestContext } from "vitest";
 // A namespace: a name that another version does not have must not fail before the check of the version
 import * as vitest from "vitest";
-import { vitestError } from "./errors";
+import type { ResultArtifact, StepArtifact, TesturioSettings } from "./messages";
+import { checkVersion } from "./version";
 
-checkVersion();
+const manifest: unknown = createRequire(import.meta.url)("vitest/package.json");
+checkVersion(isObject(manifest) ? String(manifest.version) : "an unknown version");
 
 export const { afterAll, describe, test } = vitest;
 export type Suite = RunnerTestSuite;
+export type { TestContext };
+export type RunningTest = TestContext["task"];
 /** A test or a suite that Vitest knows */
 export type Task = SuiteCollector["tasks"][number];
 export type Mode = "run" | "only" | "skip";
-
-function checkVersion(): void {
-	const manifest: unknown = createRequire(import.meta.url)("vitest/package.json");
-	const found = isObject(manifest) ? String(manifest.version) : "an unknown version";
-	const [major, minor, patch] = found.split(/[.-]/).map(Number);
-	if (major !== 5 || minor < 1 || (minor === 1 && patch < 1)) throw vitestError("ERR_VITEST_VERSION", { found });
-}
 
 /** Where a call of the user stands: in a describe(), or directly in the file */
 export interface Position {
@@ -96,4 +94,46 @@ export function workerSettings(): WorkerSettings | undefined {
 	const worker = Number(process.env.VITEST_WORKER_ID);
 	if (typeof isolate !== "boolean" || typeof maxWorkers !== "number" || !worker) return undefined;
 	return { isolate, maxWorkers, pool: String(pool), worker };
+}
+
+// ─── To the main process ───
+
+/** What the reporter of testurio wants. undefined: there is none */
+export function reporterSettings(): TesturioSettings | undefined {
+	return vitest.inject("testurio");
+}
+
+/** Number of the try that runs, from 1 */
+export function currentAttempt({ result }: RunningTest): number {
+	return (result?.attempts?.length ?? 0) + 1;
+}
+
+/** Rejects when it does not arrive */
+export async function sendArtifact(task: RunningTest, artifact: StepArtifact | ResultArtifact): Promise<void> {
+	const sent = await vitest.recordArtifact(task, artifact);
+	// Vitest keeps it until the end of the file, with all payloads. Only the main process needs it.
+	const index = task.artifacts.indexOf(sent);
+	if (index >= 0) task.artifacts.splice(index, 1);
+}
+
+/**
+ * Add a warning to a test that runs. Vitest takes the line for it from the stack of the call. There the test is not:
+ * the warning is known when it has ended. So the stack is replaced while the call reads it.
+ *
+ * @param places - Lines of a stack. Without one in the file of the test GitHub Actions shows nothing.
+ */
+export async function annotate(
+	{ annotate }: Pick<TestContext, "annotate">,
+	text: string,
+	places: ReadonlyArray<string | undefined>
+): Promise<void> {
+	const { prepareStackTrace } = Error;
+	Error.prepareStackTrace = () => ["Error", ...places.filter(Boolean)].join("\n");
+	let sent: Promise<unknown>;
+	try {
+		sent = annotate(text, "warning");
+	} finally {
+		Error.prepareStackTrace = prepareStackTrace;
+	}
+	await sent;
 }

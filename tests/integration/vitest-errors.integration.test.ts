@@ -3,9 +3,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { runReported } from "../helpers/reported";
 import { firstPlace, lineOf, runVitest, TEMP, type VitestRun } from "../helpers/run-vitest";
 
 describe("Failed test cases", { timeout: 60_000 }, () => {
@@ -63,5 +64,33 @@ describe("Failed test cases", { timeout: 60_000 }, () => {
 
 	it("T-42: a failed test case leaves the next one alone", () => {
 		expect(run.named("passed")).toEqual(["WebSocket > Good", "TCP > Good"]);
+	});
+
+	it("T-43: no secret reaches any report, also with all payloads", async () => {
+		const base = path.join(TEMP, randomUUID());
+		const env = { VERBOSE: "1", STEPS: "1", ALLURE_DIR: `${base}-allure` };
+		const secrets = await runReported(["reports/secrets", "--reporter=junit", `--outputFile.junit=${base}.xml`], {
+			env,
+		});
+		const allure = readdirSync(env.ALLURE_DIR).map((name) => readFileSync(path.join(env.ALLURE_DIR, name), "utf8"));
+		const reports = {
+			lines: secrets.output,
+			junit: readFileSync(`${base}.xml`, "utf8"),
+			json: JSON.stringify([...secrets.tests.values()]),
+			allure: allure.join("\n"),
+			reporter: secrets.events.join("\n"),
+		};
+		rmSync(`${base}.xml`);
+		rmSync(env.ALLURE_DIR, { recursive: true });
+
+		expect(secrets.named("passed")).toEqual(["Login > Passes"]);
+		expect(secrets.named("failed")).toHaveLength(2);
+		for (const [name, text] of Object.entries(reports)) {
+			expect(text, name).toContain("***");
+			expect(text, name).not.toContain("s3cret");
+		}
+		expect(reports.lines).toContain('-   "token": "***",\n+   "token": "*** (other value)",');
+		expect(reports.lines).toContain('"authorization":"***"');
+		expect(reports.lines).toContain("refused: password=***");
 	});
 });

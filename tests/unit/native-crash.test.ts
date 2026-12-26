@@ -3,7 +3,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { repeatAfterCrash } from "../helpers/run-vitest";
+import { repeatAfterCrash, runNode } from "../helpers/run-vitest";
 
 const CRASH = "Tests 1 passed\nmemory allocation of 48 bytes failed\n";
 
@@ -31,4 +31,8 @@ describe("repeatAfterCrash()", () => {
 		await expect(repeatAfterCrash(run)).rejects.toThrow(`Vitest crashed 3 times:\n${CRASH}`);
 		expect(run).toHaveBeenCalledTimes(3);
 	});
+});
+
+it("runNode() ends a process that never ends by itself", async () => {
+	await expect(runNode(["-e", "setInterval(() => {}, 1000)"], {}, 500)).rejects.toThrow("did not end within 500 ms");
 });

@@ -118,6 +118,55 @@ Set `timeout`: without it a test case as a whole has no limit, and neither have 
 
 A retry of Vitest runs only the test case again. The components, `init` and `stop` run once.
 
+## Reports
+
+`TesturioReporter` prints the lines of Vitest with the steps of failed tests and all [warnings](/guide/errors-and-warnings#warnings), and gives [reporters](/guide/reporting) such as Allure the results of all files:
+
+```typescript
+// vitest.config.ts
+import { AllureReporter } from '@testurio/reporter-allure';
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter({ reporters: [new AllureReporter()] })],
+  },
+});
+```
+
+```text
+ ✓ users.test.ts > Users > Get user 21ms
+ × users.test.ts > Users > Log in 12ms
+   → Assertion failed: is ok
+     ✓ 1 Request login
+     ✓ 2 Handle request login
+     ✗ 3 Handle response for login
+```
+
+With `verbose: true` it prints the steps of all tests and what they have sent and received. Without this reporter the warnings are texts on stderr.
+
+## CI
+
+Add the reporters of Vitest that your CI reads:
+
+```typescript
+// vitest.config.ts
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter(), 'github-actions', 'junit'],
+    outputFile: { junit: 'junit.xml' },
+  },
+});
+```
+
+- **GitHub Actions:** errors and warnings are shown at their lines in the pull request. Vitest adds `github-actions` by itself only when `reporters` is not set.
+- **JUnit:** a warning is a property of its test.
+- A failed `stop` fails the run: exit code 1 and an entry in JUnit. The `json` reporter of Vitest has only `success: false` for it.
+
 ## Editors
 
 - **VS Code** with the Vitest extension: each `test()`, `test.describe()` and `describe()` has a button to run or debug it.

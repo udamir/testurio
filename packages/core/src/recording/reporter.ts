@@ -14,6 +14,11 @@ import { toError } from "../utils";
 export interface ScenarioRef {
 	id: string;
 	name: string;
+	/**
+	 * The test file, for example `tests/users.test.ts`, with the name of its project before it when it has one:
+	 * `api: tests/users.test.ts`. The same on every computer. Only with `TesturioReporter` of `@testurio/vitest`.
+	 */
+	file?: string;
 }
 
 /** Id and name of a test case; every execution has its own id */
@@ -173,6 +178,7 @@ export class ConsoleReporter implements TestReporter {
  */
 export class JsonReporter implements TestReporter {
 	readonly name = "json";
+	readonly needsPayloads = true;
 	private output: string[] = [];
 	private prettyPrint: boolean;
 
@@ -234,6 +240,11 @@ export class CompositeReporter implements TestReporter {
 
 	constructor(reporters: TestReporter[]) {
 		this.reporters = reporters;
+	}
+
+	/** True when one of them reads the payloads */
+	get needsPayloads(): boolean {
+		return this.reporters.some(({ needsPayloads }) => needsPayloads);
 	}
 
 	onStart(event: Parameters<NonNullable<TestReporter["onStart"]>>[0]): Promise<void> {

@@ -34,6 +34,8 @@ export interface SessionOptions {
 	failOnWarnings?: boolean;
 	/** Called before a component with lifetime "run" starts, not when it runs already. The returned error fails the start */
 	checkKept?: (component: Component) => Error | undefined;
+	/** Called for each error outside of the test cases, in their order: start, init(), stop() and the stop of components */
+	onError?: (error: Error) => void;
 }
 
 /** @param release - Called once, when the scenario may run again */

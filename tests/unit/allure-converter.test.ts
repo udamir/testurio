@@ -103,6 +103,22 @@ describe("identity of a test", () => {
 		expect(writer.children).toEqual(writer.results.map(({ uuid }) => [uuid]));
 	});
 
+	it("T-115: is the same as in 0.9 for a scenario without a file", async () => {
+		const { reporter, writer } = memoryReporter();
+		const users = scenario({ name: "Users", components: [] }).addReporter(reporter);
+		await users.run(work("Get user"), work("Get user"), work("Größe"));
+
+		// Written by version 0.9.1
+		const known = [
+			"1dddfe56a86c70c90a16146f46db287f",
+			"3c76a7a03a043c332c30794396579438",
+			"ae91a53144bac77110db808dceeb2451",
+		];
+		expect(writer.results.map(({ historyId }) => historyId).sort()).toEqual(known);
+		expect(writer.results.map(({ testCaseId }) => testCaseId).sort()).toEqual(known);
+		expect(writer.results[0].fullName).toBe("Users: Get user");
+	});
+
 	it("T-RPT-10: tells test cases with one name in one scenario apart, in the order of their start", async () => {
 		const { reporter, writer } = memoryReporter();
 		const slow = (delay: number) =>
