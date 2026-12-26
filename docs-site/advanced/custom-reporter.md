@@ -112,6 +112,7 @@ Without the declaration the component works as well, but a comparison with an un
 [`TesturioReporter`](/api/vitest#testurioreporter) calls your reporter in the main process of Vitest, once for all test files. The events and their order are the same, with these differences:
 
 - `scenario.file` is the path of the test file from the root of its project, always with `/`: `tests/users.test.ts`. A project with a name stands before it: `api: tests/users.test.ts`. `scenario.id` is the same in every run and has a number when two scenarios of a file have the same name.
+- The name of a test case has the names of its groups in the scenario before it: `Admin > Get user`.
 - All events of a test case come together when it has ended, and only for its last try. With `repeats` it is the last failed one.
 - An error in a hook of Vitest, such as `beforeAll()`, fails its scenario and comes as `onError`. So does a process that ends before its test file. An `afterAll()` around the `describe()` of the scenario runs later and belongs to Vitest only.
 - Values in `metadata` and `assertions` are copies: an object of a class is what its `toJSON()` returns, or a plain object, and a function is a text. Payloads are there only with `needsPayloads: true`.

@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ReportedRun, runReported } from "../helpers/reported";
-import { runVitest, TEMP } from "../helpers/run-vitest";
+import { lineOf, runVitest, TEMP } from "../helpers/run-vitest";
 
 const FILES = ["good", "start", "stop"].map((name) => `reports/${name}-work.test.ts`);
 
@@ -110,18 +110,52 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(second).toEqual(first);
 		});
 
-		it("T-121: equal titles in one file are two tests, with the same ids also behind a filter", async () => {
-			const run = async (name: string, ...options: string[]) => {
+		/** Of the files whose name starts with "same-" and a word */
+		const runOf =
+			(word: string, env = {}) =>
+			async (name: string, ...options: string[]) => {
 				const ALLURE_DIR = path.join(folder, name);
-				const { output } = await runReported([...options], { env: { ALLURE_DIR } });
+				const { output } = await runReported([...options], { env: { ALLURE_DIR, ...env } });
 				expect(output).toContain("Test Files");
 				return readdirSync(ALLURE_DIR)
 					.filter((file) => file.endsWith("-result.json"))
 					.map((file) => JSON.parse(readFileSync(path.join(ALLURE_DIR, file), "utf8")))
 					.map(({ fullName, status, historyId }) => ({ fullName: fullName.replace("reports/", ""), status, historyId }))
-					.filter(({ fullName }) => fullName.startsWith("same-titles"))
-					.sort((one, two) => (one.fullName < two.fullName ? -1 : 1));
+					.filter(({ fullName }) => fullName.startsWith(`same-${word}`))
+					.sort((one, two) => (`${one.fullName} ${one.status}` < `${two.fullName} ${two.status}` ? -1 : 1));
 			};
+
+		it("T-123: equal names in one scenario are told apart by their groups, then by their place", async () => {
+			const file = "reports/same-groups";
+			const run = runOf("groups");
+			const all = await run("groups", file);
+			expect(
+				all.map(({ fullName, status }) => `${fullName.replace("same-groups.test.ts: Users: ", "")} ${status}`)
+			).toEqual([
+				"Admin > Get user failed",
+				"Get user passed",
+				"Guest > Get user passed",
+				"Outer > Inner > Pay failed",
+				"Outer > Inner > Pay passed",
+			]);
+			expect(new Set(all.map(({ historyId }) => historyId)).size).toBe(5);
+
+			// Now the first of the equal ones ends last
+			expect(await runOf("groups", { CONCURRENT: "1" })("groups-2", file)).toEqual(all);
+			const more = await runOf("groups", { MORE: "1" })("groups-more", file);
+			expect(more.filter(({ fullName }) => !fullName.includes("New"))).toEqual(all);
+			for (const seed of [1, 2, 3]) {
+				const options = ["--sequence.shuffle.tests", `--sequence.seed=${seed}`];
+				expect(await run(`groups-seed-${seed}`, file, ...options)).toEqual(all);
+			}
+			expect(await run("groups-guest", file, "-t", "Guest")).toEqual([all[2]]);
+			// The second one alone
+			const line = lineOf(`${file}.test.ts`, 's.work("second")');
+			expect(await run("groups-line", `${file}.test.ts:${line}`)).toEqual([all[4]]);
+		});
+
+		it("T-121: equal titles in one file are two tests, with the same ids also behind a filter", async () => {
+			const run = runOf("titles");
 			const all = await run("titles", "reports/same-titles");
 			expect(all.map(({ fullName, status }) => `${fullName} ${status}`)).toEqual([
 				"same-titles.test.ts#2: Shop: Order passed",

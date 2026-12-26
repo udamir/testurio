@@ -105,6 +105,7 @@ export type {
 } from "./protocols/http/http.types";
 export { NO_TLS, NOT_TRUSTED, ServerSockets, serverTls } from "./protocols/tls";
 export { AssertionCollector } from "./recording/assertion-collector";
+export { executionId, keyOfExecution } from "./recording/reporter";
 export { ReporterQueue } from "./recording/reporter-queue";
 export { createDeferred, type Deferred, generateId, toError } from "./utils";
 export type {

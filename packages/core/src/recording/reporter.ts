@@ -28,6 +28,16 @@ export interface TestCaseRef {
 	name: string;
 }
 
+/** Id of a test case that has the same key in every run: only `TesturioReporter` of `@testurio/vitest` knows one */
+export function executionId(key: string, startTime: number): string {
+	return `${key}@${startTime}`;
+}
+
+/** The key in an id of executionId() */
+export function keyOfExecution(id: string): string {
+	return id.replace(/@\d+$/, "");
+}
+
 /** Tells to what an event belongs: test cases may run at the same time */
 export interface EventRef {
 	scenario: ScenarioRef;

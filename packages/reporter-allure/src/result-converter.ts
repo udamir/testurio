@@ -267,10 +267,10 @@ export function convertStep(
 
 /** What tells test cases with the same name apart */
 export interface TestCaseOrigin {
-	/** Name of the scenario */
+	/** Name of the scenario, with its test file when that is known */
 	scenario?: string;
-	/** Id of the scenario with its test file, when that is known. It is the same in every run. */
-	id?: string;
+	/** What is the same in every run, when it is known */
+	key?: string;
 	/** Number of test cases with this name that started before in the same run (default: 0) */
 	index?: number;
 }
@@ -290,18 +290,18 @@ export function convertTestCase(
 	testCase: TestCaseResult,
 	options: AllureReporterOptions,
 	writer?: AllureWriter,
-	{ scenario, id: scenarioId, index = 0 }: TestCaseOrigin = {}
+	{ scenario, key, index = 0 }: TestCaseOrigin = {}
 ): AllureTestResult {
 	const { name, testCaseMetadata: metadata } = testCase;
-	// Without a file as in 0.9: Allure finds the history of the results by it
-	const id = md5(JSON.stringify([scenarioId ?? scenario, name, index]));
+	// Without a key as in 0.9: Allure finds the history of the results by it
+	const id = md5(key ?? JSON.stringify([scenario, name, index]));
 
 	const result: AllureTestResult = {
 		uuid: randomUUID(),
 		historyId: id,
 		testCaseId: id,
 		name,
-		fullName: [scenarioId ?? scenario, name].filter((part) => part !== undefined).join(": "),
+		fullName: [scenario, name].filter((part) => part !== undefined).join(": "),
 		description: describeTestCase(testCase),
 		status: convertStatus(testCase),
 		statusDetails: convertStatusDetails(testCase.error, testCase.stackTrace) ?? { message: undefined },
