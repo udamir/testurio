@@ -11,7 +11,6 @@ import {
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	type IMQSubscriberAdapter,
-	type QueueMessage,
 } from "testurio";
 import { createError } from "testurio/internal";
 import { ConsumerGroup } from "./kafka.group";
@@ -23,8 +22,9 @@ import type {
 	KafkaAdapterConfig,
 	KafkaBatchMessage,
 	KafkaConsumerOptions,
+	KafkaMessage,
 	KafkaPublishOptions,
-	KafkaSubscribeParams,
+	KafkaTopicParams,
 } from "./kafka.types";
 import { randomSuffix, textOf } from "./util";
 
@@ -64,7 +64,7 @@ const TEST_MODE_CONSUMER: KafkaConsumerOptions = {
  * ```
  */
 export class KafkaAdapter
-	implements IMQAdapter<QueueMessage, KafkaPublishOptions, KafkaBatchMessage, KafkaSubscribeParams>
+	implements IMQAdapter<KafkaMessage, KafkaPublishOptions, KafkaBatchMessage, KafkaTopicParams>
 {
 	readonly type = "kafka";
 	private readonly config: KafkaAdapterConfig;
@@ -110,7 +110,7 @@ export class KafkaAdapter
 	 */
 	async createSubscriber(
 		codec: Codec = defaultJsonCodec
-	): Promise<IMQSubscriberAdapter<QueueMessage, KafkaSubscribeParams>> {
+	): Promise<IMQSubscriberAdapter<KafkaMessage, KafkaTopicParams>> {
 		await this.checkBroker("ERR_SUBSCRIBE");
 		const { defaultSubscribeParams, testMode, groupJoinTimeoutMs } = this.config;
 		const group = this.sharedGroup ?? new ConsumerGroup(`testurio-${randomSuffix(8)}`, true);
@@ -234,6 +234,12 @@ export class KafkaAdapter
 		} finally {
 			await admin.disconnect().catch(() => {});
 		}
+	}
+}
+
+declare module "testurio" {
+	interface MQAdapters {
+		kafka: KafkaAdapter;
 	}
 }
 

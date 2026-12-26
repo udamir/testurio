@@ -4,13 +4,13 @@
  * Configuration and type definitions for the RabbitMQ MQ adapter.
  */
 
+import type { ConnectionOptions } from "node:tls";
 import type { Options } from "amqplib";
-import type { PublishOptions } from "testurio";
+import type { PublishOptions, QueueMessage } from "testurio";
+import { isObject } from "testurio/internal";
 
-/**
- * RabbitMQ adapter configuration
- */
-export interface RabbitMQAdapterConfig {
+/** What the config of every mode has */
+export interface RabbitMQConnectionConfig {
 	/**
 	 * RabbitMQ connection URL
 	 * @example "amqp://localhost:5672"
@@ -19,29 +19,16 @@ export interface RabbitMQAdapterConfig {
 	url: string;
 
 	/**
-	 * Exchange name. The topic of a message is its routing key.
-	 *
-	 * Without an exchange a topic is the name of a queue. A queue gives each message to one consumer
-	 * only, so patterns and more than one subscriber for a topic need an exchange.
-	 */
-	exchange?: string;
-
-	/**
-	 * Exchange type. Only with an `exchange`.
-	 * @default "topic"
-	 */
-	exchangeType?: "direct" | "fanout" | "topic" | "headers";
-
-	/**
 	 * Whether the exchange should survive broker restarts
 	 * @default true
 	 */
 	durable?: boolean;
 
 	/**
-	 * Socket options for connection. `timeout` is the limit for connecting in ms, by default 5000.
+	 * Socket options for connection, with those of TLS for `amqps`, for example `ca`. `timeout` is the limit
+	 * for connecting in ms, by default 5000.
 	 */
-	socketOptions?: Options.Connect & { timeout?: number };
+	socketOptions?: Options.Connect & ConnectionOptions & { timeout?: number };
 
 	/**
 	 * Prefetch count for consumers
@@ -67,6 +54,49 @@ export interface RabbitMQAdapterConfig {
 	 * Default: what the broker suggests, 60 in most cases
 	 */
 	heartbeat?: number;
+}
+
+/**
+ * Without an exchange a topic is the name of a queue. A queue gives each message to one consumer only, so
+ * patterns and more than one subscriber for a topic need an exchange.
+ */
+export interface RabbitMQQueueConfig extends RabbitMQConnectionConfig {
+	exchange?: undefined;
+	exchangeType?: undefined;
+}
+
+/** A topic exchange. A subscriber can use patterns: `*` for one word, `#` for any number of words. */
+export interface RabbitMQTopicConfig extends RabbitMQConnectionConfig {
+	/** Exchange name. The topic of a message is its routing key. */
+	exchange: string;
+	/** @default "topic" */
+	exchangeType?: "topic";
+}
+
+/** An exchange of another type. With `fanout` and `headers` every subscribed name gets every message. */
+export interface RabbitMQExchangeConfig<M extends "direct" | "fanout" | "headers"> extends RabbitMQConnectionConfig {
+	/** Exchange name. The topic of a message is its routing key. */
+	exchange: string;
+	exchangeType: M;
+}
+
+/** The type of the exchange, or `queue` without one */
+export type RabbitMQMode = "queue" | "topic" | "direct" | "fanout" | "headers";
+
+/** RabbitMQ adapter configuration, for one mode or for all of them */
+export type RabbitMQAdapterConfig<M extends RabbitMQMode = RabbitMQMode> = M extends "queue"
+	? RabbitMQQueueConfig
+	: M extends "topic"
+		? RabbitMQTopicConfig
+		: RabbitMQExchangeConfig<Exclude<M, "queue" | "topic">>;
+
+/** How the names of a subscription are read, see `IMQAdapter.patterns` */
+export interface RabbitMQPatterns {
+	queue: "none";
+	topic: "amqp";
+	direct: "none";
+	fanout: "all";
+	headers: "all";
 }
 
 /**
@@ -149,8 +179,7 @@ export interface RabbitMQHeaders {
 /**
  * RabbitMQ message metadata
  *
- * Broker-specific metadata returned with received messages.
- * Use this interface to interpret QueueMessage.metadata.
+ * The field `metadata` of a received message.
  */
 export interface RabbitMQMessageMetadata {
 	/**
@@ -187,7 +216,7 @@ export interface RabbitMQMessageMetadata {
 	/**
 	 * Message properties, as they were sent
 	 */
-	properties?: {
+	properties: {
 		contentType?: string;
 		contentEncoding?: string;
 		correlationId?: string;
@@ -205,50 +234,43 @@ export interface RabbitMQMessageMetadata {
 	};
 }
 
+/** A received message. `timestamp` is in milliseconds, and missing when the sender gave none. */
+export interface RabbitMQMessage<TPayload = unknown> extends QueueMessage<RabbitMQMessageMetadata, TPayload> {
+	metadata: RabbitMQMessageMetadata;
+}
+
 /**
- * Type guard to check if metadata is RabbitMQ metadata
+ * Type guard to check if metadata is RabbitMQ metadata, for an adapter that is chosen at run time
  */
 export function isRabbitMQMetadata(metadata: unknown): metadata is RabbitMQMessageMetadata {
 	return (
-		typeof metadata === "object" &&
-		metadata !== null &&
-		"consumerTag" in metadata &&
-		"deliveryTag" in metadata &&
-		"routingKey" in metadata &&
-		"subscriptionPattern" in metadata &&
-		typeof (metadata as RabbitMQMessageMetadata).consumerTag === "string" &&
-		typeof (metadata as RabbitMQMessageMetadata).deliveryTag === "number" &&
-		typeof (metadata as RabbitMQMessageMetadata).routingKey === "string" &&
-		typeof (metadata as RabbitMQMessageMetadata).subscriptionPattern === "string"
+		isObject(metadata) &&
+		typeof metadata.consumerTag === "string" &&
+		typeof metadata.deliveryTag === "number" &&
+		typeof metadata.routingKey === "string" &&
+		typeof metadata.subscriptionPattern === "string" &&
+		isObject(metadata.properties) &&
+		isObject(metadata.properties.headers)
 	);
 }
 
 /**
  * Extract RabbitMQ routing key from message metadata
  */
-export function getRoutingKey(metadata: unknown): string | undefined {
-	if (isRabbitMQMetadata(metadata)) {
-		return metadata.routingKey;
-	}
-	return undefined;
+export function getRoutingKey(metadata: RabbitMQMessageMetadata): string {
+	return metadata.routingKey;
 }
 
 /**
  * Extract RabbitMQ delivery tag from message metadata
  */
-export function getDeliveryTag(metadata: unknown): number | undefined {
-	if (isRabbitMQMetadata(metadata)) {
-		return metadata.deliveryTag;
-	}
-	return undefined;
+export function getDeliveryTag(metadata: RabbitMQMessageMetadata): number {
+	return metadata.deliveryTag;
 }
 
 /**
  * Check if message was redelivered
  */
-export function isRedelivered(metadata: unknown): boolean | undefined {
-	if (isRabbitMQMetadata(metadata)) {
-		return metadata.redelivered;
-	}
-	return undefined;
+export function isRedelivered(metadata: RabbitMQMessageMetadata): boolean {
+	return metadata.redelivered;
 }

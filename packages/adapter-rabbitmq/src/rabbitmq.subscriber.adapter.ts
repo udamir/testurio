@@ -6,13 +6,13 @@
  */
 
 import type { Channel, ChannelModel, ConsumeMessage, Options } from "amqplib";
-import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
+import type { Codec, IMQSubscriberAdapter } from "testurio";
 import { createError, withLimit } from "testurio/internal";
 import { CLOSE_LIMIT, endOf } from "./rabbitmq.connection";
-import { KEY_HEADER, type RabbitMQMessageMetadata } from "./rabbitmq.types";
+import { KEY_HEADER, type RabbitMQMessage, type RabbitMQMessageMetadata } from "./rabbitmq.types";
 
 /** With `autoAck: false` a message is rejected when it returns false or a promise of it */
-type MessageHandler = (topic: string, message: QueueMessage, subscriptions?: readonly string[] | "all") => unknown;
+type MessageHandler = (topic: string, message: RabbitMQMessage, subscriptions?: readonly string[] | "all") => unknown;
 
 /** Lists and tables, such as `x-death`, as JSON */
 function headerText(value: unknown): string {
@@ -29,7 +29,7 @@ const EXCHANGE_HINT = "set exchange in the options of RabbitMQAdapter.";
  * With an exchange the subscriber has a queue of its own, and topics are bound to it via
  * subscribe()/unsubscribe(). Without one a topic is the name of a queue that it consumes.
  */
-export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage> {
+export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQMessage, undefined> {
 	readonly id: string;
 	private _isConnected = false;
 	private channel: Channel | null = null;
@@ -275,7 +275,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<QueueMess
 				},
 			};
 
-			const queueMessage: QueueMessage = {
+			const queueMessage: RabbitMQMessage = {
 				topic,
 				payload: decodedPayload,
 				key,

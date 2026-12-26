@@ -7,7 +7,7 @@
 
 import type { Socket } from "node:net";
 import type { ConnectionOptions } from "node:tls";
-import type { PublishOptions } from "testurio";
+import type { PublishOptions, QueueMessage } from "testurio";
 
 /** How often and how long a request is repeated */
 export interface KafkaRetryOptions {
@@ -143,6 +143,9 @@ export interface KafkaSubscribeParams {
 	fromBeginning?: boolean;
 }
 
+/** Parameters of `subscribe(topic, params)`. The consumer group is the same for all topics of the adapter. */
+export type KafkaTopicParams = Omit<KafkaSubscribeParams, "groupId">;
+
 /**
  * Kafka adapter configuration
  */
@@ -251,8 +254,7 @@ export interface KafkaBatchMessage<TPayload = unknown> extends KafkaPublishOptio
 /**
  * Kafka message metadata
  *
- * Broker-specific metadata returned with received messages.
- * Use this interface to interpret QueueMessage.metadata.
+ * The field `metadata` of a received message.
  */
 export interface KafkaMessageMetadata {
 	/**
@@ -276,8 +278,15 @@ export interface KafkaMessageMetadata {
 	attributes?: number;
 }
 
+/** A received message. The payload `null` is a tombstone. */
+export interface KafkaMessage<TPayload = unknown> extends QueueMessage<KafkaMessageMetadata, TPayload> {
+	/** In milliseconds */
+	timestamp: number;
+	metadata: KafkaMessageMetadata;
+}
+
 /**
- * Type guard to check if metadata is Kafka metadata
+ * Type guard to check if metadata is Kafka metadata, for an adapter that is chosen at run time
  */
 export function isKafkaMetadata(metadata: unknown): metadata is KafkaMessageMetadata {
 	return (
@@ -293,19 +302,13 @@ export function isKafkaMetadata(metadata: unknown): metadata is KafkaMessageMeta
 /**
  * Extract Kafka partition from message metadata
  */
-export function getKafkaPartition(metadata: unknown): number | undefined {
-	if (isKafkaMetadata(metadata)) {
-		return metadata.partition;
-	}
-	return undefined;
+export function getKafkaPartition(metadata: KafkaMessageMetadata): number {
+	return metadata.partition;
 }
 
 /**
  * Extract Kafka offset from message metadata
  */
-export function getKafkaOffset(metadata: unknown): string | undefined {
-	if (isKafkaMetadata(metadata)) {
-		return metadata.offset;
-	}
-	return undefined;
+export function getKafkaOffset(metadata: KafkaMessageMetadata): string {
+	return metadata.offset;
 }

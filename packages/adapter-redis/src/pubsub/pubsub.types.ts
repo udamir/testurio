@@ -7,10 +7,8 @@
 import type { RedisOptions } from "ioredis";
 import type { PublishOptions } from "testurio";
 
-/**
- * Redis Pub/Sub adapter configuration
- */
-export interface RedisPubSubAdapterConfig {
+/** What the config of every address has */
+export interface RedisPubSubSettings<E extends boolean, P extends boolean> {
 	/**
 	 * Redis host. Required, unless `redisOptions` has a `path` or `sentinels`.
 	 */
@@ -52,26 +50,72 @@ export interface RedisPubSubAdapterConfig {
 	 * Support pattern subscriptions (PSUBSCRIBE)
 	 * @default false
 	 */
-	usePatterns?: boolean;
+	usePatterns?: P;
 
 	/**
 	 * Send and read `{ payload, key, headers, timestamp }` instead of the payload alone. Both sides have to
 	 * use it. Needed for keys and headers, which Redis Pub/Sub does not have.
 	 * @default false
 	 */
-	envelope?: boolean;
+	envelope?: E;
 }
 
-/** A message of `publishBatch()`. `key` and `headers` need `envelope: true`. */
+/** Where Redis is: a host, a socket or sentinels */
+export type RedisPubSubAddress =
+	| { host: string }
+	| {
+			redisOptions: RedisOptions &
+				({ host: string } | { path: string } | { sentinels: NonNullable<RedisOptions["sentinels"]> });
+	  };
+
+/**
+ * Redis Pub/Sub adapter configuration
+ *
+ * @template E - The option `envelope`
+ * @template P - The option `usePatterns`
+ */
+export type RedisPubSubAdapterConfig<E extends boolean = boolean, P extends boolean = boolean> = RedisPubSubSettings<
+	E,
+	P
+> &
+	RedisPubSubAddress;
+
+/** Redis Pub/Sub has no keys and headers. They need `envelope: true`. */
+export interface RedisPubSubPublishOptions {
+	key?: undefined;
+	headers?: undefined;
+}
+
+/** An entry of `publishBatch()` */
+export interface RedisPubSubBatchMessage<TPayload = unknown> extends RedisPubSubPublishOptions {
+	payload: TPayload;
+}
+
+/** An entry of `publishBatch()` with `envelope: true` */
 export interface RedisEnvelopeBatchMessage<TPayload = unknown> extends PublishOptions {
 	payload: TPayload;
+}
+
+/** A received message */
+export interface RedisPubSubMessage<TPayload = unknown> {
+	/** The channel */
+	topic: string;
+	payload: TPayload;
+	metadata: RedisPubSubMessageMetadata;
+}
+
+/** A received message with `envelope: true` */
+export interface RedisEnvelopeMessage<TPayload = unknown> extends RedisPubSubMessage<TPayload> {
+	key?: string;
+	headers?: Record<string, string>;
+	/** When it was sent, in milliseconds */
+	timestamp: number;
 }
 
 /**
  * Redis Pub/Sub message metadata
  *
- * Broker-specific metadata returned with received messages.
- * Use this interface to interpret QueueMessage.metadata.
+ * The field `metadata` of a received message.
  */
 export interface RedisPubSubMessageMetadata {
 	/**
@@ -91,7 +135,7 @@ export interface RedisPubSubMessageMetadata {
 }
 
 /**
- * Type guard to check if metadata is Redis Pub/Sub metadata
+ * Type guard to check if metadata is Redis Pub/Sub metadata, for an adapter that is chosen at run time
  */
 export function isRedisPubSubMetadata(metadata: unknown): metadata is RedisPubSubMessageMetadata {
 	return (
@@ -107,29 +151,20 @@ export function isRedisPubSubMetadata(metadata: unknown): metadata is RedisPubSu
 /**
  * Extract channel from Redis message metadata
  */
-export function getChannel(metadata: unknown): string | undefined {
-	if (isRedisPubSubMetadata(metadata)) {
-		return metadata.channel;
-	}
-	return undefined;
+export function getChannel(metadata: RedisPubSubMessageMetadata): string {
+	return metadata.channel;
 }
 
 /**
  * Extract pattern from Redis message metadata
  */
-export function getPattern(metadata: unknown): string | undefined {
-	if (isRedisPubSubMetadata(metadata)) {
-		return metadata.pattern;
-	}
-	return undefined;
+export function getPattern(metadata: RedisPubSubMessageMetadata): string | undefined {
+	return metadata.pattern;
 }
 
 /**
  * Check if message was received via pattern subscription
  */
-export function isPatternSubscription(metadata: unknown): boolean | undefined {
-	if (isRedisPubSubMetadata(metadata)) {
-		return metadata.isPattern;
-	}
-	return undefined;
+export function isPatternSubscription(metadata: RedisPubSubMessageMetadata): boolean {
+	return metadata.isPattern;
 }

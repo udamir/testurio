@@ -31,7 +31,7 @@
  */
 
 // Main adapter
-export { RabbitMQAdapter } from "./rabbitmq.adapter";
+export { RabbitMQAdapter, type RabbitMQAdapterConstructor } from "./rabbitmq.adapter";
 
 // Individual adapters (for advanced use cases)
 export { RabbitMQPublisherAdapter } from "./rabbitmq.publisher.adapter";
@@ -41,11 +41,18 @@ export { RabbitMQSubscriberAdapter } from "./rabbitmq.subscriber.adapter";
 export type {
 	RabbitMQAdapterConfig,
 	RabbitMQBatchMessage,
+	RabbitMQConnectionConfig,
 	RabbitMQDeath,
+	RabbitMQExchangeConfig,
 	RabbitMQHeaders,
 	RabbitMQHeaderValue,
+	RabbitMQMessage,
 	RabbitMQMessageMetadata,
+	RabbitMQMode,
+	RabbitMQPatterns,
 	RabbitMQPublishOptions,
+	RabbitMQQueueConfig,
+	RabbitMQTopicConfig,
 } from "./rabbitmq.types";
 
 // Type guards and utilities

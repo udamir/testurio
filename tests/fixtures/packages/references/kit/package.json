@@ -1,0 +1,8 @@
+{
+	"name": "@shop/kit",
+	"type": "module",
+	"exports": {
+		".": { "types": "./dist/index.d.ts" },
+		"./register": { "types": "./dist/register.d.ts" }
+	}
+}

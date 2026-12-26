@@ -2,15 +2,17 @@
  * Kafka: what a message carries. kafkajs without testurio reads what testurio has sent.
  */
 
-import { KafkaAdapter, type KafkaAdapterConfig, type KafkaMessageMetadata } from "@testurio/adapter-kafka";
+import { KafkaAdapter, type KafkaAdapterConfig } from "@testurio/adapter-kafka";
 import { Kafka, type KafkaMessage, logLevel } from "kafkajs";
 import {
 	type Codec,
+	type DefaultTopics,
 	defaultJsonCodec,
 	Publisher,
 	type PublisherStepBuilder,
 	Subscriber,
 	scenario,
+	type TestCaseBuilder,
 	testCase,
 } from "testurio";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -71,10 +73,10 @@ describe.skipIf(!isKafkaAvailable())("Messages of Kafka", () => {
 	}
 
 	function publish(
-		declare: (pub: PublisherStepBuilder) => void,
+		declare: (pub: PublisherStepBuilder<DefaultTopics, KafkaAdapter>) => void,
 		{ codec, ...config }: Partial<KafkaAdapterConfig> & { codec?: Codec } = {}
 	) {
-		const publisher: Publisher = new Publisher("pub", { adapter: createAdapter(config), codec });
+		const publisher = new Publisher("pub", { adapter: createAdapter(config), codec });
 		return scenario({ name: "s", components: [publisher] }).run(testCase("t", (test) => declare(test.use(publisher))));
 	}
 
@@ -124,11 +126,12 @@ describe.skipIf(!isKafkaAvailable())("Messages of Kafka", () => {
 		const topic = await createTopic();
 		const publisher = new Publisher("pub", { adapter: createAdapter(), schema: { [topic]: user } });
 		const steps = [
-			(pub: PublisherStepBuilder) => pub.publish(topic, null, { key: "1" }),
-			(pub: PublisherStepBuilder) => pub.publishBatch(topic, [{ payload: { name: "Ann" } }, { payload: null }]),
+			(test: TestCaseBuilder) => test.use(publisher).publish(topic, null as never, { key: "1" }),
+			(test: TestCaseBuilder) =>
+				test.use(publisher).publishBatch(topic, [{ payload: { name: "Ann" } }, { payload: null as never }]),
 		];
 		const result = await scenario({ name: "s", components: [publisher] }).run(
-			steps.map((declare, index) => testCase(`t${index}`, (test) => declare(test.use(publisher) as never)))
+			steps.map((declare, index) => testCase(`t${index}`, declare))
 		);
 		expect(result.testCases.map(({ failure }) => failure?.code)).toEqual(["ERR_VALIDATION", "ERR_VALIDATION"]);
 		await publish((pub) => pub.publish(topic, "last"));
@@ -165,10 +168,7 @@ describe.skipIf(!isKafkaAvailable())("Messages of Kafka", () => {
 			testCase("t", (test) => {
 				test.use(publisher).publish(topic, 1, { partition: 2, timestamp });
 				const wait = test.use(subscriber).waitMessage(topic);
-				wait.assert((message) => {
-					const metadata = message.metadata as KafkaMessageMetadata;
-					return seen.push(message.timestamp, metadata.partition) > 0;
-				});
+				wait.assert(({ timestamp, metadata }) => seen.push(timestamp, metadata.partition) > 0);
 			})
 		);
 		expect(result.passed, errorOf(result)).toBe(true);

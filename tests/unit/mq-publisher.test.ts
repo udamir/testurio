@@ -12,8 +12,7 @@ import { Publisher } from "../../packages/core/src/components/publisher";
 import {
 	createFakeMQAdapter,
 	createInMemoryBroker,
-	type FakeBatchMessage,
-	type FakePublishOptions,
+	type FakeMQAdapter,
 	type InMemoryBroker,
 } from "../mocks/fakeMQAdapter";
 
@@ -90,7 +89,7 @@ describe("Publisher", () => {
 	describe("executeStep - publish", () => {
 		it("should publish message to topic", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 			await publisher.start();
 
 			const step: Step = {
@@ -117,7 +116,7 @@ describe("Publisher", () => {
 
 		it("should publish with options (key, headers)", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 			await publisher.start();
 
 			const step: Step = {
@@ -148,7 +147,7 @@ describe("Publisher", () => {
 
 		it("should throw if executeStep called before start", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 
 			const step: Step = {
 				id: "test-step-3",
@@ -167,7 +166,7 @@ describe("Publisher", () => {
 
 		it("should handle publish failure", async () => {
 			const adapter = createFakeMQAdapter(broker, { failOnPublish: true });
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 			await publisher.start();
 
 			const step: Step = {
@@ -191,7 +190,7 @@ describe("Publisher", () => {
 	describe("executeStep - publishBatch", () => {
 		it("should publish multiple messages in batch", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 			await publisher.start();
 
 			const step: Step = {
@@ -223,7 +222,7 @@ describe("Publisher", () => {
 
 		it("should throw if publishBatch called before start", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 
 			const step: Step = {
 				id: "test-step-6",
@@ -268,7 +267,7 @@ describe("Publisher", () => {
 	describe("unknown step type", () => {
 		it("should throw for unknown step type", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+			const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 			await publisher.start();
 
 			const step: Step = {
@@ -291,7 +290,7 @@ describe("Publisher Type Safety", () => {
 	it("should accept any topic in loose mode", async () => {
 		const broker = createInMemoryBroker();
 		const adapter = createFakeMQAdapter(broker);
-		const publisher = new Publisher<DefaultTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+		const publisher = new Publisher<DefaultTopics, FakeMQAdapter>("test-pub", { adapter });
 		await publisher.start();
 
 		// In loose mode, any topic string is valid
@@ -329,7 +328,7 @@ describe("Publisher Type Safety", () => {
 
 		const broker = createInMemoryBroker();
 		const adapter = createFakeMQAdapter(broker);
-		const publisher = new Publisher<OrderTopics, FakePublishOptions, FakeBatchMessage>("test-pub", { adapter });
+		const publisher = new Publisher<OrderTopics, FakeMQAdapter>("test-pub", { adapter });
 		await publisher.start();
 
 		// Type-safe publish - only defined topics accepted

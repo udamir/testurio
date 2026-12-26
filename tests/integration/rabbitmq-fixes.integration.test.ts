@@ -2,7 +2,7 @@
  * RabbitMQ: topics without and with an exchange, acknowledgement, routing, and the end of the process.
  */
 
-import { RabbitMQAdapter, type RabbitMQAdapterConfig } from "@testurio/adapter-rabbitmq";
+import { RabbitMQAdapter, type RabbitMQConnectionConfig } from "@testurio/adapter-rabbitmq";
 import amqplib, { type ChannelModel } from "amqplib";
 import { Publisher, type QueueMessage, Subscriber, scenario, testCase } from "testurio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,8 +25,14 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 	});
 	afterAll(() => broker.close());
 
-	function createPair(config: Partial<RabbitMQAdapterConfig> = {}, options: { schema?: object } = {}) {
-		const adapter = new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl, ...config });
+	function createPair(
+		{ exchange, ...config }: Partial<RabbitMQConnectionConfig> & { exchange?: string } = {},
+		options: { schema?: Record<string, z.ZodType> } = {}
+	) {
+		const url = getRabbitMQConfig().amqpUrl;
+		const adapter: RabbitMQAdapter = exchange
+			? new RabbitMQAdapter({ url, exchange, ...config })
+			: new RabbitMQAdapter({ url, ...config });
 		return [new Publisher("pub", { adapter, ...options }), new Subscriber("sub", { adapter, ...options })] as const;
 	}
 

@@ -2,9 +2,17 @@
  * RabbitMQ: which hooks get a message, for each type of exchange.
  */
 
-import { RabbitMQAdapter, type RabbitMQAdapterConfig, type RabbitMQMessageMetadata } from "@testurio/adapter-rabbitmq";
-import { Publisher, type QueueMessage, Subscriber, type SubscriberStepBuilder, scenario, testCase } from "testurio";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RabbitMQAdapter, type RabbitMQAdapterConfig, type RabbitMQMessage } from "@testurio/adapter-rabbitmq";
+import {
+	type DefaultTopics,
+	type HookMessage,
+	Publisher,
+	Subscriber,
+	type SubscriberStepBuilder,
+	scenario,
+	testCase,
+} from "testurio";
+import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 import { getRabbitMQConfig, isRabbitMQAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
@@ -23,10 +31,10 @@ interface Case {
 	payload?: unknown;
 	schema?: Record<string, z.ZodType>;
 	/** Further steps after the messages */
-	steps?: (sub: SubscriberStepBuilder) => void;
+	steps?: (sub: SubscriberStepBuilder<DefaultTopics, RabbitMQAdapter<ExchangeType>>) => void;
 }
 
-const metadataOf = ({ metadata }: QueueMessage) => metadata as RabbitMQMessageMetadata;
+type RabbitSubscriber = Subscriber<DefaultTopics, RabbitMQAdapter<ExchangeType>>;
 
 describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 	/** Another program at the broker */
@@ -41,13 +49,13 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 	async function deliver({ exchangeType, hooks, subscribe, send, payload = { n: 1 }, schema, steps }: Case) {
 		const exchange = uniq(exchangeType);
 		const adapter = new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl, exchange, exchangeType });
-		const subscriber: Subscriber = new Subscriber("sub", { adapter, autoSubscribe: !subscribe, schema });
+		const subscriber: RabbitSubscriber = new Subscriber("sub", { adapter, autoSubscribe: !subscribe, schema });
 		const probe = new Probe("p");
-		const got: QueueMessage[] = [];
+		const got: RabbitMQMessage[] = [];
 		const byHook: string[] = [];
 		let handled = 0;
 		// Everybody gets the last message, whatever the test case has subscribed to
-		const isLast = (message: QueueMessage) => message.headers?.last === "true";
+		const isLast = (message: RabbitMQMessage) => message.headers?.last === "true";
 		const ignoresKeys = exchangeType === "fanout" || exchangeType === "headers";
 		const lastName = ignoresKeys ? hooks[0] : "last";
 		const body = Buffer.from(JSON.stringify(payload));
@@ -93,7 +101,7 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 		expect(byHook).toEqual(["#: orders.created", "orders.*: orders.created", "orders.created: orders.created"]);
 		for (const message of got) {
 			expect(message.payload).toEqual({ n: 1 });
-			expect(metadataOf(message)).toMatchObject({ routingKey: "orders.created", subscriptionPattern: hooks[0] });
+			expect(message.metadata).toMatchObject({ routingKey: "orders.created", subscriptionPattern: hooks[0] });
 		}
 	});
 
@@ -135,6 +143,37 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 		expect(got.map(({ topic }) => topic).toSorted()).toEqual(topics);
 	});
 
+	it("T-20: the topics of a pattern are those that its type says", async () => {
+		interface Shop {
+			"shop.eu.orders.created": 1;
+			"shop.us.orders.created": 2;
+			"shop.us.orders": 3;
+			orders: 4;
+		}
+		const created = ["shop.eu.orders.created", "shop.us.orders.created"] as const;
+		const expected = {
+			"shop.*.orders.created": created,
+			"shop.#": ["shop.eu.orders.created", "shop.us.orders", "shop.us.orders.created"],
+			"#.created": created,
+			"shop.#.orders": ["shop.us.orders"],
+			"shop.us.orders.#": ["shop.us.orders", "shop.us.orders.created"],
+			"orders.#": ["orders"],
+			"#.orders.#": ["orders", "shop.eu.orders.created", "shop.us.orders", "shop.us.orders.created"],
+			"*.*.orders": ["shop.us.orders"],
+			"*": ["orders"],
+			"#": ["orders", "shop.eu.orders.created", "shop.us.orders", "shop.us.orders.created"],
+		} as const;
+		type Expected = { [P in keyof typeof expected]: (typeof expected)[P][number] };
+		type Types = { [P in keyof typeof expected]: HookMessage<Shop, RabbitMQAdapter<"topic">, P>["topic"] };
+		expectTypeOf<Types>().toEqualTypeOf<Expected>();
+
+		const send = [...expected["#"]];
+		for (const [pattern, topics] of Object.entries(expected)) {
+			const { got, error } = await deliver({ exchangeType: "topic", hooks: [pattern], subscribe: [pattern], send });
+			expect([pattern, got.map(({ topic }) => topic).toSorted(), error]).toEqual([pattern, topics, ""]);
+		}
+	});
+
 	it.each(["fanout", "headers"] as const)("T-03: every hook gets every message of a %s exchange", async (type) => {
 		const { got, byHook, error } = await deliver({
 			exchangeType: type,
@@ -143,7 +182,7 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 		});
 		expect(error).toBe("");
 		expect(byHook).toEqual(["created: ", "created: shipped", "orders.*: ", "orders.*: shipped"]);
-		expect(got.map((message) => metadataOf(message).subscriptionPattern).toSorted()).toEqual([
+		expect(got.map((message) => message.metadata.subscriptionPattern).toSorted()).toEqual([
 			"",
 			"",
 			"shipped",
@@ -236,7 +275,7 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 		const queue = await system.queue({ deadLetterExchange: exchange, messageTtl: 1 });
 		const subscriber = new Subscriber("sub", { adapter: new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl }) });
 		system.channel.sendToQueue(queue, Buffer.from("1"));
-		const seen: QueueMessage[] = [];
+		const seen: RabbitMQMessage[] = [];
 		const result = await scenario({ name: "s", components: [subscriber] }).run(
 			testCase("t", (test) => {
 				const wait = test.use(subscriber).waitMessage(dead);
@@ -246,6 +285,6 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 		await system.channel.deleteExchange(exchange);
 		expect(errorOf(result)).toBe("");
 		expect(seen[0].topic).toBe(dead);
-		expect(metadataOf(seen[0]).routingKey).toBe(queue);
+		expect(seen[0].metadata.routingKey).toBe(queue);
 	});
 });

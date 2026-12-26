@@ -13,6 +13,7 @@ import {
 	createFakeMQAdapter,
 	createInMemoryBroker,
 	type FakeMessage,
+	type FakeMQAdapter,
 	type InMemoryBroker,
 } from "../mocks/fakeMQAdapter";
 
@@ -108,7 +109,7 @@ describe("Subscriber", () => {
 	describe("executeStep - waitMessage", () => {
 		it("should receive message on subscribed topic", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -145,7 +146,7 @@ describe("Subscriber", () => {
 
 		it("should timeout if no message received", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -171,7 +172,7 @@ describe("Subscriber", () => {
 
 		it("should use buffered message if already received", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -212,7 +213,7 @@ describe("Subscriber", () => {
 
 		it("should match message with custom matcher", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -259,7 +260,7 @@ describe("Subscriber", () => {
 	describe("executeStep - onMessage", () => {
 		it("should execute onMessage step (hook mode, no-op)", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -287,7 +288,7 @@ describe("Subscriber", () => {
 	describe("hooks with handlers", () => {
 		it("should execute assert handler on matching message", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -331,7 +332,7 @@ describe("Subscriber", () => {
 
 		it("should track error when assert fails", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -377,7 +378,7 @@ describe("Subscriber", () => {
 
 		it("should execute drop handler and stop processing", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -425,7 +426,7 @@ describe("Subscriber", () => {
 
 		it("should execute transform handler and modify result", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -481,7 +482,7 @@ describe("Subscriber", () => {
 	describe("multiple topics", () => {
 		it("should wait for message from any of multiple topics", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -517,7 +518,7 @@ describe("Subscriber", () => {
 	describe("hook cleanup", () => {
 		it("should clear hooks on stop", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -557,7 +558,7 @@ describe("Subscriber", () => {
 
 		it("should remove non-persistent hooks after step completes", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 			await subscriber.start();
 
@@ -623,7 +624,7 @@ describe("Subscriber", () => {
 	describe("unknown step type", () => {
 		it("should throw for unknown step type", async () => {
 			const adapter = createFakeMQAdapter(broker);
-			const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+			const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 			await subscriber.start();
 
 			const step: Step = {
@@ -647,7 +648,7 @@ describe("Subscriber Type Safety", () => {
 	it("should accept any topic in loose mode", async () => {
 		const broker = createInMemoryBroker();
 		const adapter = createFakeMQAdapter(broker);
-		const subscriber = new Subscriber<DefaultTopics, FakeMessage>("test-sub", { adapter });
+		const subscriber = new Subscriber<DefaultTopics, FakeMQAdapter>("test-sub", { adapter });
 
 		await subscriber.start();
 
@@ -686,7 +687,7 @@ describe("Subscriber Type Safety", () => {
 
 		const broker = createInMemoryBroker();
 		const adapter = createFakeMQAdapter(broker);
-		const subscriber = new Subscriber<OrderTopics, FakeMessage>("test-sub", { adapter });
+		const subscriber = new Subscriber<OrderTopics, FakeMQAdapter>("test-sub", { adapter });
 
 		await subscriber.start();
 

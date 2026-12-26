@@ -61,9 +61,8 @@ export interface JsonCodecOptions {
  * JSON codec for text-based data serialization.
  *
  * This is the default codec used by protocols and MQ adapters
- * when no custom codec is specified.
- *
- * @template D - Data type being encoded/decoded (defaults to unknown)
+ * when no custom codec is specified. What it decodes has the type `unknown`: the bytes may come from
+ * another program. Check the result, for example with a schema.
  *
  * @example Basic usage
  * ```typescript
@@ -83,14 +82,6 @@ export interface JsonCodecOptions {
  *   }
  * });
  * ```
- *
- * @example Typed codec
- * ```typescript
- * interface Order { orderId: string; amount: number; }
- * const orderCodec = new JsonCodec<Order>();
- * const order = orderCodec.decode('{"orderId":"123","amount":100}');
- * // order is typed as Order
- * ```
  */
 export class JsonCodec implements Codec<string> {
 	readonly name = "json";
@@ -109,10 +100,9 @@ export class JsonCodec implements Codec<string> {
 	/**
 	 * Encode data to JSON string.
 	 *
-	 * The optional dispatch `_key` is accepted to satisfy the widened
-	 * `Codec.encode` signature; JsonCodec does not dispatch on it.
+	 * The dispatch key belongs to `Codec.encode`. JsonCodec does not use it.
 	 */
-	encode<D>(data: D, _key?: string): string {
+	encode(data: unknown, _key?: string): string {
 		try {
 			return JSON.stringify(data, this.replacer, this.space);
 		} catch (error) {
@@ -128,13 +118,12 @@ export class JsonCodec implements Codec<string> {
 	 * pass raw transport bytes directly without any text/binary dispatch logic
 	 * leaking into the adapter layer.
 	 *
-	 * The optional dispatch `_key` is accepted to satisfy the widened
-	 * `Codec.decode` signature; JsonCodec does not dispatch on it.
+	 * The dispatch key belongs to `Codec.decode`. JsonCodec does not use it.
 	 */
-	decode<D>(wire: string | Uint8Array, _key?: string): D {
+	decode(wire: string | Uint8Array, _key?: string): unknown {
 		const text = typeof wire === "string" ? wire : Buffer.from(wire).toString("utf8");
 		try {
-			return JSON.parse(text, this.reviver) as D;
+			return JSON.parse(text, this.reviver);
 		} catch (error) {
 			// If already a CodecError, rethrow
 			if (error instanceof CodecError) {

@@ -6,6 +6,7 @@
  */
 
 import type { Codec } from "../../codecs";
+import type { MQPatterns } from "./mq.patterns.types";
 
 /**
  * Main MQ adapter factory.
@@ -18,9 +19,18 @@ import type { Codec } from "../../codecs";
  */
 export interface IMQAdapter<TMessage = unknown, TOptions = unknown, TBatchMessage = unknown, P = unknown> {
 	/**
-	 * Adapter type identifier (e.g., "kafka", "rabbitmq", "nats")
+	 * Adapter type identifier (e.g., "kafka", "rabbitmq", "nats"). An adapter in `MQAdapters` declares a
+	 * literal, `readonly type = "nats"`.
 	 */
 	readonly type: string;
+
+	/**
+	 * How the adapter reads the names of a subscription. Without it a name is only a name, as with `"none"`.
+	 *
+	 * Only the compiler reads it: a class declares it and sets no value,
+	 * `declare readonly patterns?: "glob"`.
+	 */
+	readonly patterns?: MQPatterns;
 
 	/**
 	 * Create a publisher adapter.

@@ -7,7 +7,15 @@
 
 import { createError } from "../../errors/create-error";
 import { BaseStepBuilder } from "../base/step-builder";
-import type { DefaultTopics, MessageOf, Payload, QueueMessage, Topic, Topics } from "../mq.base";
+import type {
+	DefaultTopics,
+	HookMessage,
+	HookName,
+	IMQAdapter,
+	SubscribeParamsOf,
+	Topics,
+	UnknownSubscriberAdapter,
+} from "../mq.base";
 import { SubscriberSubscribeStepBuilder } from "./subscriber.action-step-builder";
 import { SubscriberHookBuilder } from "./subscriber.hook-builder";
 
@@ -22,14 +30,15 @@ import { SubscriberHookBuilder } from "./subscriber.hook-builder";
  * - Allows strict typing with specific topic keys
  *
  * @template T - Topics type for topic validation
- * @template TMessage - Adapter-specific message type
- * @template P - Adapter-specific subscribe-time params (e.g. KafkaSubscribeParams)
+ * @template A - The adapter
  */
 export class SubscriberStepBuilder<
 	T extends Topics<T> = DefaultTopics,
-	TMessage = QueueMessage,
-	P = unknown,
+	A extends IMQAdapter = UnknownSubscriberAdapter,
 > extends BaseStepBuilder {
+	/** For the compiler only: a Subscriber of other topics or of another adapter has another type */
+	protected declare readonly _types?: { topics: T; adapter: A };
+
 	/**
 	 * Handle incoming message. Every hook that matches gets it, and a wait step as well.
 	 *
@@ -38,10 +47,10 @@ export class SubscriberStepBuilder<
 	 * @param topic - Topic name to match
 	 * @param options - Optional matcher function to filter messages
 	 */
-	onMessage<K extends Topic<T>>(
-		topic: K,
-		options?: { matcher?: (message: MessageOf<TMessage, Payload<T, K>>) => boolean }
-	): SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>> {
+	onMessage<const K extends string>(
+		topic: HookName<T, A, K>,
+		options?: { matcher?: (message: HookMessage<T, A, K>) => boolean }
+	): SubscriberHookBuilder<HookMessage<T, A, K>> {
 		const check = this.argumentsOf("onMessage");
 		check.name("topic", topic);
 		this.requireTestCase("onMessage", [topic]);
@@ -59,7 +68,7 @@ export class SubscriberStepBuilder<
 				handlers: [],
 				mode: "hook",
 			},
-			SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>>
+			SubscriberHookBuilder<HookMessage<T, A, K>>
 		);
 	}
 
@@ -72,12 +81,12 @@ export class SubscriberStepBuilder<
 	 * @param topic - Topic name to match
 	 * @param options - Optional matcher function
 	 */
-	waitMessage<K extends Topic<T>>(
-		topic: K,
+	waitMessage<const K extends string>(
+		topic: HookName<T, A, K>,
 		options?: {
-			matcher?: (message: MessageOf<TMessage, Payload<T, K>>) => boolean;
+			matcher?: (message: HookMessage<T, A, K>) => boolean;
 		}
-	): SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>> {
+	): SubscriberHookBuilder<HookMessage<T, A, K>> {
 		const check = this.argumentsOf("waitMessage");
 		check.name("topic", topic);
 		this.requireTestCase("waitMessage", [topic]);
@@ -95,7 +104,7 @@ export class SubscriberStepBuilder<
 				handlers: [],
 				mode: "wait",
 			},
-			SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>>
+			SubscriberHookBuilder<HookMessage<T, A, K>>
 		);
 	}
 
@@ -105,12 +114,12 @@ export class SubscriberStepBuilder<
 	 * @param topics - Array of topic names
 	 * @param options - Optional matcher function
 	 */
-	waitMessageFrom<K extends Topic<T>>(
-		topics: K[],
+	waitMessageFrom<const K extends string>(
+		topics: readonly HookName<T, A, K>[],
 		options?: {
-			matcher?: (message: MessageOf<TMessage, Payload<T, K>>) => boolean;
+			matcher?: (message: HookMessage<T, A, K>) => boolean;
 		}
-	): SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>> {
+	): SubscriberHookBuilder<HookMessage<T, A, K>> {
 		const check = this.argumentsOf("waitMessageFrom");
 		check.names("topics", topics);
 		this.requireTestCase("waitMessageFrom", topics);
@@ -129,7 +138,7 @@ export class SubscriberStepBuilder<
 				handlers: [],
 				mode: "wait",
 			},
-			SubscriberHookBuilder<MessageOf<TMessage, Payload<T, K>>>
+			SubscriberHookBuilder<HookMessage<T, A, K>>
 		);
 	}
 
@@ -144,7 +153,10 @@ export class SubscriberStepBuilder<
 	 * @param topic - Single topic, array of topics, or none for all
 	 * @param params - Optional per-call subscribe-level overrides (adapter-specific)
 	 */
-	subscribe<K extends Topic<T>>(topic?: K | K[], params?: Partial<P>): SubscriberSubscribeStepBuilder {
+	subscribe<const K extends string>(
+		topic?: HookName<T, A, K> | readonly HookName<T, A, K>[],
+		params?: Partial<SubscribeParamsOf<A>>
+	): SubscriberSubscribeStepBuilder {
 		const topics = this.topicsOf("subscribe", topic);
 		return this.registerStep(
 			{
@@ -171,7 +183,9 @@ export class SubscriberStepBuilder<
 	 *
 	 * @param topic - Single topic, array of topics, or none for all
 	 */
-	unsubscribe<K extends Topic<T>>(topic?: K | K[]): SubscriberSubscribeStepBuilder {
+	unsubscribe<const K extends string>(
+		topic?: HookName<T, A, K> | readonly HookName<T, A, K>[]
+	): SubscriberSubscribeStepBuilder {
 		const topics = this.topicsOf("unsubscribe", topic);
 		return this.registerStep(
 			{
@@ -189,7 +203,7 @@ export class SubscriberStepBuilder<
 	}
 
 	/** None for the call without an argument */
-	private topicsOf(method: string, topic: string | string[] | undefined): string[] {
+	private topicsOf(method: string, topic: string | readonly string[] | undefined): string[] {
 		const check = this.argumentsOf(method);
 		if (Array.isArray(topic)) check.names("topic", topic);
 		else if (topic !== undefined) check.name("topic", topic);

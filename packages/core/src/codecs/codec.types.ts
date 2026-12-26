@@ -18,7 +18,6 @@ export type WireFormat = "text" | "binary";
  * Works with any data type - protocol messages, MQ payloads, etc.
  *
  * @template W - Wire format type (string for text, Uint8Array for binary)
- * @template D - Data type being encoded/decoded (defaults to unknown)
  *
  * @example Text codec (JSON)
  * ```typescript
@@ -37,16 +36,6 @@ export type WireFormat = "text" | "binary";
  *   wireFormat: "binary",
  *   encode: (data) => msgpack.encode(data),
  *   decode: (wire) => msgpack.decode(wire),
- * };
- * ```
- *
- * @example Typed codec for specific data
- * ```typescript
- * const orderCodec: Codec<string, Order> = {
- *   name: "json",
- *   wireFormat: "text",
- *   encode: (order) => JSON.stringify(order),
- *   decode: (wire) => JSON.parse(wire) as Order,
  * };
  * ```
  */
@@ -82,7 +71,7 @@ export interface Codec<W extends string | Uint8Array = string | Uint8Array> {
 	 * @returns Encoded data (string or Uint8Array) or Promise thereof
 	 * @throws CodecError if encoding fails
 	 */
-	encode<D = unknown>(data: D, key?: string): W | Promise<W>;
+	encode(data: unknown, key?: string): W | Promise<W>;
 
 	/**
 	 * Decode wire form into application data.
@@ -91,12 +80,14 @@ export interface Codec<W extends string | Uint8Array = string | Uint8Array> {
 	 * `wireFormat`. Adapters pass raw transport bytes; the codec is responsible
 	 * for any normalization (e.g. UTF-8 decoding a `Uint8Array` for a text codec).
 	 *
+	 * The result has no type, because the bytes may come from another program. A schema gives it one.
+	 *
 	 * @param wire - The wire format data to decode (string or bytes)
 	 * @param key  - Optional dispatch key (see `encode`).
 	 * @returns Decoded data or Promise thereof
 	 * @throws CodecError if decoding fails
 	 */
-	decode<D = unknown>(wire: string | Uint8Array, key?: string): D | Promise<D>;
+	decode(wire: string | Uint8Array, key?: string): unknown;
 }
 
 export { CodecError, type CodecOperation } from "../errors/testurio-error";

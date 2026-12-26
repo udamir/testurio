@@ -2,9 +2,9 @@
  * Redis Pub/Sub with patterns: which hooks get a message, and by which name.
  */
 
-import { RedisAdapter, RedisPubSubAdapter, type RedisPubSubMessageMetadata } from "@testurio/adapter-redis";
-import { Publisher, type QueueMessage, Subscriber, type SubscriberStepBuilder, scenario, testCase } from "testurio";
-import { describe, expect, it } from "vitest";
+import { RedisAdapter, RedisPubSubAdapter, type RedisPubSubMessage } from "@testurio/adapter-redis";
+import { type HookMessage, Publisher, Subscriber, type SubscriberStepBuilder, scenario, testCase } from "testurio";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { getRedisConfig, isRedisAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
@@ -16,19 +16,21 @@ interface Case {
 	/** Names below a prefix of the test */
 	hooks: string[];
 	subscribe?: string[];
+	/** Channels of the messages */
+	send?: string[];
 	steps?: (sub: SubscriberStepBuilder, prefix: string) => void;
 }
 
 describe.skipIf(!isRedisAvailable())("Topics of Redis Pub/Sub", () => {
-	/** Publishes `orders.created` to a test case with a hook for each name. Returns what the hooks got. */
-	async function deliver({ hooks, subscribe, steps }: Case) {
+	/** Publishes to a test case with a hook for each name. Returns what the hooks got. */
+	async function deliver({ hooks, subscribe, send = ["orders.created"], steps }: Case) {
 		const { host, port } = getRedisConfig();
 		const adapter = new RedisPubSubAdapter({ host, port, usePatterns: true });
 		const publisher = new Publisher("pub", { adapter });
-		const subscriber: Subscriber = new Subscriber("sub", { adapter, autoSubscribe: !subscribe });
+		const subscriber = new Subscriber("sub", { adapter, autoSubscribe: !subscribe });
 		const probe = new Probe("p");
 		const prefix = uniq("t");
-		const got: { hook: string; message: QueueMessage }[] = [];
+		const got: { hook: string; message: RedisPubSubMessage }[] = [];
 		let isDone = false;
 		const result = await scenario({ name: "s", components: [publisher, subscriber, probe] }).run(
 			testCase("t", (test) => {
@@ -41,14 +43,14 @@ describe.skipIf(!isRedisAvailable())("Topics of Redis Pub/Sub", () => {
 					return true;
 				});
 				if (subscribe) sub.subscribe([...subscribe.map((name) => `${prefix}.${name}`), `${prefix}-last`]);
-				test.use(publisher).publish(`${prefix}.orders.created`, { n: 1 });
+				for (const channel of send) test.use(publisher).publish(`${prefix}.${channel}`, { n: 1 });
 				steps?.(sub, prefix);
 				test.use(publisher).publish(`${prefix}-last`, {});
 				test.use(probe).run("wait for the last one", () => expect.poll(() => isDone).toBe(true));
 			})
 		);
 		const topics = new Set(got.map(({ message }) => message.topic.slice(prefix.length + 1)));
-		const patterns = got.map(({ message }) => (message.metadata as RedisPubSubMessageMetadata).pattern);
+		const patterns = got.map(({ message }) => message.metadata.pattern);
 		return {
 			byHook: got.map(({ hook }) => hook).toSorted(),
 			topics: [...topics],
@@ -98,6 +100,28 @@ describe.skipIf(!isRedisAvailable())("Topics of Redis Pub/Sub", () => {
 			},
 		});
 		expect(error).toBe("");
+	});
+
+	it("T-20: the channels of a pattern are those that its type says", async () => {
+		interface Channels {
+			"events:user:1": 1;
+			"events:order:2": 2;
+			other: 3;
+		}
+		const expected = {
+			"events:*": ["events:order:2", "events:user:1"],
+			"events:*:2": ["events:order:2"],
+			"events:user:?": ["events:user:1"],
+			"*": ["events:order:2", "events:user:1", "other"],
+		} as const;
+		type Expected = { [P in keyof typeof expected]: (typeof expected)[P][number] };
+		type Types = { [P in keyof typeof expected]: HookMessage<Channels, RedisPubSubAdapter<false, true>, P>["topic"] };
+		expectTypeOf<Types>().toEqualTypeOf<Expected>();
+
+		for (const [pattern, topics] of Object.entries(expected)) {
+			const result = await deliver({ hooks: [pattern], send: ["events:user:1", "events:order:2", "other"] });
+			expect([pattern, result.topics.toSorted(), result.error]).toEqual([pattern, topics, ""]);
+		}
 	});
 
 	it("after a reconnect a message for a pattern comes once, with the same names", async () => {

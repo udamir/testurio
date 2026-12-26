@@ -5,7 +5,15 @@
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type IMQAdapter, Publisher, Subscriber, scenario, type TestCaseBuilder, testCase } from "testurio";
+import {
+	type DefaultTopics,
+	type IMQAdapter,
+	Publisher,
+	Subscriber,
+	scenario,
+	type TestCaseBuilder,
+	testCase,
+} from "testurio";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { modulesOf, ROOT_DIR } from "../docs/snippets";
@@ -358,11 +366,11 @@ async function waitFor(options: {
 	delivers?: Delivers;
 	autoSubscribe?: boolean;
 	schema?: Schema;
-	run: (test: TestCaseBuilder, sub: Subscriber, send: Send, adapter: PatternQueue) => void;
+	run: (test: TestCaseBuilder, sub: Subscriber<DefaultTopics, PatternQueue>, send: Send, adapter: PatternQueue) => void;
 }) {
 	const adapter = new PatternQueue(options.delivers ?? "topic");
 	const { autoSubscribe, schema } = options;
-	const subscriber: Subscriber = new Subscriber("sub", { adapter, autoSubscribe, schema });
+	const subscriber: Subscriber<DefaultTopics, PatternQueue> = new Subscriber("sub", { adapter, autoSubscribe, schema });
 	const probe = new Probe("p");
 	const started = performance.now();
 	const result = await scenario({ name: "s", components: [subscriber, probe] }).run(

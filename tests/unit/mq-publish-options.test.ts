@@ -9,10 +9,12 @@ import type { Redis } from "ioredis";
 import type { Message, Producer } from "kafkajs";
 import {
 	type Codec,
+	type DefaultTopics,
 	defaultJsonCodec,
 	type IMQAdapter,
 	type IMQPublisherAdapter,
 	Publisher,
+	type QueueMessage,
 	scenario,
 	type TesturioError,
 	testCase,
@@ -23,6 +25,9 @@ import { KafkaPublisherAdapter } from "../../packages/adapter-kafka/src/kafka.pu
 import { errorOf } from "../helpers/clean-end";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
+/** Takes everything, like the compiler of a project in JavaScript */
+type LooseAdapter = IMQAdapter<QueueMessage, Record<string, unknown>, Record<string, unknown>>;
+type LoosePublisher = Publisher<DefaultTopics, LooseAdapter>;
 type Create = (codec: Codec, sent: unknown[]) => Promise<IMQPublisherAdapter<never, never>>;
 
 async function createKafka(codec: Codec, sent: unknown[], partitions = [0, 1, 2]) {
@@ -71,8 +76,7 @@ function createRedis(envelope: boolean): Create {
 	};
 }
 
-/** Runs steps of a Publisher that knows no types of its adapter, as in JavaScript */
-async function run(create: Create, declare: (pub: ReturnType<Publisher["createStepBuilder"]>) => void) {
+async function run(create: Create, declare: (pub: ReturnType<LoosePublisher["createStepBuilder"]>) => void) {
 	const sent: unknown[] = [];
 	const encode = vi.fn((data: unknown, key?: string) => defaultJsonCodec.encode(data, key));
 	const codec: Codec = {
@@ -86,8 +90,8 @@ async function run(create: Create, declare: (pub: ReturnType<Publisher["createSt
 		createPublisher: (codec: Codec) => create(codec, sent),
 		createSubscriber: () => Promise.reject(new Error("not used")),
 		dispose: async () => {},
-	} as IMQAdapter;
-	const publisher: Publisher = new Publisher("pub", { adapter, codec });
+	} as LooseAdapter;
+	const publisher: LoosePublisher = new Publisher("pub", { adapter, codec });
 	const result = await scenario({ name: "s", components: [publisher] }).run(
 		testCase("t", (test) => declare(test.use(publisher)))
 	);
@@ -167,14 +171,16 @@ describe.each(ADAPTERS)("Options for %s", (name, create, known) => {
 			[5, `"messages[1]" for publishBatch() of ${name}: expected an object, received 5`],
 		];
 		for (const [entry, message] of entries) {
-			const { sent, error } = await run(create, (pub) => pub.publishBatch("orders", () => [{ payload: 1 }, entry]));
+			const { sent, error } = await run(create, (pub) =>
+				pub.publishBatch("orders", () => [{ payload: 1 }, entry as never])
+			);
 			expect(error).toContain(`Invalid option ${message}`);
 			expect(sent).toEqual([]);
 		}
 	});
 
 	it("T-12: options that are no object", async () => {
-		const { error, sent } = await run(create, (pub) => pub.publish("orders", 1, "ORD-1"));
+		const { error, sent } = await run(create, (pub) => pub.publish("orders", 1, "ORD-1" as never));
 		expect(error).toContain(`Invalid option "options" for publish() of ${name}: expected an object, received "ORD-1"`);
 		expect(sent).toEqual([]);
 	});
@@ -217,7 +223,7 @@ describe("Options as a function", () => {
 	});
 
 	it("T-12: returns no options", async () => {
-		const { sent, error } = await run(createKafka, (pub) => pub.publish("orders", 1, () => undefined));
+		const { sent, error } = await run(createKafka, (pub) => pub.publish("orders", 1, () => undefined as never));
 		expect(error).toBe("");
 		expect(sent).toHaveLength(1);
 	});

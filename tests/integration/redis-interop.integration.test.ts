@@ -4,7 +4,15 @@
 
 import { RedisPubSubAdapter } from "@testurio/adapter-redis";
 import Redis from "ioredis";
-import { Publisher, type QueueMessage, Subscriber, scenario, type TestCaseBuilder, testCase } from "testurio";
+import {
+	type DefaultTopics,
+	Publisher,
+	type QueueMessage,
+	Subscriber,
+	scenario,
+	type TestCaseBuilder,
+	testCase,
+} from "testurio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getRedisConfig, isRedisAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
@@ -30,14 +38,20 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 	});
 
 	/** A test case with a publisher and a subscriber for one channel */
-	async function run(
-		declare: (test: TestCaseBuilder, pub: Publisher, sub: Subscriber, channel: string, probe: Probe) => void,
-		envelope?: boolean
+	async function run<E extends boolean = false>(
+		declare: (
+			test: TestCaseBuilder,
+			pub: Publisher<DefaultTopics, RedisPubSubAdapter<E>>,
+			sub: Subscriber<DefaultTopics, RedisPubSubAdapter<E>>,
+			channel: string,
+			probe: Probe
+		) => void,
+		envelope?: E
 	) {
 		const { host, port } = getRedisConfig();
 		const adapter = new RedisPubSubAdapter({ host, port, envelope });
-		const publisher: Publisher = new Publisher("pub", { adapter });
-		const subscriber: Subscriber = new Subscriber("sub", { adapter });
+		const publisher = new Publisher<DefaultTopics, RedisPubSubAdapter<E>>("pub", { adapter });
+		const subscriber = new Subscriber<DefaultTopics, RedisPubSubAdapter<E>>("sub", { adapter });
 		const probe = new Probe("p");
 		const channel = uniq("interop");
 		const result = await scenario({ name: "s", components: [publisher, subscriber, probe] }).run(
@@ -106,11 +120,28 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 		expect(JSON.parse(sent()[0])).toEqual({ payload: { n: 1 }, ...options, timestamp: seen[0].timestamp });
 	});
 
+	it("T-09: with envelope: true the time is a number, also from a codec that reads large numbers as text", async () => {
+		const { error } = await run((test, _pub, sub, channel, probe) => {
+			test
+				.use(probe)
+				.run("another program sends", () => system.publish(channel, '{"payload":1,"timestamp":"1798277297000"}'));
+			test
+				.use(sub)
+				.waitMessage(channel)
+				.assert(({ timestamp }) => timestamp === 1_798_277_297_000);
+		}, true);
+		expect(error).toBe("");
+	});
+
 	it.each([
 		["an object", '{"orderId":"7"}'],
 		["null", "null"],
 		["a list", '["payload"]'],
 		["a text", '"payload"'],
+		["a payload without a time", '{"payload":1}'],
+		["a time that is none", '{"payload":1,"timestamp":"now"}'],
+		["a key that is no text", '{"payload":1,"key":5,"timestamp":1}'],
+		["a header that is no text", '{"payload":1,"headers":{"a":1},"timestamp":1}'],
 	])("T-09: with envelope: true %s of another program is an error of the message", async (_, text) => {
 		const { error, result } = await run((test, _pub, sub, channel, probe) => {
 			test.use(sub).onMessage(channel);
@@ -130,12 +161,12 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 		const text = (path: string, method: string) =>
 			`Invalid option "${path}" for ${method}() of RedisPubSubAdapter: expected nothing, because Redis Pub/Sub has no keys and headers, received ${value}.\n  Fix: remove it, or set envelope: true when a Subscriber of testurio reads the message.`;
 
-		const single = await run((test, pub, _, channel) => test.use(pub).publish(channel, 1, options));
+		const single = await run((test, pub, _, channel) => test.use(pub).publish(channel, 1, options as never));
 		expect(single.failure?.code).toBe("ERR_INVALID_OPTION");
 		expect(single.error).toContain(text(name, "publish"));
 
 		const batch = await run((test, pub, _, channel) =>
-			test.use(pub).publishBatch(channel, [{ payload: 1 }, { payload: 2, ...options }])
+			test.use(pub).publishBatch(channel, [{ payload: 1 }, { payload: 2, ...(options as object) }])
 		);
 		expect(batch.error).toContain(text(`messages[1].${name}`, "publishBatch"));
 		expect([...single.sent(), ...batch.sent()]).toEqual([]);
@@ -157,8 +188,9 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 			test
 				.use(sub)
 				.waitMessage(channel)
-				.assert(({ payload, timestamp }) => {
-					expect({ payload, timestamp }).toEqual({ payload: old, timestamp: undefined });
+				.assert((message) => {
+					const metadata = { channel: message.topic, pattern: undefined, isPattern: false };
+					expect(message).toEqual({ topic: message.topic, payload: old, metadata });
 					return true;
 				});
 		});

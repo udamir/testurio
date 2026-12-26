@@ -4,15 +4,15 @@
 
 import {
 	RabbitMQAdapter,
-	type RabbitMQAdapterConfig,
-	type RabbitMQMessageMetadata,
+	type RabbitMQMessage,
 	type RabbitMQPublishOptions,
+	type RabbitMQQueueConfig,
 } from "@testurio/adapter-rabbitmq";
 import type { ConsumeMessage } from "amqplib";
 import {
+	type DefaultTopics,
 	Publisher,
 	type PublisherStepBuilder,
-	type QueueMessage,
 	Subscriber,
 	type SubscriberStepBuilder,
 	scenario,
@@ -24,6 +24,8 @@ import { getRabbitMQConfig, isRabbitMQAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
 import { type QueueName, RabbitClient } from "../helpers/rabbit-client";
+
+type QueueAdapter = RabbitMQAdapter<"queue">;
 
 interface Topics {
 	[queue: QueueName]: { n: number };
@@ -38,13 +40,13 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 	});
 	afterAll(() => system.close());
 
-	const createAdapter = (config: Partial<RabbitMQAdapterConfig> = {}) =>
+	const createAdapter = (config: Partial<RabbitMQQueueConfig> = {}) =>
 		new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl, ...config });
 
 	describe("with autoAck: false", () => {
 		/** The messages 1 to 3 for a Subscriber. Returns what is left in its queue and in the dead letter queue. */
 		async function consume(
-			declare: (sub: SubscriberStepBuilder<Topics, QueueMessage>, queue: QueueName, seen: (n: number) => void) => void,
+			declare: (sub: SubscriberStepBuilder<Topics, QueueAdapter>, queue: QueueName, seen: (n: number) => void) => void,
 			schema?: z.ZodType<{ n: number }>
 		) {
 			const { queue, dead } = await system.queueWithDeadLetters();
@@ -128,12 +130,14 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 
 	/** Runs the steps of a Publisher and a Subscriber of one adapter */
 	async function run(
-		declare: (pub: PublisherStepBuilder, sub: SubscriberStepBuilder) => void,
-		config: Partial<RabbitMQAdapterConfig> = {}
+		declare: (
+			pub: PublisherStepBuilder<DefaultTopics, QueueAdapter>,
+			sub: SubscriberStepBuilder<DefaultTopics, QueueAdapter>
+		) => void
 	) {
-		const adapter = createAdapter(config);
-		const publisher: Publisher = new Publisher("pub", { adapter });
-		const subscriber: Subscriber = new Subscriber("sub", { adapter });
+		const adapter = createAdapter();
+		const publisher = new Publisher("pub", { adapter });
+		const subscriber = new Subscriber("sub", { adapter });
 		const result = await scenario({ name: "s", components: [publisher, subscriber] }).run(
 			testCase("t", (test) => declare(test.use(publisher), test.use(subscriber)))
 		);
@@ -141,8 +145,8 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 	}
 
 	/** What a Subscriber makes of a message that the system has sent */
-	async function receive(queue: string): Promise<QueueMessage> {
-		const seen: QueueMessage[] = [];
+	async function receive(queue: string): Promise<RabbitMQMessage> {
+		const seen: RabbitMQMessage[] = [];
 		await run((_, sub) => {
 			sub.waitMessage(queue).assert((message) => seen.push(message) > 0);
 		});
@@ -151,7 +155,6 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 
 	/** AMQP cuts a time to its second */
 	const isNow = (milliseconds = 0) => Math.abs(Date.now() - milliseconds) < 5000;
-	const propertiesOf = ({ metadata }: QueueMessage) => (metadata as RabbitMQMessageMetadata).properties;
 
 	describe("properties", () => {
 		const properties = {
@@ -167,7 +170,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 		const headers = { attempt: 2, ratio: 1.5, isLast: false, source: "test" };
 		const options: RabbitMQPublishOptions = { ...properties, expiration: 60_000, key: "k", headers };
 
-		it.each<[string, (pub: PublisherStepBuilder, queue: string) => void]>([
+		it.each<[string, (pub: PublisherStepBuilder<DefaultTopics, QueueAdapter>, queue: string) => void]>([
 			["publish()", (pub, queue) => pub.publish(queue, { n: 1 }, options)],
 			["publishBatch()", (pub, queue) => pub.publishBatch(queue, [{ payload: { n: 1 }, ...options }])],
 		])("T-10: another program gets all of them from %s", async (_, declare) => {
@@ -197,7 +200,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 			const queue = await system.queue();
 			system.channel.sendToQueue(queue, Buffer.from("1"), { ...properties, expiration: 60_000, headers });
 			const message = await receive(queue);
-			expect(propertiesOf(message)).toMatchObject({ ...properties, expiration: "60000", headers });
+			expect(message.metadata.properties).toMatchObject({ ...properties, expiration: "60000", headers });
 			expect(message.headers).toEqual({ attempt: "2", ratio: "1.5", isLast: "false", source: "test" });
 		});
 
@@ -232,7 +235,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 				}
 				for (const n of [1, 2]) {
 					sub
-						.waitMessage(replies, { matcher: (reply) => propertiesOf(reply)?.correlationId === `request-${n}` })
+						.waitMessage(replies, { matcher: ({ metadata }) => metadata.properties.correlationId === `request-${n}` })
 						.assert(({ payload }) => (payload as { answerTo: number }).answerTo === n);
 				}
 			});
@@ -247,7 +250,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 			}
 			await run((pub, sub) => {
 				for (const n of [2, 1]) {
-					let request: QueueMessage | undefined;
+					let request: RabbitMQMessage | undefined;
 					sub
 						.waitMessage(requests, { matcher: ({ payload }) => (payload as { n: number }).n === n })
 						.assert((message) => {
@@ -258,7 +261,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 						"reply",
 						() => ({ answerTo: (request?.payload as { n: number }).n }),
 						() => {
-							const { correlationId, replyTo } = (request && propertiesOf(request)) ?? {};
+							const { correlationId, replyTo } = request?.metadata.properties ?? {};
 							return { correlationId, routingKey: replyTo };
 						}
 					);
@@ -287,7 +290,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 			system.channel.sendToQueue(queue, Buffer.from("1"), { timestamp: 1_798_277_297 });
 			const message = await receive(queue);
 			expect(message.timestamp).toBe(1_798_277_297_000);
-			expect(propertiesOf(message)?.timestamp).toBe(1_798_277_297);
+			expect(message.metadata.properties.timestamp).toBe(1_798_277_297);
 		});
 
 		it("T-14: from testurio to testurio it is now, and without a time there is none", async () => {
@@ -295,7 +298,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 			system.channel.sendToQueue(queue, Buffer.from("1"));
 			const without = await receive(queue);
 			expect(without.timestamp).toBeUndefined();
-			expect(propertiesOf(without)?.timestamp).toBeUndefined();
+			expect(without.metadata.properties.timestamp).toBeUndefined();
 
 			await run((pub, sub) => {
 				pub.publish(queue, 1);
@@ -326,7 +329,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 				list: '["a",1]',
 				table: '{"inner":{"n":1}}',
 			});
-			expect(propertiesOf(message)?.headers).toEqual(headers);
+			expect(message.metadata.properties.headers).toEqual(headers);
 		});
 
 		it("T-14: x-death of a dead letter", async () => {
@@ -337,7 +340,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 			if (delivery) system.channel.nack(delivery, false, false);
 
 			const message = await receive(dead);
-			const [death] = propertiesOf(message)?.headers["x-death"] ?? [];
+			const [death] = message.metadata.properties.headers["x-death"] ?? [];
 			expect(death).toMatchObject({ count: 1, reason: "rejected", queue, exchange: "", "routing-keys": [queue] });
 			expect(isNow(death.time.value * 1000)).toBe(true);
 			const text = JSON.parse(message.headers?.["x-death"] ?? "");

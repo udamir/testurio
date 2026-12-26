@@ -3,11 +3,12 @@
  */
 
 import { execFile } from "node:child_process";
-import { cpSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SmokeOutput } from "../fixtures/packages/smoke";
+import { REGISTRIES } from "../helpers/mq-registry";
 import { cleanEnv } from "../helpers/run-vitest";
 
 const run = promisify(execFile);
@@ -46,7 +47,20 @@ async function runIn(cwd: string, command: string, ...args: string[]): Promise<s
 	}
 }
 
+/** They import only the packages, so they compile in every project */
+const TYPE_TESTS = ["mq-types.test.ts", "mq-patterns.test.ts", "mq-adapters.test.ts"];
 const FIXTURES = ["smoke.ts", "users.test.ts", "vitest.config.ts"];
+
+function tsconfigOf(files: string[]): string {
+	const compilerOptions = {
+		target: "es2024",
+		module: "NodeNext",
+		strict: true,
+		sourceMap: false,
+		types: ["node"],
+	};
+	return JSON.stringify({ compilerOptions, files });
+}
 
 /** A project that has the archives installed */
 async function createProject(name: string, type: "module" | "commonjs", archives: string[]): Promise<string> {
@@ -56,21 +70,10 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 		"@types/node": manifestOf(".").devDependencies?.["@types/node"],
 		...Object.fromEntries(folders.map((folder, index) => [manifestOf(folder).name, `file:${archives[index]}`])),
 		vitest: manifestOf(".").devDependencies?.vitest,
+		zod: manifestOf(".").devDependencies?.zod,
 	};
 	writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, private: true, type, dependencies }));
-	writeFileSync(
-		path.join(dir, "tsconfig.json"),
-		JSON.stringify({
-			compilerOptions: {
-				target: "es2024",
-				module: "NodeNext",
-				strict: true,
-				sourceMap: false,
-				types: ["node"],
-			},
-			files: FIXTURES,
-		})
-	);
+	writeFileSync(path.join(dir, "tsconfig.json"), tsconfigOf(FIXTURES));
 	for (const file of FIXTURES) cpSync(path.join(ROOT_DIR, "tests/fixtures/packages", file), path.join(dir, file));
 	await runIn(dir, "pnpm", "install", "--ignore-workspace", "--ignore-scripts", "--prefer-offline");
 	return dir;
@@ -148,6 +151,37 @@ describe("Packed packages", () => {
 		cpSync(path.join(ROOT_DIR, "tests/fixtures/petstore.yaml"), path.join(dir, "petstore.yaml"));
 		await runIn(dir, "pnpm", "exec", "testurio", "generate", "petstore.yaml");
 		expect(readFileSync(path.join(dir, "petstore.schema.ts"), "utf-8")).toContain("z.object(");
+	});
+
+	describe.each(["module", "commonjs"] as const)("Types of message queues in a project of type %s", (type) => {
+		const dir = path.join(WORK_DIR, `types-${type}`);
+		const compilers = ["typescript-5", "typescript-6", "typescript"];
+
+		beforeAll(async () => {
+			await createProject(`types-${type}`, type, folders.map(archiveOf));
+			for (const name of TYPE_TESTS) cpSync(path.join(ROOT_DIR, "tests/types", name), path.join(dir, name));
+			cpSync(path.join(ROOT_DIR, "tests/types/mq-registry"), dir, { recursive: true });
+			cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/references"), path.join(dir, "references"), {
+				recursive: true,
+			});
+			const scope = path.join(dir, "references/node_modules/@shop");
+			mkdirSync(scope, { recursive: true });
+			symlinkSync(path.join(dir, "references/kit"), path.join(scope, "kit"), "dir");
+		}, 180_000);
+
+		it.each(compilers)("T-23: right and wrong use, and each list of adapters, with %s", {
+			timeout: 180_000,
+		}, async (compiler) => {
+			for (const [index, files] of [TYPE_TESTS, ...Object.values(REGISTRIES)].entries()) {
+				const project = `tsconfig.${compiler}-${index}.json`;
+				writeFileSync(path.join(dir, project), tsconfigOf(files));
+				await runIn(dir, `../${compiler}/bin/tsc`, "--noEmit", "--project", project);
+			}
+		});
+
+		it.each(compilers)("T-23: projects with references, with %s", { timeout: 180_000 }, async (compiler) => {
+			await runIn(path.join(dir, "references"), `../${compiler}/bin/tsc`, "--build", "--force");
+		});
 	});
 
 	it.each(["module", "commonjs"] as const)("T-PKG-11: the command works in a project of type %s with TypeScript 7", {

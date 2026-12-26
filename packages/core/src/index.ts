@@ -102,9 +102,18 @@ export type {
 	IMQSubscriberAdapter,
 	PublishResult,
 } from "./components/mq.base/mq.adapter.types";
+export type { MQPatterns } from "./components/mq.base/mq.patterns.types";
+export type {
+	AdapterTypeNeeded,
+	AnySubscriberAdapter,
+	HookMessage,
+	HookName,
+	MQAdapters,
+	UnknownPublisherAdapter,
+	UnknownSubscriberAdapter,
+} from "./components/mq.base/mq.registry.types";
 export type {
 	DefaultTopics,
-	MessageOf,
 	Payload,
 	PublishOptions,
 	QueueMessage,
@@ -112,10 +121,18 @@ export type {
 	TopicSchemas,
 	Topics,
 } from "./components/mq.base/mq.types";
-export { Publisher, type PublisherOptions } from "./components/publisher/publisher.component";
+export {
+	Publisher,
+	type PublisherConstructor,
+	type PublisherOptions,
+} from "./components/publisher/publisher.component";
 export type { PublisherStepBuilder } from "./components/publisher/publisher.step-builder";
 export type { SubscriberSubscribeStepBuilder } from "./components/subscriber/subscriber.action-step-builder";
-export { Subscriber, type SubscriberOptions } from "./components/subscriber/subscriber.component";
+export {
+	Subscriber,
+	type SubscriberConstructor,
+	type SubscriberOptions,
+} from "./components/subscriber/subscriber.component";
 export type { SubscriberHookBuilder } from "./components/subscriber/subscriber.hook-builder";
 export type { SubscriberStepBuilder } from "./components/subscriber/subscriber.step-builder";
 export { Client, type ClientOptions } from "./components/sync-client/sync-client.component";

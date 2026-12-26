@@ -33,6 +33,7 @@
 			"KafkaConsumerRetryOptions",
 			"KafkaLogEntry",
 			"KafkaLogLevel",
+			"KafkaMessage",
 			"KafkaMessageMetadata",
 			"KafkaPartitionerArgs",
 			"KafkaProducerOptions",
@@ -40,7 +41,8 @@
 			"KafkaRetryOptions",
 			"KafkaSaslMechanism",
 			"KafkaSaslOptions",
-			"KafkaSubscribeParams"
+			"KafkaSubscribeParams",
+			"KafkaTopicParams"
 		]
 	},
 	"@testurio/adapter-mongo": {
@@ -86,12 +88,20 @@
 		],
 		"types": [
 			"RabbitMQAdapterConfig",
+			"RabbitMQAdapterConstructor",
 			"RabbitMQBatchMessage",
+			"RabbitMQConnectionConfig",
 			"RabbitMQDeath",
+			"RabbitMQExchangeConfig",
 			"RabbitMQHeaderValue",
 			"RabbitMQHeaders",
+			"RabbitMQMessage",
 			"RabbitMQMessageMetadata",
-			"RabbitMQPublishOptions"
+			"RabbitMQMode",
+			"RabbitMQPatterns",
+			"RabbitMQPublishOptions",
+			"RabbitMQQueueConfig",
+			"RabbitMQTopicConfig"
 		]
 	},
 	"@testurio/adapter-redis": {
@@ -110,8 +120,14 @@
 			"Redis",
 			"RedisAdapterConfig",
 			"RedisEnvelopeBatchMessage",
+			"RedisEnvelopeMessage",
 			"RedisPubSubAdapterConfig",
-			"RedisPubSubMessageMetadata"
+			"RedisPubSubAddress",
+			"RedisPubSubBatchMessage",
+			"RedisPubSubMessage",
+			"RedisPubSubMessageMetadata",
+			"RedisPubSubPublishOptions",
+			"RedisPubSubSettings"
 		]
 	},
 	"@testurio/cli": {
@@ -188,7 +204,9 @@
 			"toRequestResult"
 		],
 		"types": [
+			"AdapterTypeNeeded",
 			"Address",
+			"AnySubscriberAdapter",
 			"ArrayExpectation",
 			"AssertPredicate",
 			"AssertionFailedOptions",
@@ -223,6 +241,8 @@
 			"ExpectAssertionErrorParams",
 			"Expectation",
 			"FailedAnswer",
+			"HookMessage",
+			"HookName",
 			"HttpHeaders",
 			"HttpOperations",
 			"HttpProtocolOptions",
@@ -247,12 +267,13 @@
 			"JsonCodecOptions",
 			"KeptAsyncClientOptions",
 			"Lifetime",
+			"MQAdapters",
+			"MQPatterns",
 			"MQSchemaInput",
 			"MQValidationOptions",
 			"Message",
 			"MessageDirection",
 			"MessageMatcher",
-			"MessageOf",
 			"NegatedExpectation",
 			"NumericExpectation",
 			"ObjectExpectation",
@@ -262,6 +283,7 @@
 			"ProxyTarget",
 			"PublishOptions",
 			"PublishResult",
+			"PublisherConstructor",
 			"PublisherOptions",
 			"PublisherStepBuilder",
 			"QueueMessage",
@@ -281,6 +303,7 @@
 			"StepMetadata",
 			"StepType",
 			"StringExpectation",
+			"SubscriberConstructor",
 			"SubscriberHookBuilder",
 			"SubscriberOptions",
 			"SubscriberStepBuilder",
@@ -317,6 +340,8 @@
 			"TopicSchemas",
 			"Topics",
 			"UnknownFields",
+			"UnknownPublisherAdapter",
+			"UnknownSubscriberAdapter",
 			"Unsubscribe",
 			"ValueOrFactory",
 			"WarningCode",

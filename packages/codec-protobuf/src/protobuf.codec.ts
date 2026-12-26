@@ -178,7 +178,7 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 		};
 	}
 
-	encode<D>(data: D, key?: string): Uint8Array {
+	encode(data: unknown, key?: string): Uint8Array {
 		const type = this.resolveType(key, "encode", data);
 
 		try {
@@ -194,13 +194,13 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 		}
 	}
 
-	decode<D>(wire: string | Uint8Array, key?: string): D {
+	decode(wire: string | Uint8Array, key?: string): unknown {
 		const type = this.resolveType(key, "decode", wire);
 
 		const bytes = typeof wire === "string" ? new TextEncoder().encode(wire) : wire;
 		try {
 			const message = type.decode(bytes);
-			return type.toObject(message, this.decodeOptions) as D;
+			return type.toObject(message, this.decodeOptions);
 		} catch (error) {
 			if (error instanceof CodecError) throw error;
 			throw CodecError.decodeError(

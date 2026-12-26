@@ -8,6 +8,7 @@ import { RedisPubSubAdapter } from "@testurio/adapter-redis";
 import {
 	type IMQAdapter,
 	Publisher,
+	type PublishOptions,
 	type QueueMessage,
 	type SchemaLike,
 	Subscriber,
@@ -28,7 +29,10 @@ import { errorOf } from "../helpers/clean-end";
 
 const uniq = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-const BROKERS: Array<[string, boolean, () => IMQAdapter<QueueMessage>]> = [
+/** What all brokers have */
+type CommonAdapter = IMQAdapter<QueueMessage, PublishOptions, PublishOptions & { payload: unknown }>;
+
+const BROKERS: Array<[string, boolean, () => CommonAdapter]> = [
 	[
 		"Kafka",
 		isKafkaAvailable(),

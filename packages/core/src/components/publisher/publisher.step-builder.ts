@@ -7,7 +7,17 @@
 
 import type { ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
-import type { DefaultTopics, Payload, Topic, Topics } from "../mq.base";
+import type {
+	BatchOf,
+	DefaultTopics,
+	Exact,
+	IMQAdapter,
+	OptionsOf,
+	Payload,
+	PublishName,
+	Topics,
+	UnknownPublisherAdapter,
+} from "../mq.base";
 
 /**
  * Publisher Step Builder
@@ -20,14 +30,15 @@ import type { DefaultTopics, Payload, Topic, Topics } from "../mq.base";
  * - Allows strict typing with specific topic keys
  *
  * @template T - Topics type for topic/payload validation
- * @template TOptions - Adapter-specific publish options
- * @template TBatchMessage - Adapter-specific batch message type
+ * @template A - The adapter
  */
 export class PublisherStepBuilder<
 	T extends Topics<T> = DefaultTopics,
-	TOptions = unknown,
-	TBatchMessage = unknown,
+	A extends IMQAdapter = UnknownPublisherAdapter,
 > extends BaseStepBuilder {
+	/** For the compiler only: a Publisher of other topics or of another adapter has another type */
+	protected declare readonly _types?: { topics: T; adapter: A };
+
 	/**
 	 * Publish a single message to a topic (action step).
 	 *
@@ -36,10 +47,10 @@ export class PublisherStepBuilder<
 	 * @param options - Adapter-specific publish options, or a function that returns them when an earlier step has to
 	 *   end before they are known. It is called after the one of the payload.
 	 */
-	publish<K extends Topic<T>>(
+	publish<K extends PublishName<T, A>, O extends OptionsOf<A>>(
 		topic: K,
 		payload: ValueOrFactory<Payload<T, K>>,
-		options?: ValueOrFactory<TOptions>
+		options?: OptionsOf<A> | (() => O & Exact<O, OptionsOf<A>>)
 	): void {
 		this.argumentsOf("publish").name("topic", topic);
 		this.registerStep({
@@ -59,9 +70,12 @@ export class PublisherStepBuilder<
 	 * Publish multiple messages in a batch (action step). An empty batch sends nothing.
 	 *
 	 * @param topic - Topic name
-	 * @param messages - Adapter-specific batch messages
+	 * @param messages - Entries `{ payload, ... }` with the options of the adapter, or a function that returns them
 	 */
-	publishBatch<K extends Topic<T>>(topic: K, messages: ValueOrFactory<TBatchMessage[]>): void {
+	publishBatch<K extends PublishName<T, A>, E extends BatchOf<A, Payload<T, K>>>(
+		topic: K,
+		messages: BatchOf<A, Payload<T, K>>[] | (() => (E & Exact<E, BatchOf<A, Payload<T, K>>>)[])
+	): void {
 		const check = this.argumentsOf("publishBatch");
 		check.name("topic", topic);
 		if (!Array.isArray(messages) && typeof messages !== "function") {

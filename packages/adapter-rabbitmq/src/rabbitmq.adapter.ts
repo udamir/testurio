@@ -1,16 +1,39 @@
 /**
- * RabbitMQ Adapter
- *
- * Main adapter implementing IMQAdapter for RabbitMQ using amqplib.
+ * The constructor of the RabbitMQ adapter. Its config decides how the names of a subscription are read, so
+ * it decides about the type of the adapter as well.
  */
 
-import type { ChannelModel } from "amqplib";
-import type { Codec, IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import { createError } from "testurio/internal";
-import { checkConfig, RabbitMQConnection } from "./rabbitmq.connection";
-import { RabbitMQPublisherAdapter } from "./rabbitmq.publisher.adapter";
-import { RabbitMQSubscriberAdapter } from "./rabbitmq.subscriber.adapter";
-import type { RabbitMQAdapterConfig, RabbitMQBatchMessage, RabbitMQPublishOptions } from "./rabbitmq.types";
+import { RabbitMQAdapter as RabbitMQAdapterClass } from "./rabbitmq.adapter.class";
+import type {
+	RabbitMQAdapterConfig,
+	RabbitMQExchangeConfig,
+	RabbitMQMode,
+	RabbitMQQueueConfig,
+	RabbitMQTopicConfig,
+} from "./rabbitmq.types";
+
+declare module "testurio" {
+	interface MQAdapters {
+		"rabbitmq queue": RabbitMQAdapter<"queue">;
+		"rabbitmq topic": RabbitMQAdapter<"topic">;
+		"rabbitmq direct": RabbitMQAdapter<"direct">;
+		"rabbitmq fanout": RabbitMQAdapter<"fanout">;
+		"rabbitmq headers": RabbitMQAdapter<"headers">;
+	}
+}
+
+/**
+ * The mode follows from the config. A type argument is only needed for `extends RabbitMQAdapter<"topic">`.
+ *
+ * The first three signatures have a second type parameter without a default, which keeps them away from
+ * `extends`: the signatures for a base class must all return the same type.
+ */
+export interface RabbitMQAdapterConstructor {
+	new <M extends "queue", _ extends M>(config: RabbitMQQueueConfig): RabbitMQAdapter<"queue">;
+	new <M extends "topic", _ extends M>(config: RabbitMQTopicConfig): RabbitMQAdapter<"topic">;
+	new <M extends "direct" | "fanout" | "headers", _ extends M>(config: RabbitMQExchangeConfig<M>): RabbitMQAdapter<M>;
+	new <M extends RabbitMQMode = RabbitMQMode>(config: RabbitMQAdapterConfig<M>): RabbitMQAdapter<M>;
+}
 
 /**
  * RabbitMQ adapter for testurio MQ components.
@@ -31,96 +54,5 @@ import type { RabbitMQAdapterConfig, RabbitMQBatchMessage, RabbitMQPublishOption
  * // Topics are subscribed dynamically via subscriber.onMessage("orders.#")
  * ```
  */
-export class RabbitMQAdapter implements IMQAdapter<QueueMessage, RabbitMQPublishOptions, RabbitMQBatchMessage> {
-	readonly type = "rabbitmq";
-	private readonly config: RabbitMQAdapterConfig;
-	/** Shared by all publishers and subscribers */
-	private connection?: RabbitMQConnection;
-	/** Publishers and subscribers of the connection */
-	private adapters: Array<{ close(): Promise<void> }> = [];
-	/** Queues that subscribers consume without an exchange */
-	private readonly usedQueues = new Set<string>();
-	private closing?: Promise<void>;
-
-	constructor(config: RabbitMQAdapterConfig) {
-		checkConfig(config);
-		this.config = config;
-	}
-
-	/** The connection. A new one when there is none, or when the last one was lost. */
-	private connect(): RabbitMQConnection {
-		if (!this.connection || this.connection.isOver) this.connection = new RabbitMQConnection(this.config);
-		return this.connection;
-	}
-
-	async createPublisher(codec: Codec): Promise<IMQPublisherAdapter<RabbitMQPublishOptions, RabbitMQBatchMessage>> {
-		const connection = this.connect();
-		try {
-			const { exchange, exchangeType, durable } = this.config;
-			return await this.start(
-				connection,
-				(model) => new RabbitMQPublisherAdapter(model, codec, exchange, exchangeType, durable)
-			);
-		} catch (cause) {
-			const details = { address: connection.address, reason: connection.reasonOf(cause) };
-			throw createError("ERR_COMPONENT_START", details, { cause });
-		}
-	}
-
-	async createSubscriber(codec: Codec): Promise<IMQSubscriberAdapter<QueueMessage>> {
-		const connection = this.connect();
-		try {
-			const { exchange, exchangeType, durable, prefetch, autoAck, queueOptions } = this.config;
-			return await this.start(
-				connection,
-				(model) =>
-					new RabbitMQSubscriberAdapter(
-						model,
-						codec,
-						exchange,
-						exchangeType,
-						durable,
-						prefetch,
-						autoAck,
-						queueOptions,
-						this.usedQueues
-					)
-			);
-		} catch (cause) {
-			const reason = `no channel at ${connection.address}: ${connection.reasonOf(cause)}`;
-			throw createError("ERR_SUBSCRIBE", { reason }, { cause });
-		}
-	}
-
-	private async start<A extends { connect(): Promise<void>; close(): Promise<void> }>(
-		connection: RabbitMQConnection,
-		create: (model: ChannelModel) => A
-	): Promise<A> {
-		const adapter = create(await connection.model);
-		this.adapters.push(adapter);
-		try {
-			await adapter.connect();
-		} catch (error) {
-			await adapter.close();
-			throw error;
-		}
-		return adapter;
-	}
-
-	/** End everything, also a connection that is still being made. The adapter can be used again afterwards. */
-	dispose(): Promise<void> {
-		const { connection, adapters } = this;
-		this.connection = undefined;
-		this.adapters = [];
-		this.closing = Promise.all([this.closing, close(connection, adapters)]).then(() => {});
-		return this.closing;
-	}
-}
-
-async function close(
-	connection: RabbitMQConnection | undefined,
-	adapters: Array<{ close(): Promise<void> }>
-): Promise<void> {
-	await Promise.all(adapters.map((adapter) => adapter.close()));
-	await connection?.close();
-}
+export const RabbitMQAdapter: RabbitMQAdapterConstructor = RabbitMQAdapterClass;
+export interface RabbitMQAdapter<M extends RabbitMQMode = RabbitMQMode> extends RabbitMQAdapterClass<M> {}
