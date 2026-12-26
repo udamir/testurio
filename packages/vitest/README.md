@@ -57,6 +57,10 @@ describe('Users', () => {
 
 ## Reporter
 
+In a terminal it shows the running test cases with their steps:
+
+![Running test cases with their steps](https://udamir.github.io/testurio/live-view.png)
+
 Steps of failed tests, warnings, and one Allure report for all files:
 
 ```typescript

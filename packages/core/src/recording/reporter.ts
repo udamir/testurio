@@ -4,6 +4,7 @@
  * Interface and implementations for reporting test results.
  */
 
+import { styleText } from "node:util";
 import { safeStringify } from "../components/base/expect/safe-stringify";
 import type { TestWarning } from "../errors/create-error";
 import { checkReporter } from "../execution/argument-checks";
@@ -118,10 +119,8 @@ export class ConsoleReporter implements TestReporter {
 
 	onStepComplete(step: TestStepResult): void {
 		if (this.verbose) {
-			const icon = step.passed ? "✓" : "✗";
-			const color = step.passed ? "\x1b[32m" : "\x1b[31m";
-			const reset = "\x1b[0m";
-			console.log(`    ${color}${icon}${reset} ${step.description} (${step.duration}ms)`);
+			const icon = step.passed ? styleText("green", "✓") : styleText("red", "✗");
+			console.log(`    ${icon} ${step.description} (${step.duration}ms)`);
 		}
 	}
 

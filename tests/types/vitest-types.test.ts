@@ -259,8 +259,15 @@ describe("types of the reporter for Vitest", () => {
 			{ reporters: [SilentReporter] },
 			// @ts-expect-error - true or false
 			{ verbose: "yes" },
+			{ view: "auto" },
+			{ view: "live" },
+			{ view: "plain" },
+			// @ts-expect-error - no such view
+			{ view: "on" },
+			// @ts-expect-error - a name, not true or false
+			{ view: true },
 		];
-		expect(options).toHaveLength(8);
+		expect(options).toHaveLength(13);
 		unused(() => defineConfig({ test: { reporters: [new TesturioReporter({ verbose: true }), "junit"] } }));
 		// @ts-expect-error - a list of options
 		unused(() => new TesturioReporter([new SilentReporter()]));

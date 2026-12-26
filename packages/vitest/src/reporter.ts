@@ -24,18 +24,27 @@ import {
 	checkReporter,
 	invalidOption,
 	type OptionCheck,
+	redactText,
 	safeStringify,
 	shorten,
+	toError,
 } from "testurio/internal";
+import type { TestArtifact } from "vitest";
 import {
+	type ReportedHookContext,
 	type TestCase,
 	type TestModule,
 	type TestSpecification,
 	type TestSuite,
 	VerboseReporter,
+	type Vitest,
 	version,
 } from "vitest/node";
 import { Bridge, homeOf, sentResult } from "./bridge";
+import type { LiveView } from "./live/live-view";
+import { STEP_SIGNS, stepText } from "./live/step-line";
+import { LastText, leadStreams, type Terminal } from "./live/streams";
+import { isLive, type ReporterView, secondReporter, VIEWS } from "./live/view";
 import { hiddenWarnings } from "./messages";
 import { oneProcessProject } from "./processes";
 import { checkVersion } from "./version";
@@ -45,6 +54,11 @@ export interface TesturioReporterOptions {
 	verbose?: boolean;
 	/** Reporters of testurio, one object for all files. A class without `new` does not compile. */
 	reporters?: ReadonlyArray<TestReporter & { prototype?: never }>;
+	/**
+	 * What the terminal shows during the run. `"live"`: the running test cases with their steps. `"plain"`: only lines
+	 * that stay. Default `"auto"`: live in a terminal, plain in CI and everywhere else
+	 */
+	view?: ReporterView;
 }
 
 const checkReporters: OptionCheck = (owner, path, value) => {
@@ -52,7 +66,11 @@ const checkReporters: OptionCheck = (owner, path, value) => {
 	for (const reporter of value) checkReporter({ method: path, owner }, reporter);
 };
 
-const OPTION_RULES = { verbose: checkBoolean, reporters: checkReporters } satisfies Record<
+const checkView: OptionCheck = (owner, path, value) => {
+	if (!VIEWS.some((view) => view === value)) throw invalidOption(owner, path, '"auto", "live" or "plain"', value);
+};
+
+const OPTION_RULES = { verbose: checkBoolean, reporters: checkReporters, view: checkView } satisfies Record<
 	keyof TesturioReporterOptions,
 	OptionCheck
 >;
@@ -61,6 +79,7 @@ const OPTION_RULES = { verbose: checkBoolean, reporters: checkReporters } satisf
 const PAYLOAD_LIMIT = 1000;
 
 type EndArguments = Parameters<VerboseReporter["onTestRunEnd"]>;
+type LogArguments = Parameters<VerboseReporter["onUserConsoleLog"]>;
 type SummaryArguments = Parameters<VerboseReporter["reportTestSummary"]>;
 
 export class TesturioReporter extends VerboseReporter {
@@ -70,13 +89,38 @@ export class TesturioReporter extends VerboseReporter {
 	private bridge = new Bridge([]);
 	/** For the summary: each text of a test counts once */
 	private warningCount = 0;
+	private readonly view: ReporterView;
+	/** Set when the live view was chosen and has not failed */
+	private terminal?: { terminal: Terminal; lastText: LastText };
+	/** Only during a run */
+	private live?: LiveView;
 
 	constructor(options: TesturioReporterOptions = {}) {
 		checkVersion(version);
 		checkOptions("TesturioReporter", options, OPTION_RULES);
-		super();
+		// Without the window of Vitest: it would write to the same lines, and a plain view has none
+		super({ summary: false });
 		this.showsAll = options.verbose === true;
 		this.reporters = [...(options.reporters ?? [])];
+		this.view = options.view ?? "auto";
+	}
+
+	override onInit(vitest: Vitest): void {
+		super.onInit(vitest);
+		const { logger, config } = vitest;
+		const terminal: Terminal = logger.outputStream;
+		const isTerminal = isLive(this.view, terminal, process.env);
+		if (this.view === "live" && !isTerminal) this.log("The live view needs a terminal.");
+		if (!isTerminal) return;
+		const other = secondReporter(config.reporters);
+		if (other) {
+			this.log(`TesturioReporter: remove "${other}" from reporters, both write to the terminal.`);
+			return;
+		}
+		this.terminal = { terminal, lastText: new LastText({ terminal, errors: logger.errorStream }) };
+		leadStreams(logger, (write, endsLine) => this.print(write, endsLine));
+		// Also for Ctrl+C and process.exit()
+		logger.onTerminalCleanup(() => this.endLive());
 	}
 
 	/** Vitest waits for it before it starts the tests */
@@ -84,10 +128,12 @@ export class TesturioReporter extends VerboseReporter {
 		super.onTestRunStart(specifications);
 		this.bridge = new Bridge(this.reporters, this.hasBlob());
 		this.warningCount = 0;
+		await this.startLive();
+		const steps = this.live !== undefined;
 		const payloads = this.showsAll || this.reporters.some(({ needsPayloads }) => needsPayloads);
 		const oneProcess = await oneProcessProject(specifications);
 		for (const project of this.ctx.projects) {
-			project.provide("testurio", { oneProcess: project === oneProcess, steps: false, payloads });
+			project.provide("testurio", { oneProcess: project === oneProcess, steps, payloads });
 		}
 	}
 
@@ -96,17 +142,57 @@ export class TesturioReporter extends VerboseReporter {
 		return this.ctx.config.reporters.some((one) => (Array.isArray(one) ? one[0] : one) === "blob");
 	}
 
+	override onTestModuleQueued(module: TestModule): void {
+		super.onTestModuleQueued(module);
+		this.tellLive((live) => live.fileQueued(module));
+	}
+
+	override onTestModuleCollected(module: TestModule): void {
+		super.onTestModuleCollected(module);
+		this.tellLive((live) => live.fileLoaded(module));
+	}
+
+	override onHookStart(hook: ReportedHookContext): void {
+		super.onHookStart(hook);
+		this.tellLive((live) => live.hookStarted(hook));
+	}
+
+	override onHookEnd(hook: ReportedHookContext): void {
+		super.onHookEnd(hook);
+		this.tellLive((live) => live.hookEnded(hook));
+	}
+
 	override onTestCaseReady(test: TestCase): void {
 		super.onTestCaseReady(test);
 		this.bridge.testStarted(test);
+		this.tellLive((live) => live.testStarted(test));
+	}
+
+	onTestCaseArtifactRecord(test: TestCase, artifact: TestArtifact): void {
+		if (artifact.type === "testurio:step") this.tellLive((live) => live.stepsChanged(test, artifact));
+	}
+
+	override onUserConsoleLog(...log: LogArguments): void {
+		this.print(() => super.onUserConsoleLog(...log));
 	}
 
 	override onTestCaseResult(test: TestCase): void {
-		super.onTestCaseResult(test);
+		this.tellLive((live) => live.testEnded(test));
+		this.print(() => this.printTest(test));
+	}
+
+	private printTest(test: TestCase): void {
+		if (!this.isFilteredOut(test)) super.onTestCaseResult(test);
 		if (!homeOf(test)) return;
 		if (this.showsAll || test.result().state === "failed") this.printSteps(sentResult(test)?.result.steps ?? []);
 		this.warningCount += warningsOf(test).size;
 		this.bridge.testEnded(test);
+	}
+
+	/** Left out by `-t` */
+	private isFilteredOut(test: TestCase): boolean {
+		const pattern = this.ctx.getGlobalTestNamePattern();
+		return pattern !== undefined && test.result().state === "skipped" && !test.fullName.match(pattern);
 	}
 
 	override onTestSuiteResult(suite: TestSuite): void {
@@ -115,12 +201,14 @@ export class TesturioReporter extends VerboseReporter {
 	}
 
 	override onTestModuleEnd(module: TestModule): void {
+		this.tellLive((live) => live.fileEnded(module));
 		super.onTestModuleEnd(module);
 		this.homeEnded(module, module.relativeModuleId);
 	}
 
 	override async onTestRunEnd(...run: EndArguments): Promise<void> {
 		const [modules, , reason] = run;
+		this.endLive();
 		const warnings = await this.bridge.finish(modules, reason === "interrupted");
 		this.printWarnings("reporters", hiddenWarnings(warnings, undefined));
 		super.onTestRunEnd(...run);
@@ -131,6 +219,50 @@ export class TesturioReporter extends VerboseReporter {
 		if (this.warningCount === 0) return;
 		this.log(`${styleText("dim", "Warnings".padStart(11))}  ${styleText(["bold", "yellow"], `${this.warningCount}`)}`);
 		this.log();
+	}
+
+	/** The libraries of the live view are loaded only when it is used */
+	private async startLive(): Promise<void> {
+		if (!this.terminal) return;
+		try {
+			const { LiveView } = await import("./live/live-view");
+			this.live = new LiveView({ ...this.terminal, onError: (error) => this.liveFailed(error) });
+		} catch (error) {
+			this.liveFailed(error);
+		}
+	}
+
+	private endLive(): void {
+		const { live } = this;
+		this.live = undefined;
+		live?.stop();
+	}
+
+	/** An error of the live view changes nothing but the view */
+	private tellLive(tell: (live: LiveView) => void): void {
+		if (!this.live) return;
+		try {
+			tell(this.live);
+		} catch (error) {
+			this.liveFailed(error);
+		}
+	}
+
+	private liveFailed(error: unknown): void {
+		if (!this.terminal) return;
+		this.terminal = undefined;
+		try {
+			this.endLive();
+		} catch {
+			// The first error is told
+		}
+		this.log(`The live view stopped: ${redactText(toError(error).message)}`);
+	}
+
+	/** Prints lines that stay, all above the live part */
+	private print<T>(print: () => T, endsLine?: boolean): T {
+		if (this.live) return this.live.above(print, endsLine);
+		return this.terminal ? this.terminal.lastText.around(print, endsLine) : print();
 	}
 
 	private homeEnded(home: TestSuite | TestModule, place: string): void {
@@ -149,7 +281,7 @@ export class TesturioReporter extends VerboseReporter {
 
 	private printSteps(steps: readonly TestStepResult[]): void {
 		for (const step of steps) {
-			this.log(`     ${signOf(step)} ${step.stepNumber} ${stepText(step)}`);
+			this.log(`     ${stepLine(step)}`);
 			if (!this.showsAll) continue;
 			for (const [name, value] of Object.entries(step.metadata ?? {})) {
 				if (value === undefined) continue;
@@ -167,23 +299,11 @@ function warningsOf(test: TestCase): Set<string> {
 	return new Set(results.flatMap(({ warnings, error }) => hiddenWarnings(warnings, error)));
 }
 
-function signOf({ status, passed }: TestStepResult): string {
-	switch (status ?? (passed ? "passed" : "failed")) {
-		case "passed":
-			return styleText("green", "✓");
-		case "failed":
-			return styleText("red", "✗");
-		case "broken":
-			return styleText("red", "!");
-		case "skipped":
-			return styleText("dim", "↓");
-	}
-}
-
-/** The description, or what the step does: waitEvent "pong" on "client" */
-function stepText({ type, description, messageType, componentName }: TestStepResult): string {
-	if (description && description !== type) return description;
-	return `${type}${messageType ? ` "${messageType}"` : ""}${componentName ? ` on "${componentName}"` : ""}`;
+function stepLine(step: TestStepResult): string {
+	const status = step.status ?? (step.passed ? "passed" : "failed");
+	const { sign, style } = STEP_SIGNS[status];
+	const text = `${step.stepNumber} ${stepText(step)}`;
+	return status === "skipped" ? styleText(style, `${sign} ${text}`) : `${styleText(style, sign)} ${text}`;
 }
 
 function oneLine(value: unknown): string {

@@ -146,6 +146,40 @@ export default defineConfig({
 
 With `verbose: true` it prints the steps of all tests and what they have sent and received. Without this reporter the warnings are texts on stderr.
 
+### Live View
+
+In a terminal the reporter shows the test cases that run now, with their steps and what each one waits for:
+
+![Two finished test cases above two that run, each with its steps and times](/live-view.png)
+
+- The one that has run longest is at the top. What does not fit into the window is counted, for example `+3 more`.
+- Components that start or stop have a line too: `Users  starting components  2.3s`.
+- Tests without `scenarioTest()` have their name and time, but no steps.
+
+In CI, in a pipe, with `TERM=dumb` and in a window with fewer than 5 rows or 30 columns there are only the lines of finished tests. The option `view` decides it yourself:
+
+```typescript
+// vitest.config.ts
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter({ view: 'plain' })],
+  },
+});
+```
+
+| `view` | Running test cases are shown |
+|---|---|
+| `'auto'` (default) | in a terminal, not in CI |
+| `'live'` | in a terminal, also in CI |
+| `'plain'` | never |
+
+- `default`, `verbose` and other reporters of Vitest that write to the terminal do not belong beside `TesturioReporter`: with one of them it uses the plain view and tells which one to remove.
+- Colours follow `NO_COLOR` and `FORCE_COLOR`.
+- A `globalSetup` or a plugin that prints while tests run, or a window that becomes lower than the live view, can leave an old copy of it above. No output is lost.
+
 ## CI
 
 Add the reporters of Vitest that your CI reads:

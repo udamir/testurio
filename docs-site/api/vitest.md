@@ -105,6 +105,7 @@ export default defineConfig({
 |---|---|---|---|
 | `verbose` | `boolean` | `false` | Print the steps of all tests, and one line for each payload |
 | `reporters` | `TestReporter[]` | `[]` | [Reporters of testurio](/guide/reporting). Each is one object for all test files |
+| `view` | `'auto' \| 'live' \| 'plain'` | `'auto'` | Whether the terminal shows the [running test cases](/guide/test-runner#live-view). `'auto'`: in a terminal, but not in CI |
 
 - `new TesturioReporter()` checks its options when it compiles. With the name in a list, `["@testurio/vitest/reporter", { verbose: true }]`, a wrong option is found only at the start: Vitest accepts any object there.
 - The reporters get a test case when Vitest has its final result: after its retries, and with errors of `afterEach()`. Skipped tests are not reported.

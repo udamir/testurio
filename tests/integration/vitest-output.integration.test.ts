@@ -7,6 +7,7 @@ import { lineOf, runVitest } from "../helpers/run-vitest";
 
 const FILE = "reports/output.test.ts";
 const reporter = "@testurio/vitest/reporter";
+const ESC = "\u001b";
 
 /** Everything between the first line of Vitest and its summary of the errors, with times as 1ms and "/" in paths */
 function linesOf(output: string): string {
@@ -14,7 +15,7 @@ function linesOf(output: string): string {
 	return lines
 		.split(/^⎯+ Failed Tests/m)[0]
 		.replace(/\b\d+ms\b/g, "1ms")
-		.replaceAll("reports\\", "reports/")
+		.replaceAll(/\b(reports|live)\\/g, "$1/")
 		.trim();
 }
 
@@ -83,5 +84,43 @@ ${error}
 			new RegExp(`^::${type} file=.*output\\.test\\.ts,(?:title=.*,)?line=${lineOf(FILE, line)},column=\\d+::`, "m");
 		expect(output).toMatch(command("warning", 'test("Warns"'));
 		expect(output).toMatch(command("error", ".toBe(label)"));
+	});
+
+	describe("T-118: without a terminal", () => {
+		const NOTE = "The live view needs a terminal.";
+		/** Codes that move the cursor, erase or hide it */
+		const MOVES = new RegExp(`${ESC}\\[\\??\\d*[A-HJKhl]`);
+
+		it.each<[string, string, Record<string, string>, number]>([
+			["the default", reporter, {}, 0],
+			["CI=1", reporter, { CI: "1" }, 0],
+			["plain", "./live/plain-reporter.ts", {}, 0],
+			["live", "./live/live-reporter.ts", {}, 1],
+		])("%s: only lines that stay", async (_, name, env, notes) => {
+			const { output, exitCode } = await runVitest(["live/slow"], { reporter: name, env: { PAUSE: "300", ...env } });
+			expect(exitCode).toBe(0);
+			expect(output).not.toMatch(MOVES);
+			expect(output.split(NOTE)).toHaveLength(notes + 1);
+			expect(linesOf(output).split("\n Test Files")[0].trim()).toBe(
+				[
+					...Array(notes).fill(NOTE),
+					" ✓ live/slow.test.ts > Orders > Find an order 1ms",
+					" ✓ live/slow.test.ts > Orders > Pay an order 1ms",
+				]
+					.join("\n")
+					.trim()
+			);
+		});
+	});
+
+	it("does not print tests that a filter has left out", async () => {
+		const { output } = await runVitest(["live/states", "-t", "Not ready|Buy|Log in"], { reporter });
+		const lines = linesOf(output).split("\n");
+		expect(lines.filter((line) => /^ ?[✓×↓] /.test(line)).map((line) => line.replace(" 1ms", "").trim())).toEqual([
+			"× live/states.test.ts > Orders > Checkout > Log in",
+			'↓ live/states.test.ts > Orders > Checkout > Buy ["Log in" failed]',
+			"↓ live/states.test.ts > Orders > Not ready",
+		]);
+		expect(output).toMatch(/Tests {2}1 failed \| 8 skipped \(9\)/);
 	});
 });
