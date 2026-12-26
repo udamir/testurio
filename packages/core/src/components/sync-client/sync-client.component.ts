@@ -2,8 +2,7 @@
  * Client Component - Sync client for request/response protocols (HTTP, gRPC unary).
  *
  * Response handling modes:
- * - onResponse (non-strict): Works regardless of timing
- * - waitResponse (strict): Error if response arrives before step starts
+ * - onResponse / waitResponse: The response may arrive before or after the step starts
  */
 
 import { isDeepStrictEqual } from "node:util";
@@ -71,8 +70,6 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private _clientAdapter?: ISyncClientAdapter;
 	/** The hooks that wait for the response of a request, by its step */
 	private readonly responseHooks = new WeakMap<Step, Hook[]>();
-	/** When the response of a hook arrived */
-	private readonly arrivedAt = new WeakMap<Hook, number>();
 
 	readonly role = "client";
 	readonly lifetime: Lifetime;
@@ -191,11 +188,6 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		if (hooks.length === 0) this.trackRunning(step.testCaseId, observed);
 	}
 
-	protected override resolveHook(hook: Hook, value: unknown): void {
-		this.arrivedAt.set(hook, performance.now());
-		super.resolveHook(hook, value);
-	}
-
 	/** A failed answer goes to a hook that looks at it. A hook without handlers expects success. */
 	private deliver(hook: Hook, operation: string, result: RequestResult): void {
 		if (result.ok || hook.step.handlers.length > 0) this.resolveHook(hook, result.response);
@@ -210,17 +202,6 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private async executeResponseStep(step: Step, context?: StepContext): Promise<void> {
 		const { messageType, timeout = 5000 } = step.params as { messageType: string; timeout?: number };
 		const hook = this.hookOf(step);
-
-		if (step.type === "waitResponse" && hook.resolved) {
-			throw createError("ERR_STRICT_ORDER", {
-				...this.place(),
-				awaited: `response "${messageType}"`,
-				elapsed: Math.round(performance.now() - (this.arrivedAt.get(hook) ?? performance.now())),
-				method: "waitResponse",
-				alternative: "onResponse",
-			});
-		}
-
 		try {
 			const response = await this.awaitHook(hook, timeout, context);
 			stampMetadata(step, { response });

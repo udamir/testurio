@@ -403,11 +403,11 @@ Class `TimeoutError`, thrown while the test runs.
 
 ### ERR_STRICT_ORDER
 
-The message arrived before its wait step began.
+The message arrived before its wait step began, and the step has [`strictOrder: true`](/guide/matching-and-waiting#strict-order).
 
 ```text
-Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started.
-  Fix: use {alternative}() to accept it at any time, or move {method}() directly after the step that causes it.
+Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started, and the step has strictOrder: true.
+  Fix: remove strictOrder to accept it, or move {method}() directly after the step that causes it.
 ```
 
 Class `UsageError`, thrown while the test runs.
@@ -536,11 +536,12 @@ Class `UsageError`, thrown while the test runs.
 
 ### ERR_ENCODE
 
-A payload cannot be encoded: circular, BigInt, codec returns undefined, codec throws.
+A payload cannot be encoded: circular, BigInt, codec returns undefined, codec throws. In an HTTP body also a `Map`, a `Set` or another object that JSON would turn into `{}`, and a [stream](/api/core#bodies) that has been read already.
 
 ```text
 Failed to encode "{operation}" with {codec} codec on {componentType} "{component}": {reason}
   Value: {actual}
+  Fix: {hint}
 ```
 
 Class `CodecError`, thrown while the test runs.
@@ -874,7 +875,7 @@ Reported while the test runs.
 
 ### WARN_UNEXPECTED_MESSAGE
 
-A request or message reached a component and no hook matched it. A proxy that forwards it does not warn.
+A request or message reached a component and no hook matched it. A proxy that forwards it does not warn. For a `Subscriber`: a wait step accepts the message, but [has one already](/examples/message-queues#exactly-one-message).
 
 ```text
 {componentType} "{component}": {count} unexpected {kind} "{operation}"{answer}.

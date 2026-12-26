@@ -6,14 +6,14 @@
  * - Proxy: With targetAddress - forwards to target, can intercept/transform
  *
  * Request handling modes:
- * - onRequest (non-strict): Works regardless of timing
- * - waitRequest (strict): Error if request arrives before step starts
+ * - onRequest: Works regardless of timing
+ * - waitRequest: Needs one request, which may have arrived before the step starts
  */
 
 import { isDeepStrictEqual } from "node:util";
 import { checkTls, required } from "../../errors/checks";
 import { createError, type TestWarning } from "../../errors/create-error";
-import { TesturioError } from "../../errors/testurio-error";
+import { CodecError, TesturioError } from "../../errors/testurio-error";
 import type {
 	Address,
 	InvalidPart,
@@ -27,6 +27,7 @@ import type {
 	TlsConfig,
 } from "../../protocols/base";
 import { toRequestResult } from "../../protocols/base";
+import { answerWork } from "../../protocols/base/answer-work";
 import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import type { ComponentAddresses, ComponentRole, ITestCaseContext, Lifetime } from "../base/base.types";
@@ -98,8 +99,6 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	/** Clients for earlier addresses of the backend, until their last request has ended */
 	private readonly retired = new Set<ISyncClientAdapter>();
 	private readonly findings: RequestFindings;
-	/** When the request of a wait step had been handled */
-	private readonly handledAt = new WeakMap<Hook, number>();
 	private requestsInWork = 0;
 
 	readonly role: ComponentRole;
@@ -210,30 +209,14 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	}
 
 	private async executeWaitRequest(step: Step, context?: StepContext): Promise<void> {
-		const { messageType, timeout = 5000 } = step.params as { messageType: string; timeout?: number };
+		const { timeout = 5000 } = step.params as { timeout?: number };
 		const hook = this.hookOf(step);
-
-		if (hook.resolved) {
-			throw createError("ERR_STRICT_ORDER", {
-				...this.place(),
-				awaited: `request "${messageType}"`,
-				elapsed: Math.round(performance.now() - (this.handledAt.get(hook) ?? performance.now())),
-				method: "waitRequest",
-				alternative: "onRequest",
-			});
-		}
-
 		try {
-			// The handlers have run when this resolves
+			// The handlers ran when the request arrived, also before this step
 			await this.awaitHook(hook, timeout, context);
 		} finally {
 			if (!hook.persistent) this.removeHook(hook.id);
 		}
-	}
-
-	protected override resolveHook(hook: Hook, value: unknown): void {
-		if (hook.pending) this.handledAt.set(hook, performance.now());
-		super.resolveHook(hook, value);
 	}
 
 	// =========================================================================
@@ -336,21 +319,32 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			case "drop":
 				return { kind: "drop" };
 			case "forward":
-				this.checkReturned(responses.deciding, type, returned.message);
+				await this.checkReturned(responses.deciding, type, returned.message);
 				return { kind: "answer", response: returned.message, received };
 			default:
 				return { kind: "answer", response: received, received };
 		}
 	}
 
-	private checkReturned(deciding: Hook | undefined, operation: string, response: unknown): void {
+	private async checkReturned(deciding: Hook | undefined, operation: string, response: unknown): Promise<void> {
 		if (!deciding) return;
 		try {
-			this.checkChange(deciding.step, this.protocol.checkAnswer?.(response));
+			this.checkChange(deciding.step, await this.checkAnswer(operation, response));
 			this.checkOutgoing(deciding.testCaseId, { operation, direction: "response", message: response });
 		} catch (error) {
 			this.trackHookError(toError(error), deciding);
 			throw error;
+		}
+	}
+
+	/** Check an answer of the user. It resolves when the body can be sent. */
+	private async checkAnswer(operation: string, answer: unknown): Promise<InvalidPart | undefined> {
+		try {
+			const invalid = this.protocol.checkAnswer?.(answer);
+			if (!invalid) await answerWork(answer);
+			return invalid;
+		} catch (error) {
+			throw error instanceof CodecError ? error.withPlace({ ...this.place(), operation }) : error;
 		}
 	}
 
@@ -392,9 +386,9 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 				// The client gets its answer from the backend then
 				if (!outcome) throw end?.reason;
 				const response = outcome.value;
-				const invalid = this.protocol.checkAnswer?.(response);
-				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
 				const operation = stepOperation(step) ?? "";
+				const invalid = await this.checkAnswer(operation, response);
+				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
 				this.checkOutgoing(step.testCaseId, { operation, direction: "response", message: response });
 				const isFailure = this.protocol.describeFailure?.(response) !== undefined;
 				if (!isFailure && this._validation?.validateResponses !== false) {

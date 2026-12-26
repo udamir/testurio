@@ -34,7 +34,8 @@ import { HookIndex, type HookMatcher } from "./hook-index";
 import { validatePayload } from "./payload-validation";
 import { type Handler, resolveValue, type Step, type ValueOrFactory } from "./step.types";
 import { callUser, functionError, functionOf, readThrown } from "./user-function";
-import { ArrivalLog, describeWait, stepLabel, stepOperation } from "./wait-message";
+import { ArrivalLog, describeAwaited, describeWait, stepLabel, stepOperation } from "./wait-message";
+import { isStrict } from "./wait-options";
 
 /** Type of a protocol message; undefined when the component matches something else */
 export function messageTypeOf(message: unknown): string | undefined {
@@ -645,7 +646,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	}
 
 	/**
-	 * Await a hook's pending with timeout.
+	 * Await a hook's pending with timeout. What arrived before counts, unless the step has `strictOrder`.
 	 * Returns the resolved value or throws on timeout, and at once when the test case ends.
 	 */
 	protected async awaitHook(hook: Hook, timeout: number, { signal, steps }: StepContext = {}): Promise<unknown> {
@@ -654,6 +655,12 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			throw this.internalError(`${stepLabel(hook.step)} cannot wait`);
 		}
 		signal?.throwIfAborted();
+		if (hook.taken && isStrict(hook.step)) {
+			const error = this.strictOrderError(hook);
+			if (hook.resolved) throw error;
+			// What its handlers have found says more
+			await Promise.race([pending.promise, Promise.reject(error)]);
+		}
 
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let onAbort: (() => void) | undefined;
@@ -670,6 +677,16 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			clearTimeout(timer);
 			if (onAbort) signal?.removeEventListener("abort", onAbort);
 		}
+	}
+
+	/** What a strict wait step was started for has happened before */
+	protected strictOrderError({ step, takenAt = performance.now() }: Hook): UsageError {
+		return createError("ERR_STRICT_ORDER", {
+			...this.place(),
+			awaited: describeAwaited(step),
+			elapsed: Math.max(1, Math.round(performance.now() - takenAt)),
+			method: step.type,
+		});
 	}
 
 	private waitTimeout(hook: Hook, timeout: number, steps?: readonly Step[]): Error {

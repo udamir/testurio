@@ -49,7 +49,7 @@ So a mock is always in place before the request is sent, wherever it stands in t
 | Pattern | Methods | Blocking | Use Case |
 |---------|---------|----------|----------|
 | `onX` | `onRequest`, `onResponse`, `onMessage`, `onEvent` | No, except `onResponse` | Handle a message whenever it arrives |
-| `waitX` | `waitRequest`, `waitResponse`, `waitMessage`, `waitEvent` | Yes | Go on only after the message has arrived |
+| `waitX` | `waitRequest`, `waitResponse`, `waitMessage`, `waitEvent` | Yes | Go on only after the message has arrived, before the step or during it |
 
 ```typescript
 // Runs for every request of this route
@@ -62,7 +62,7 @@ mock.waitRequest('getUser', { method: 'GET', path: '/users/{id}' })
   .assert((req) => req.params.id === '1');
 ```
 
-Which hook gets a message when several match, and when a wait step fails, is described in [Matching and Waiting](/guide/matching-and-waiting).
+Which hook gets a message when several match, and how to [test the order](/guide/matching-and-waiting#strict-order) of messages, is described in [Matching and Waiting](/guide/matching-and-waiting).
 
 ## Routes of HTTP Hooks
 

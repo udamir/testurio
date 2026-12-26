@@ -28,6 +28,7 @@ const PLACES: [string, string][] = [
 	['{\\"token\\":\\"', '\\",\\"id\\":1}'],
 	["postgres://me:", "@db/users"],
 	["GET / HTTP/1.1\r\nAuthorization: Bearer ", "\r\nHost: a\r\n"],
+	['--b\r\nContent-Disposition: form-data; name="password"\r\nContent-Type: text/plain\r\n\r\n', "\r\n--b--"],
 	["-----BEGIN PRIVATE KEY-----\n", "\n-----END PRIVATE KEY-----"],
 ];
 

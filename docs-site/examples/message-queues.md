@@ -234,6 +234,18 @@ const once = testCase('an order is announced once', (test) => {
 
 For exactly three messages write three wait steps, and one for the message that follows. The rule about the order is the same as above.
 
+A message that comes again after its wait step has got one gives the test case the warning `WARN_UNEXPECTED_MESSAGE`:
+
+```text
+Subscriber "events": 1 unexpected message "order-created".
+  Nearest hook: waitMessage("order-created"), which has its message already
+```
+
+- It counts for the same topic or pattern, and only when the `matcher` accepts the message. A message that an `onMessage()` hook or another wait step takes gives no warning.
+- Only messages that arrive until the last step has ended are seen. To see a later one, let the test wait for something that the system publishes after it, as above.
+- Test cases that run at the same time get the messages of each other: give their wait steps matchers.
+- [`failOnWarnings`](/guide/errors-and-warnings#fail-on-warnings) makes the warning a failure.
+
 ## Dead Letters
 
 RabbitMQ moves a message that a program refuses to its dead letter queue. Read this queue with an adapter without an exchange:

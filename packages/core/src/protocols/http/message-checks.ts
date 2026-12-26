@@ -4,14 +4,16 @@
 
 import { isObject } from "../../errors/checks";
 import { describeValue } from "../../errors/shorten";
+import { CodecError } from "../../errors/testurio-error";
 import type { SchemaLike } from "../../validation";
 import type { InvalidPart } from "../base";
+import { noteAnswerWork } from "../base/answer-work";
 import { toHeaderList } from "./headers";
 import type { HttpHeaders, HttpResponse } from "./http.types";
 import { encodeContent } from "./proxy";
 import { isQueryValue, queryValues } from "./query";
 import { compilePath, fieldsOfSchema, METHOD, routeOfSchema } from "./routes";
-import type { FullResponse } from "./wire.types";
+import type { EncodedResponse } from "./wire.types";
 
 /** Statuses whose responses never have a body */
 const WITHOUT_BODY = new Set([204, 205, 304]);
@@ -56,7 +58,7 @@ function checkHeaders(headers: unknown): InvalidPart | undefined {
 }
 
 /** Answers that were checked, so that a body is encoded once */
-const encoded = new WeakMap<object, FullResponse>();
+const encoded = new WeakMap<object, EncodedResponse>();
 
 export function checkAnswer(answer: unknown): InvalidPart | undefined {
 	if (!isObject(answer)) return { expected: "an object { code, headers, body }", received: describeValue(answer) };
@@ -67,9 +69,13 @@ export function checkAnswer(answer: unknown): InvalidPart | undefined {
 	const wrong = checkHeaders(headers);
 	if (wrong) return wrong;
 	try {
-		encoded.set(answer, encode({ code, headers: headers as HttpHeaders, body }));
+		const response = encode({ code, headers: headers as HttpHeaders, body });
+		encoded.set(answer, response);
+		if (response.body instanceof Promise) noteAnswerWork(answer, response.body);
 		return undefined;
 	} catch (cause) {
+		// It says what to do
+		if (cause instanceof CodecError && cause.details.hint !== undefined) throw cause;
 		return { part: "body", expected: "a value that can be sent as JSON", received: describeValue(body), cause };
 	}
 }
@@ -78,12 +84,12 @@ function isStatus(code: unknown): code is number {
 	return Number.isInteger(code) && Number(code) >= 100 && Number(code) <= 599;
 }
 
-function encode({ code, headers, body }: HttpResponse): FullResponse {
+function encode({ code, headers, body }: HttpResponse): EncodedResponse {
 	return { status: code, ...encodeContent({ headers, body: WITHOUT_BODY.has(code) ? undefined : body }) };
 }
 
 /** The bytes of an answer of the user */
-export function encodeResponse(response: HttpResponse): FullResponse {
+export function encodeResponse(response: HttpResponse): EncodedResponse {
 	const known = encoded.get(response);
 	encoded.delete(response);
 	return known ?? encode(response);

@@ -65,6 +65,8 @@ const tc = testCase('typed steps', (test) => {
 
 Only fields of the service type are known. Add `headers`, `query` or `body` to the request or response when a test uses them.
 
+A body may be a `FormData`, a `URLSearchParams` or another [body of the web platform](/api/core#bodies). Handlers then get the type that arrives, for example `Uint8Array` for a `FormData`.
+
 ### Path Parameters
 
 A path with `{param}` accepts every text at this place:

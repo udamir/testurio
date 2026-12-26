@@ -70,6 +70,9 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(readable(text)).not.toContain("s3cret");
 			// F5: what toJSON() gives, not the fields of the class
 			expect(text).toContain("10.5 EUR");
+			// The other values of the body were sent, and are shown with their content
+			expect(text).toContain("refused: password=***");
+			expect(text).not.toContain("ERR_ENCODE");
 		});
 	});
 

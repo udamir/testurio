@@ -86,10 +86,17 @@ export class ArgumentCheck {
 	hookOptions(value: unknown, known: readonly string[] = ["matcher"]): void {
 		if (value === undefined) return;
 		this.knownKeys("options", value, known);
+		this.strictOrder(value.strictOrder);
 		if (value.matcher !== undefined && typeof value.matcher !== "function") {
 			throw this.invalid("options.matcher", "a function", value.matcher);
 		}
 		if (value.linkId !== undefined) this.name("options.linkId", value.linkId);
+	}
+
+	strictOrder(value: unknown): void {
+		if (value !== undefined && typeof value !== "boolean") {
+			throw this.invalid("options.strictOrder", "true or false", value);
+		}
 	}
 
 	retry(predicate: RetryPredicate<never> | undefined, timeoutOrOptions?: number | RetryOptions): void {

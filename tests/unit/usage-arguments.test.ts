@@ -157,6 +157,50 @@ describe("Functions", () => {
 	});
 });
 
+describe("strictOrder", () => {
+	const G = GET_ITEM;
+	const waits: Array<[keyof ReturnType<typeof idleComponents>, string, unknown[], object]> = [
+		["server", "waitRequest", ["getItem"], G],
+		["client", "waitResponse", ["getItem"], {}],
+		["asyncClient", "waitEvent", ["pong"], {}],
+		["asyncClient", "waitDisconnect", [], {}],
+		["asyncServer", "waitMessage", ["ping"], {}],
+		["asyncServer", "waitEvent", ["pong"], {}],
+		["asyncServer", "waitConnection", ["link"], {}],
+		["asyncServer", "waitDisconnect", ["link"], {}],
+		["subscriber", "waitMessage", ["orders"], {}],
+		["subscriber", "waitMessageFrom", [["orders"]], {}],
+	];
+	const steps = (name: keyof ReturnType<typeof idleComponents>) => {
+		const context = { phase: "test", registerStep: (_: Step) => {} };
+		const builder = idleComponents()[name].createStepBuilder(context);
+		if ("request" in builder) call(builder, "request", "getItem", G);
+		return builder;
+	};
+
+	it.each(waits)("T-FC-06: %s.%s() takes only true or false", (name, method, args, options) => {
+		for (const strictOrder of [true, false, undefined]) {
+			expect(() => call(steps(name), method, ...args, { ...options, strictOrder })).not.toThrow();
+		}
+		for (const strictOrder of ["yes", 1, null]) {
+			const { details } = refusal(steps(name), method, ...args, { ...options, strictOrder });
+			expect(details).toMatchObject({ argument: "options.strictOrder", expected: "true or false" });
+		}
+	});
+
+	it.each<[keyof ReturnType<typeof idleComponents>, string, unknown[], object]>([
+		["server", "onRequest", ["getItem"], G],
+		["server", "onResponse", ["getItem"], G],
+		["asyncClient", "onEvent", ["pong"], {}],
+		["asyncServer", "onMessage", ["ping"], {}],
+		["asyncServer", "onConnection", ["link"], {}],
+		["subscriber", "onMessage", ["orders"], {}],
+	])("T-FC-06: %s.%s() refuses it", (name, method, args, options) => {
+		const { details } = refusal(steps(name), method, ...args, { ...options, strictOrder: true });
+		expect(details.argument).toBe("options.strictOrder");
+	});
+});
+
 describe("Handlers after an answer", () => {
 	const answers: Array<[HookName, string, unknown[]]> = [
 		["Server.onRequest", "mockResponse", [() => ({ code: 200, body: { n: 1 } })]],

@@ -1,4 +1,5 @@
-import { isSecretField, isSecretKey, printBytes } from "../../../errors/redact";
+import { isSecretField, isSecretKey, printBytes, printWebBody } from "../../../errors/redact";
+import { isWebBody } from "../../../web-values";
 
 export interface SafeStringifyOpts {
 	maxBytes: number;
@@ -121,6 +122,7 @@ function unwrap(value: object): unknown {
 	if (value instanceof RegExp) return String(value);
 	if (value instanceof Error) return { __type: "Error", name: value.name, message: value.message };
 	if (value instanceof Uint8Array) return printBytes(value);
+	if (isWebBody(value)) return printWebBody(value);
 	if (!("toJSON" in value) || typeof value.toJSON !== "function") return value;
 	try {
 		return value.toJSON();

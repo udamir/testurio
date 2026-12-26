@@ -7,6 +7,7 @@
 
 import { createError } from "../../errors/create-error";
 import { BaseStepBuilder } from "../base/step-builder";
+import type { WaitOptions } from "../base/wait-options";
 import type {
 	DefaultTopics,
 	HookMessage,
@@ -79,18 +80,17 @@ export class SubscriberStepBuilder<
 	 * the one that causes the message. Every wait step needs its own message.
 	 *
 	 * @param topic - Topic name to match
-	 * @param options - Optional matcher function
+	 * @param options.matcher - Filter by the message
+	 * @param options.strictOrder - A message before the step started is an error
 	 */
 	waitMessage<const K extends string>(
 		topic: HookName<T, A, K>,
-		options?: {
-			matcher?: (message: HookMessage<T, A, K>) => boolean;
-		}
+		options?: { matcher?: (message: HookMessage<T, A, K>) => boolean } & WaitOptions
 	): SubscriberHookBuilder<HookMessage<T, A, K>> {
 		const check = this.argumentsOf("waitMessage");
 		check.name("topic", topic);
 		this.requireTestCase("waitMessage", [topic]);
-		check.hookOptions(options);
+		check.hookOptions(options, ["matcher", "strictOrder"]);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -100,6 +100,7 @@ export class SubscriberStepBuilder<
 					topic,
 					topics: [topic],
 					matcher: options?.matcher,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",
@@ -112,18 +113,17 @@ export class SubscriberStepBuilder<
 	 * Wait for a message from one of several topics.
 	 *
 	 * @param topics - Array of topic names
-	 * @param options - Optional matcher function
+	 * @param options.matcher - Filter by the message
+	 * @param options.strictOrder - A message before the step started is an error
 	 */
 	waitMessageFrom<const K extends string>(
 		topics: readonly HookName<T, A, K>[],
-		options?: {
-			matcher?: (message: HookMessage<T, A, K>) => boolean;
-		}
+		options?: { matcher?: (message: HookMessage<T, A, K>) => boolean } & WaitOptions
 	): SubscriberHookBuilder<HookMessage<T, A, K>> {
 		const check = this.argumentsOf("waitMessageFrom");
 		check.names("topics", topics);
 		this.requireTestCase("waitMessageFrom", topics);
-		check.hookOptions(options);
+		check.hookOptions(options, ["matcher", "strictOrder"]);
 		// Subscription happens in registerHook() at runtime
 		return this.registerStep(
 			{
@@ -134,6 +134,7 @@ export class SubscriberStepBuilder<
 					topic: topics.join(", "),
 					topics,
 					matcher: options?.matcher,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",

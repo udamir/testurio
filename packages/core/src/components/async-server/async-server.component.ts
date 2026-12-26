@@ -6,8 +6,8 @@
  * - Proxy: With targetAddress - forwards to target, can intercept/transform
  *
  * Message handling modes:
- * - onMessage (non-strict): Works regardless of timing
- * - waitMessage (strict): Error if message arrives before step starts
+ * - onMessage: Handles every message, whenever it arrives
+ * - waitMessage: Needs one message, which may have arrived before the step starts
  *
  * Key features:
  * - One queue for each connection and direction keeps the order of messages, also when a hook delays one
@@ -52,7 +52,6 @@ import {
 	connectFailure,
 	describeEnding,
 	protocolFacts,
-	strictOrderError,
 	UnexpectedMessages,
 	unreadableMessage,
 } from "../base/connection-traffic";
@@ -66,6 +65,7 @@ import { ServiceComponent } from "../base/service.component";
 import type { Handler, Step, ValueOrFactory } from "../base/step.types";
 import { callUser } from "../base/user-function";
 import { stepLabel, stepOperation } from "../base/wait-message";
+import { isStrict } from "../base/wait-options";
 import { AsyncServerStepBuilder } from "./async-server.step-builder";
 import type { ServerHandlerContext } from "./async-server.types";
 import { declaredLinks, Links, linkOf, usedLink } from "./links";
@@ -326,15 +326,15 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 				// Hook steps are no-op - triggered by incoming messages/events/connections
 				break;
 			case "waitMessage":
-				await this.executeWait(step, "onMessage", context);
+				await this.executeWait(step, context);
 				break;
 			case "waitEvent":
-				await this.executeWait(step, "onEvent", context);
+				await this.executeWait(step, context);
 				break;
 			case "waitConnection":
 				return this.executeWaitConnection(step, context);
 			case "waitDisconnect":
-				await this.executeWait(step, "onDisconnect", context);
+				await this.executeWait(step, context);
 				await this.executeHandlers(step, undefined);
 				break;
 			case "sendEvent":
@@ -348,19 +348,10 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		}
 	}
 
-	/**
-	 * Wait for the hook of a step. The handlers of a message have run then, those of other waits run in the step.
-	 *
-	 * @param alternative - Step that accepts at any time what this one waits for
-	 */
-	private async executeWait(step: Step, alternative: string, context?: StepContext): Promise<unknown> {
-		const { timeout = 5000, matcher } = step.params as { timeout?: number; matcher?: unknown };
+	/** Wait for the hook of a step. The handlers of a message have run then, those of other waits run in the step. */
+	private async executeWait(step: Step, context?: StepContext): Promise<unknown> {
+		const { timeout = 5000 } = step.params as { timeout?: number };
 		const hook = this.hookOf(step);
-
-		// Strict ordering check — only when no matcher is provided.
-		// With a matcher, pre-resolved hooks are expected (batch send + filtered wait pattern).
-		if (hook.resolved && !matcher) throw strictOrderError(hook, this.place(), alternative);
-
 		const linkId = linkOf(step.params);
 		const connection = linkId === undefined ? undefined : this._links.get(linkId, step.testCaseId);
 		// A message that has arrived, or the error that it caused, comes first
@@ -379,20 +370,24 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	private async executeWaitConnection(step: Step, context?: StepContext): Promise<void> {
 		const hook = this.hookOf(step);
-		// Every connection that arrives in time has a hook with a matcher, so this one is strict with it as well
-		if (hook.resolved) throw strictOrderError(hook, this.place(), "onConnection");
 		let connection: unknown;
 		try {
-			connection = await this.executeWait(step, "onConnection", context);
+			connection = await this.executeWait(step, context);
 		} catch (error) {
-			const older = this.findOlderConnection(hook);
+			const older = isStrict(step) ? this.findOlderConnection(hook) : undefined;
 			const isTimeout = error instanceof TesturioError && error.code === "ERR_WAIT_TIMEOUT";
 			if (!isTimeout || !older) throw error;
-			throw strictOrderError({ ...hook, takenAt: older.arrivedAt }, this.place(), "onConnection");
+			throw this.strictOrderError({ ...hook, takenAt: older.arrivedAt });
 		}
 		if (connection instanceof ServerConnection) {
 			await this.executeHandlers(step, connection.context, { connectionId: connection.adapter.id });
 		}
+	}
+
+	protected override waitHint(step: Step): string | undefined {
+		const hook = step.type === "waitConnection" ? this.findHookByStepId(step.id) : undefined;
+		if (!hook || !this.findOlderConnection(hook)) return undefined;
+		return `a connection was open before the test case. Let a step of the test case connect, or use onConnection("${linkOf(step.params)}").`;
 	}
 
 	/** One that the test case would have taken, but which was open before it began */
@@ -629,14 +624,22 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			const linkId = linkOf(step.params);
 			return linkId !== undefined && this._links.get(linkId, testCaseId) === connection;
 		};
-		const ended = [...this.hooks].filter((hook) => /Disconnect$/.test(hook.step.type) && isLinked(hook));
+		const waiting = new Set<string | undefined>();
+		const ended = [...this.hooks].filter((hook) => {
+			if (!/Disconnect$/.test(hook.step.type) || hook.taken || !isLinked(hook)) return false;
+			if (!hook.pending) return true;
+			// In each test case one ending is for one wait
+			if (waiting.has(hook.testCaseId)) return false;
+			waiting.add(hook.testCaseId);
+			return true;
+		});
 		for (const hook of ended) {
 			hook.callCount = (hook.callCount ?? 0) + 1;
 			// Nothing is waited for here: a handler may take its time
 			if (hook.pending) this.resolveHook(hook, undefined);
 			else this.executeHandlers(hook.step, undefined).catch((error) => this.reportOf(hook, error));
 		}
-		if (ended.length === 0) this.noteUnmatched("end of the connection");
+		if (ended.every(({ pending }) => pending)) this.noteUnmatched("end of the connection");
 
 		for (const hook of this._waitingHooks) {
 			if (!hook.taken && isLinked(hook)) this.rejectHook(hook, this.connectionClosed(hook.step, reason));

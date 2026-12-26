@@ -93,7 +93,7 @@ const client = new Client('api', {
 | `request(operation, data, traceId?)` | Send a request. `data` may be a function |
 | `request(...).retry(predicate, options?)` | Send it again while the predicate returns `true`, see [Polling & Retry](/guide/polling-and-retry) |
 | `onResponse(operation, traceId?)` | Handle the response. The step waits for it |
-| `waitResponse(operation, traceId?)` | The same, but the response must not come before the step begins |
+| `waitResponse(operation, traceId?)` | The same. Instead of the `traceId` it also takes `{ traceId?, strictOrder? }` |
 
 ```typescript
 const getUser = testCase('get a user', (test) => {
@@ -135,10 +135,12 @@ const proxy = new Server('gateway', {
 | Step | Description |
 |---|---|
 | `onRequest(operation, route)` | Handle every matching request |
-| `waitRequest(operation, route)` | Wait for a request |
+| `waitRequest(operation, route)` | Wait for a request. The route also takes `strictOrder` |
 | `onResponse(operation, route)` | Handle the response of the backend, proxy only |
 
 For HTTP the route is `{ method, path, matcher? }`. A gRPC server needs none.
+
+Every `wait...()` step, also of the components below, accepts what arrived before it began. `strictOrder: true` makes that an error, see [Strict Order](/guide/matching-and-waiting#strict-order).
 
 ```typescript
 const mockUser = testCase('mock a user', (test) => {
@@ -179,9 +181,9 @@ const wsClient = new AsyncClient('ws-client', {
 | `sendMessage(type, data)` | Send a message. `data` may be a function |
 | `disconnect()` | Close the connection |
 | `onEvent(type, { matcher? })` | Handle every event of this type |
-| `waitEvent(type, { matcher? })` | Wait for an event |
+| `waitEvent(type, { matcher?, strictOrder? })` | Wait for an event |
 | `onDisconnect()` | Handle the end of the connection, before or after this step |
-| `waitDisconnect({ matcher? })` | Wait for the end of the connection |
+| `waitDisconnect({ matcher?, strictOrder? })` | Wait for the end of the connection |
 
 ```typescript
 const pingPong = testCase('ping pong', (test) => {
@@ -239,11 +241,10 @@ const refused = testCase('wrong key', (test) => {
 });
 ```
 
-- `waitDisconnect()` needs an end while the step waits.
-- `waitDisconnect({ matcher })` needs an end that the matcher accepts, before or after the step began.
-- `onDisconnect()` accepts an end before or after the step, but does not fail when the connection stays open.
+- `waitDisconnect()` needs an end, before or after the step began. With a `matcher` it needs one that the matcher accepts.
+- `onDisconnect()` accepts the same, but does not fail when the connection stays open.
 
-An end also fails the `waitEvent()` that is waiting at that moment. Steps after the next `connect()` go on with the new connection. The first end completes all `waitDisconnect()` steps without a matcher: give each step a matcher for its own end, or use one test case for each connection.
+An end also fails the `waitEvent()` that is waiting at that moment. Steps after the next `connect()` go on with the new connection. Each end is for one `waitDisconnect()`: two steps need two ends.
 
 ### Connect Again
 
@@ -328,15 +329,15 @@ const wsMock = new AsyncServer('ws-server', {
 | Step | Description |
 |---|---|
 | `onConnection(linkId, { matcher? })` | Give a connection a name when it arrives |
-| `waitConnection(linkId, { matcher? })` | Wait for a connection of a client that connects by itself. After `connect()` of the same test use `onConnection()` |
+| `waitConnection(linkId, { matcher?, strictOrder? })` | Wait for a connection that opens in this test case. For one that is open already use `onConnection()` |
 | `onMessage(type, { linkId?, matcher? })` | Handle every message of a client |
-| `waitMessage(type, { linkId?, matcher? })` | Wait for a message |
+| `waitMessage(type, { linkId?, matcher?, strictOrder? })` | Wait for a message |
 | `sendEvent(linkId, type, data)` | Send an event to one connection |
 | `broadcast(type, data)` | Send an event to all connections |
 | `disconnect(linkId, reason?)` | End a connection, with `{ code, message }` where the protocol sends a reason |
 | `onDisconnect(linkId, handler)` | Handle the end of a connection |
-| `waitDisconnect(linkId)` | Wait for the end of a connection |
-| `onEvent(type)`, `waitEvent(type)` | Events of the backend, proxy only |
+| `waitDisconnect(linkId, { strictOrder? })` | Wait for the end of a connection |
+| `onEvent(type, { matcher? })`, `waitEvent(type, { matcher?, strictOrder? })` | Events of the backend, proxy only |
 | `onBackendDisconnect({ matcher? })` | The backend may end connections with an error, proxy only |
 
 A mock answers with `mockEvent()`. To send something without a message before it, give the connection a name:
@@ -420,8 +421,8 @@ const subscriber = new Subscriber<OrderTopics>('order-sub', { adapter: kafka });
 | Step | Description |
 |---|---|
 | `onMessage(topic, { matcher? })` | Handle every message |
-| `waitMessage(topic, { matcher? })` | Wait for a message |
-| `waitMessageFrom(topics, { matcher? })` | Wait for a message of one of several topics |
+| `waitMessage(topic, { matcher?, strictOrder? })` | Wait for a message |
+| `waitMessageFrom(topics, { matcher?, strictOrder? })` | Wait for a message of one of several topics |
 | `subscribe(topic?, params?)`, `unsubscribe(topic?)` | Subscribe while the test runs. Without a topic: all topics of the hooks |
 
 ```typescript

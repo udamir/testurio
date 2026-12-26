@@ -36,6 +36,8 @@ export interface ServerHookParams {
 	options?: object;
 	/** Further condition of the user */
 	matcher?: (request: unknown) => boolean;
+	/** Only of a wait step */
+	strictOrder?: boolean;
 }
 
 /** The matcher of the protocol; a text where the protocol tells the operation of a request */

@@ -93,6 +93,52 @@ const created = await scenario.run(createUser);
 
 An object is sent as JSON. For another format set the `Content-Type` header.
 
+## Forms and Files
+
+`FormData`, `URLSearchParams`, `Blob`, `File`, `ArrayBuffer` and `ReadableStream` are sent as `fetch()` sends them, by a client and by a mock, with their own `Content-Type`:
+
+```typescript
+interface FileApi {
+  upload: {
+    request: { method: 'POST'; path: '/files'; headers?: Record<string, string>; body: FormData };
+    response: { code: 201; body: { size: number } };
+  };
+}
+
+const files = new Client('files', {
+  protocol: new HttpProtocol<FileApi>(),
+  targetAddress: { host: 'localhost', port: 3001 },
+});
+
+const storage = new Server('storage', {
+  protocol: new HttpProtocol<FileApi>(),
+  listenAddress: { host: 'localhost', port: 3001 },
+});
+
+const upload = testCase('upload a picture', (test) => {
+  const form = new FormData();
+  form.set('album', 'holidays');
+  form.set('picture', new File(['...'], 'beach.png', { type: 'image/png' }));
+
+  test.use(files).request('upload', { method: 'POST', path: '/files', body: form });
+
+  test
+    .use(storage)
+    .onRequest('upload', { method: 'POST', path: '/files' })
+    .assert('has the album', async ({ headers, body }) => {
+      // The body has arrived as bytes. Node parses them
+      const type = headers?.['content-type'] ?? '';
+      const received = await new Response(new Uint8Array(body), { headers: { 'content-type': type } }).formData();
+      return received.get('album') === 'holidays';
+    })
+    .mockResponse(({ body }) => ({ code: 201, body: { size: body.length } }));
+
+  test.use(files).onResponse('upload').assert((res) => res.code === 201);
+});
+```
+
+The rules are in the [API reference](/api/core#bodies).
+
 ## Several Assertions
 
 ```typescript

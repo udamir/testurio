@@ -268,7 +268,7 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 		});
 	});
 
-	describe("waitEvent strict ordering violation", () => {
+	describe("waitEvent with strictOrder", () => {
 		it("should fail when event arrives before waitEvent starts", async () => {
 			const backendPort = await getFreePort();
 			const proxyPort = await getFreePort();
@@ -281,7 +281,7 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 				components: [backend, proxy, client],
 			});
 
-			// waitConnection() is strict: it must wait before the client connects, so the client is a parallel test case
+			// The first step waits for the client, which connects in a parallel test case
 			const connectTc = testCase("client connects", (test) => {
 				pause(test, 100);
 				test.use(client).connect();
@@ -301,7 +301,7 @@ describe("AsyncServer waitEvent (Proxy Mode)", () => {
 
 				// Proxy tries waitEvent but the hook was already resolved
 				// → strict ordering violation
-				test.use(proxy).waitEvent("Pong").timeout(500);
+				test.use(proxy).waitEvent("Pong", { strictOrder: true }).timeout(500);
 			});
 
 			const result = await scenario.run(tc, connectTc);

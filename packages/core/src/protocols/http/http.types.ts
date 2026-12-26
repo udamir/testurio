@@ -112,10 +112,42 @@ export type WithRequiredParams<T> = T extends { path: infer P extends string }
 		: WithFlexibleHeaders<ExpandHttpRequest<T>> & { params: ExtractPathParams<P> }
 	: WithFlexibleHeaders<T>;
 
+/** A class of the platform; never in a project without the types of Node or of the DOM */
+type PlatformClass<K extends string> = typeof globalThis extends { readonly [P in K]: { prototype: infer T } }
+	? T
+	: never;
+
+/** Whether a body has the class, also when the project does not know it */
+type IsA<TBody, TClass> = [TClass] extends [never] ? false : TBody extends TClass ? true : false;
+
+/** The value of a body on the side that receives it. A client or a mock wrote one of the platform. */
+type ReceivedBody<T> = unknown extends T
+	? T
+	: T extends Uint8Array
+		? T
+		: IsA<T, PlatformClass<"FormData">> extends true
+			? Uint8Array
+			: IsA<T, PlatformClass<"URLSearchParams">> extends true
+				? string
+				: // Their Content-Type decides
+					IsA<T, PlatformClass<"Blob"> | PlatformClass<"ReadableStream">> extends true
+					? unknown
+					: IsA<T, ArrayBuffer> extends true
+						? Uint8Array
+						: T;
+
+/** A message as it is received. One without a body of the platform stays as it is. */
+type Received<T> = T extends { body?: infer B }
+	? [B, ReceivedBody<B>] extends [ReceivedBody<B>, B]
+		? T
+		: { [K in keyof T]: K extends "body" ? ReceivedBody<T[K]> : T[K] }
+	: T;
+
 /**
  * Transform an HTTP service definition for type-safe path handling.
  * - `request`: Client perspective - expanded path, no params
  * - `serverRequest`: Server perspective - expanded path, required params
+ * - `response`: What a client gets, `responses`: What a mock returns
  *
  * This transformation happens at the protocol level, keeping
  * component types protocol-agnostic.
@@ -141,7 +173,12 @@ export type WithRequiredParams<T> = T extends { path: infer P extends string }
  */
 export type TransformHttpService<S> = {
 	[K in keyof S]: S[K] extends { request: infer R; response: infer Res }
-		? { request: ExpandHttpRequest<R>; serverRequest: WithRequiredParams<R>; response: Res }
+		? {
+				request: ExpandHttpRequest<R>;
+				serverRequest: WithRequiredParams<Received<R>>;
+				response: Received<Res>;
+				responses: Res;
+			}
 		: S[K];
 };
 
@@ -160,7 +197,12 @@ type SchemaServerRequest<T> = T extends { path: infer P extends string }
  */
 export type HttpServiceOfSchema<S extends SyncSchemaInput> = {
 	[K in keyof S]: InferSyncService<S>[K] extends { request: infer R; response: infer Res }
-		? { request: ExpandHttpRequest<R>; serverRequest: SchemaServerRequest<R>; response: Res }
+		? {
+				request: ExpandHttpRequest<R>;
+				serverRequest: SchemaServerRequest<Received<R>>;
+				response: Received<Res>;
+				responses: Res;
+			}
 		: never;
 };
 

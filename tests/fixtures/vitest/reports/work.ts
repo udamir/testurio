@@ -17,13 +17,16 @@ class Money {
 	}
 }
 
+/** A Map, a Set or an Error with no field of its own cannot be sent: JSON would lose it */
+const SENT = { sent: true };
+
 /** Values that JSON does not know, with a secret in each place */
 const EXTRA = {
 	price: new Money(1050),
 	at: new Date(0),
-	users: new Set([{ password: "s3cret" }]),
-	headers: new Map([["authorization", "Bearer s3cret"]]),
-	last: new Error("refused: password=s3cret"),
+	users: Object.assign(new Set([{ password: "s3cret" }]), SENT),
+	headers: Object.assign(new Map([["authorization", "Bearer s3cret"]]), SENT),
+	last: Object.assign(new Error("refused: password=s3cret"), SENT),
 	bytes: Buffer.from("\u0001ann password=s3cret", "latin1"),
 	run: () => 1,
 };

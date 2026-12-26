@@ -24,6 +24,7 @@ import type { Hook } from "../base/hook.types";
 import { typedMatcher } from "../base/hook-index";
 import { validatePayload } from "../base/payload-validation";
 import type { Handler, Step } from "../base/step.types";
+import { stepLabel } from "../base/wait-message";
 import type {
 	DefaultTopics,
 	IMQAdapter,
@@ -84,6 +85,13 @@ interface Delivery {
 	message: unknown;
 }
 
+/** Messages of one topic that no hook took */
+interface Unexpected {
+	count: number;
+	/** The wait step that would have taken it, but has its message */
+	nearest?: string;
+}
+
 const listNames = (names: Iterable<string>) => Array.from(names, (name) => `"${name}"`).join(", ");
 
 interface HookParams {
@@ -136,7 +144,7 @@ export class Subscriber<
 	/** Topics that the hooks of a test case name */
 	private readonly hookTopics = new Map<string, Set<string>>();
 	/** Messages of topics that no hook of the test case names, counted by topic */
-	private readonly unexpected = new Map<string, Map<string, number>>();
+	private readonly unexpected = new Map<string, Map<string, Unexpected>>();
 
 	readonly role = "resource";
 
@@ -323,6 +331,7 @@ export class Subscriber<
 			// The step of the wait runs its handlers. It does not have to wait for those of the hooks.
 			if (wait) this.resolveHook(wait, delivery);
 			const observers = hooks.filter((hook) => hook !== wait);
+			if (hooks.length === 0) this.noteDouble(testCaseId, delivery);
 			const { failed } = await this.runHooks({ hooks: observers, observers }, message, { context: delivery });
 			return !failed;
 		} catch (error) {
@@ -437,7 +446,8 @@ export class Subscriber<
 			const delivery = (await this.awaitHook(hook, timeout, context)) as Delivery;
 			await this.executeHandlers(step, delivery.message, delivery);
 		} finally {
-			this.removeHook(hook.id);
+			// One that has its message stays, to recognize a second one
+			if (!hook.taken) this.removeHook(hook.id);
 		}
 	}
 
@@ -563,14 +573,26 @@ export class Subscriber<
 		return `check that the other side sends it. ${known}; if that does not cover ${names}, ${call}.`;
 	}
 
-	private noteUnexpected(testCaseId: string, topic: string): void {
-		const counts = this.unexpected.get(testCaseId) ?? new Map<string, number>();
-		this.unexpected.set(testCaseId, counts.set(topic, (counts.get(topic) ?? 0) + 1));
+	/** A message for a wait step that has got its one. A message that every matcher refuses is none of these. */
+	private noteDouble(testCaseId: string, delivery: Delivery): void {
+		for (const hook of this.hooks.candidates(delivery.type, testCaseId)) {
+			if (!hook.pending || !hook.taken || !wouldAccept(hook, delivery)) continue;
+			this.noteUnexpected(testCaseId, delivery.type, `${stepLabel(hook.step)}, which has its message already`);
+			return;
+		}
+	}
+
+	private noteUnexpected(testCaseId: string, topic: string, nearest?: string): void {
+		const all = this.unexpected.get(testCaseId) ?? new Map<string, Unexpected>();
+		this.unexpected.set(testCaseId, all);
+		const known = all.get(topic);
+		if (known) known.count++;
+		else all.set(topic, { count: 1, nearest });
 	}
 
 	getWarnings(testCaseId: string): readonly TestWarning[] {
-		return [...(this.unexpected.get(testCaseId) ?? [])].map(([operation, count]) =>
-			createWarning("WARN_UNEXPECTED_MESSAGE", { ...this.place(), kind: "message", operation, count })
+		return [...(this.unexpected.get(testCaseId) ?? [])].map(([operation, { count, nearest }]) =>
+			createWarning("WARN_UNEXPECTED_MESSAGE", { ...this.place(), kind: "message", operation, count, nearest })
 		);
 	}
 
@@ -603,5 +625,14 @@ export class Subscriber<
 		this.failOpenWaits("the component was stopped");
 		await Promise.all([...this.subscriptions.keys()].map((testCaseId) => this.closeSubscription(testCaseId)));
 		this.clearHooks();
+	}
+}
+
+/** Asks a matcher only for a warning, so an error in it says no */
+function wouldAccept(hook: Hook, delivery: Delivery): boolean {
+	try {
+		return hook.isMatch(delivery);
+	} catch {
+		return false;
 	}
 }

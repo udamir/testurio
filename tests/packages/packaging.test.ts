@@ -48,7 +48,13 @@ async function runIn(cwd: string, command: string, ...args: string[]): Promise<s
 }
 
 /** They import only the packages, so they compile in every project */
-const TYPE_TESTS = ["mq-types.test.ts", "mq-patterns.test.ts", "mq-adapters.test.ts"];
+const TYPE_TESTS = [
+	"mq-types.test.ts",
+	"mq-patterns.test.ts",
+	"mq-adapters.test.ts",
+	"wait-order.test.ts",
+	"http-body-types.test.ts",
+];
 const FIXTURES = ["smoke.ts", "users.test.ts", "vitest.config.ts"];
 
 function tsconfigOf(files: string[], strict = true): string {
@@ -153,7 +159,7 @@ describe("Packed packages", () => {
 		expect(readFileSync(path.join(dir, "petstore.schema.ts"), "utf-8")).toContain("z.object(");
 	});
 
-	describe.each(["module", "commonjs"] as const)("Types of message queues in a project of type %s", (type) => {
+	describe.each(["module", "commonjs"] as const)("Types in a project of type %s", (type) => {
 		const dir = path.join(WORK_DIR, `types-${type}`);
 		const compilers = ["typescript-5", "typescript-6", "typescript"];
 

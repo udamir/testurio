@@ -7,11 +7,11 @@ import { isObject } from "../../errors/checks";
 import { createError, createWarning, type TestWarning } from "../../errors/create-error";
 import type { ErrorDetails } from "../../errors/render";
 import { describeValue, shorten } from "../../errors/shorten";
-import { CodecError, type UsageError } from "../../errors/testurio-error";
+import { CodecError } from "../../errors/testurio-error";
 import type { DisconnectReason, IAsyncProtocol, Message } from "../../protocols/base";
 import type { Hook } from "./hook.types";
 import { readThrown } from "./user-function";
-import { describeAwaited, stepLabel } from "./wait-message";
+import { stepLabel } from "./wait-message";
 
 /** Time that a protocol has to open a connection unless its option `timeout` says otherwise */
 const DEFAULT_CONNECT_TIMEOUT = 5000;
@@ -53,18 +53,6 @@ export function checkEnvelope(value: unknown, protocol: IAsyncProtocol, place: E
 export function unreadableMessage(error: Error): string | undefined {
 	if (!(error instanceof CodecError)) return undefined;
 	return `unreadable message: ${shorten(error.message.split("\n")[0], MAX_REASON_LENGTH)}`;
-}
-
-/** What a strict wait step was started for has happened before */
-export function strictOrderError({ step, takenAt }: Hook, place: ErrorDetails, alternative: string): UsageError {
-	const elapsed = takenAt === undefined ? undefined : Math.max(1, Math.round(performance.now() - takenAt));
-	return createError("ERR_STRICT_ORDER", {
-		...place,
-		awaited: describeAwaited(step),
-		elapsed,
-		method: step.type,
-		alternative,
-	});
 }
 
 /** Why a connection ended, in one line */
