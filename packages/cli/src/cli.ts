@@ -9,6 +9,7 @@ import { detectSourceType, resolveInputs } from "./config/schema.js";
 import { CliError, errorText, outputError } from "./errors.js";
 import type { GeneratedFile, Logger } from "./generators/types.js";
 import { assertWritable, displayPath, writeGeneratedFiles } from "./output/writer.js";
+import { RunCommand } from "./run/command.js";
 import { createLogger } from "./utils/logger.js";
 
 export function createCli(): Command {
@@ -36,6 +37,10 @@ export function createCli(): Command {
 			const logger = createLogger();
 			await runCommand(logger, () => runInit(logger));
 		});
+
+	// Its options may have the names of ours, and it reads what stands behind `--` itself
+	program.enablePositionalOptions();
+	program.addCommand(new RunCommand(program, (run) => runCommand(createLogger(), run)));
 
 	return program;
 }
@@ -197,6 +202,12 @@ export default defineConfig({
       },
     ],
   },
+  // For "testurio run", which needs @testurio/vitest and vitest
+  // run: {
+  //   include: ['tests/**/*.test.ts'],
+  //   timeout: 30_000,                 // for one test case, in ms
+  //   failOnWarnings: true,
+  // },
 });
 `;
 

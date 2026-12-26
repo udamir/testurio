@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - **`@testurio/vitest`:** each test case is a test of Vitest 5, with a filter, retries, flows and run buttons in VS Code.
+- **`testurio run`:** runs the tests with Vitest, cleans up on Ctrl+C and fails when a filter finds nothing.
 - **Reporter for Vitest:** `TesturioReporter` shows steps and warnings, and gives one `AllureReporter` the results of all test files; equal names in two files stay two tests.
 - **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
 - **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.

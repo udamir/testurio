@@ -10,9 +10,11 @@ import { failureOf, setFrames } from "./failure";
 import type { Flow, Member } from "./flow";
 import { beforeTests, checkKept, throwAll } from "./kept";
 import { type ErrorMessage, errorMessage, hiddenWarnings, plainCopy } from "./messages";
+import { cancelOnSignal, ignoreSignals } from "./stop-signals";
 import { type ScenarioStart, type TryContext, TryReport } from "./try-report";
 import {
 	afterAll,
+	commandSettings,
 	currentPosition,
 	currentTasks,
 	describe,
@@ -22,6 +24,7 @@ import {
 	type Mode,
 	outcomeOf,
 	type Position,
+	printsWarnings,
 	reporterSettings,
 	type Suite,
 	type Task,
@@ -57,6 +60,8 @@ export class ScenarioSuite {
 	private readonly errors: Error[] = [];
 	private session?: ScenarioSession;
 	private startError?: Error;
+	/** Ends when the scenario has stopped */
+	private endOnSignal?: () => void;
 	/** Errors outside of the test cases since the start, or since its end */
 	private readonly failures: ErrorMessage[] = [];
 	private readonly startInfo: ScenarioStart = { startTime: 0, errors: [] };
@@ -72,6 +77,7 @@ export class ScenarioSuite {
 		}
 		homes.set(keyOf(this.home), scenario.name);
 		this.meta.testurio = { scenario: scenario.name };
+		ignoreSignals();
 		beforeTests(() => this.start());
 		afterAll(() => this.stop(), 0);
 	}
@@ -149,8 +155,12 @@ export class ScenarioSuite {
 		const { startInfo, failures } = this;
 		startInfo.startTime = Date.now();
 		try {
-			this.session = this.scenario.session({ checkKept, onError: (error) => failures.push(errorMessage(error)) });
-			this.startError = await this.session.start();
+			const { timeout, defaultTimeout, failOnWarnings } = commandSettings() ?? {};
+			const onError = (error: Error) => failures.push(errorMessage(error));
+			const session = this.scenario.session({ checkKept, onError, timeout, defaultTimeout, failOnWarnings });
+			this.session = session;
+			this.endOnSignal = cancelOnSignal(session);
+			this.startError = await session.start();
 		} catch (error) {
 			this.startError = toError(inOwnWords(error));
 			setFrames(this.startError, [this.settings.place]);
@@ -179,6 +189,7 @@ export class ScenarioSuite {
 
 	private async stop(): Promise<void> {
 		const result = await this.session?.stop();
+		this.endOnSignal?.();
 		if (result) this.reportEnd(result);
 		// Every test has shown the error of the start
 		const shown = this.startError ? result?.testCases[0]?.error : undefined;
@@ -192,10 +203,8 @@ export class ScenarioSuite {
 	}
 
 	private reportEnd({ startTime, endTime, error, stackTrace, warnings }: TestResult): void {
-		if (!reporterSettings()) {
-			for (const text of hiddenWarnings(warnings, error)) console.warn(text);
-			return;
-		}
+		if (printsWarnings()) for (const text of hiddenWarnings(warnings, error)) console.warn(text);
+		if (!reporterSettings()) return;
 		const lateErrors = this.errors.map(errorMessage);
 		const stopErrors = [...this.failures, ...lateErrors];
 		const texts = [error, ...lateErrors.map(({ message }) => message)].filter(Boolean);

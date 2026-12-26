@@ -38,6 +38,7 @@ import {
 import { Bridge, homeOf, sentResult } from "./bridge";
 import { hiddenWarnings } from "./messages";
 import { oneProcessProject } from "./processes";
+import { reporterOptions } from "./reporter-options";
 import { checkVersion } from "./version";
 
 export interface TesturioReporterOptions {
@@ -75,6 +76,7 @@ export class TesturioReporter extends VerboseReporter {
 		checkVersion(version);
 		checkOptions("TesturioReporter", options, OPTION_RULES);
 		super();
+		reporterOptions.set(this, options);
 		this.showsAll = options.verbose === true;
 		this.reporters = [...(options.reporters ?? [])];
 	}

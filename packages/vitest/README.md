@@ -55,9 +55,11 @@ describe('Users', () => {
 
 `scenarioTests(scenario, [getUser, createUser])` runs test cases that were made with `testCase()`.
 
+Run it with `npx vitest run`, or with `npx testurio run` of [`@testurio/cli`](https://www.npmjs.com/package/@testurio/cli), which also cleans up on Ctrl+C.
+
 ## Reporter
 
-Steps of failed tests, warnings, and one Allure report for all files:
+For `vitest run`: steps of failed tests, warnings, and one Allure report for all files:
 
 ```typescript
 // vitest.config.ts

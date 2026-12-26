@@ -25,6 +25,13 @@ describe("repeatAfterCrash()", () => {
 		for (const [text] of write.mock.calls) expect(text).toContain("memory allocation of 48 bytes failed");
 	});
 
+	it("knows the crash of two threads that mix their lines", async () => {
+		vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		const left = ["memory allocation of memory allocation of 48 bytes failed\n", "fine"];
+		const result = await repeatAfterCrash(() => ({ output: left.shift() ?? "" }));
+		expect(result.output).toBe("fine");
+	});
+
 	it("gives up after two repeats, with the output", async () => {
 		vi.spyOn(process.stderr, "write").mockReturnValue(true);
 		const run = vi.fn(() => ({ output: CRASH }));
@@ -34,5 +41,7 @@ describe("repeatAfterCrash()", () => {
 });
 
 it("runNode() ends a process that never ends by itself", async () => {
-	await expect(runNode(["-e", "setInterval(() => {}, 1000)"], {}, 500)).rejects.toThrow("did not end within 500 ms");
+	await expect(runNode(["-e", "setInterval(() => {}, 1000)"], {}, { limit: 500 })).rejects.toThrow(
+		"did not end within 500 ms"
+	);
 });

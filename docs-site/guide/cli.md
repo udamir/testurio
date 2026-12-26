@@ -1,6 +1,6 @@
 # CLI
 
-`@testurio/cli` generates types and schemas from OpenAPI documents and `.proto` files.
+`@testurio/cli` generates types and schemas from OpenAPI documents and `.proto` files, and [runs tests](#run-tests).
 
 ```bash
 npm install @testurio/cli --save-dev
@@ -110,6 +110,15 @@ An operation without `operationId` gets a name from its method and path:
 | `GET /users/{userId}` | `getUsersUserId` |
 
 If two operations get the same name, the command fails with `CLI_NAME_CONFLICT`. Give one of them an `operationId`.
+
+## Run Tests
+
+```bash
+npm install testurio @testurio/vitest vitest --save-dev
+npx testurio run
+```
+
+The [Test Runner](/guide/test-runner#the-command) page shows it with an example, and the [reference](/api/cli#testurio-run-files) has all options. `generate` does not need these packages.
 
 ## Formatting
 

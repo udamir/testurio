@@ -111,7 +111,7 @@ export default defineConfig({
 - Reporters that are added to a scenario with `addReporter()` still run in the process of the test file.
 - The reporter also checks that a component with `lifetime: 'run'` has [one process](/guide/kept-components#several-test-files).
 
-On the command line: `vitest run --reporter=@testurio/vitest/reporter`.
+On the command line: `vitest run --reporter=@testurio/vitest/reporter`. [`testurio run`](/guide/test-runner#the-command) has the reporter already, and takes over these options if it is in the config.
 
 ## Errors
 

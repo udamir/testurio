@@ -22,7 +22,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "test:unit": "vitest run tests/unit tests/types",
-    "test:integration": "vitest run tests/integration",
+    "test:integration": "vitest run tests/integration tests/terminal",
     "test:packages": "vitest run tests/packages",
     "test:coverage": "vitest run --coverage",
     "bench": "pnpm --filter @testurio/core-bench bench",
@@ -40,6 +40,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.6",
     "@biomejs/biome": "^2.4.7",
+    "@lydell/node-pty": "^1.1.0",
     "@testcontainers/clickhouse": "^11.12.0",
     "@testcontainers/mongodb": "^11.12.0",
     "@testcontainers/postgresql": "^11.12.0",

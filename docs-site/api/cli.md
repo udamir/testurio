@@ -19,6 +19,36 @@ See the [CLI guide](/guide/cli) for examples.
 
 With inputs no config file is read.
 
+### `testurio run [files...]`
+
+Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). It needs `@testurio/vitest` and `vitest`. `files` are parts of file names, also `users.test.ts:12` for the test at this line.
+
+| Option | Description |
+|---|---|
+| `-t, --test-name-pattern <pattern>` | Only tests whose full name matches: `"Users > Get user"` |
+| `--parallel`, `--no-parallel` | Run test files at the same time, or one after another (default) |
+| `--max-workers <n>` | At most so many files at the same time: `4` or `50%`. Needs `--parallel` |
+| `--timeout <ms>` | Limit for one test case, `0`: none |
+| `--retry <n>` | Repeat a failed test case up to n times |
+| `--bail <n>` | Stop after n failed tests |
+| `--shard <i/n>` | Run one part of the files |
+| `--watch` | Run again when a file changes |
+| `--coverage` | Collect coverage |
+| `--reporter <name>` | One more reporter of Vitest: `junit`, `json`, `html`, `blob`. Can be repeated. `default`, `dot` and others that print replace the output |
+| `--output-file <path>` | File for the reporter. For several: `-- --outputFile.junit=<path>` |
+| `--fail-on-warnings` | Warnings fail their test |
+| `--pass-with-no-tests` | A run without tests is no error |
+| `--verbose` | Print the steps of all tests and what they have sent and received |
+| `--env-file <path>` | Read environment variables. Can be repeated: the last file wins, but not over variables that are set |
+| `-c, --config <path>` | Config file |
+| `-- <options>` | All other options of Vitest |
+
+| Exit code | Result |
+|---|---|
+| `0` | All tests have passed or are skipped |
+| `1` | A test, a start, a `stop` or the stop of a component failed, an error outside of tests, a wrong option, no test file, `-t` without a match, `.only` in CI |
+| `130`, `143` | Ctrl+C, SIGTERM |
+
 ### `testurio init`
 
 Creates `testurio.config.ts`.
@@ -67,6 +97,42 @@ Unknown fields and options are refused with `CLI_CONFIG`.
 | `includeDirs` | — | Further folders for imports |
 | `metadata.optionName` | `"required_headers"` | Method option that lists the required metadata |
 
+### Options of `run`
+
+```typescript
+import { defineConfig } from '@testurio/cli';
+import { AllureReporter } from '@testurio/reporter-allure';
+
+export default defineConfig({
+  run: {
+    include: ['tests/e2e/**/*.test.ts'],
+    timeout: 30_000,
+    failOnWarnings: true,
+    reporters: [new AllureReporter({ includePayloads: true })],
+  },
+});
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `include`, `exclude` | As in `vitest.config.ts` | Test files, from the current folder. Not for a `vitest.config.ts` with `projects` |
+| `parallel` | `false` | Run test files at the same time |
+| `maxWorkers` | As in Vitest | At most so many files at the same time: `4` or `"50%"`. Needs `parallel: true` |
+| `timeout` | None | Limit for one test case in ms, `0`: none |
+| `failOnWarnings` | `false` | Warnings fail their test |
+| `verbose` | `false` | Print the steps of all tests and what they have sent and received |
+| `reporters` | `[]` | [Reporters of testurio](/guide/reporting), in a config in TypeScript or JavaScript |
+
+Only `testurio run` reads them, not `vitest` and not an editor. Options of Vitest, such as `retry` or `projects`, belong into `vitest.config.ts`.
+
+The first one that is set counts:
+
+| Setting | Order |
+|---|---|
+| Time limit | `--timeout`, `timeout` of the scenario, `run.timeout` |
+| Parallel files | `--parallel`, `--no-parallel`, `run.parallel`, `fileParallelism` in `vitest.config.ts` |
+| Others | Flag, `testurio.config.ts`, `vitest.config.ts`. `failOnWarnings` and `verbose` are on when one place switches them on |
+
 ## Errors
 
 An error is printed as `error [CODE]: text`, and the exit code is `1`:
@@ -90,12 +156,13 @@ error [CLI_INVALID_SPEC]: Invalid OpenAPI spec.
 | `CLI_INVALID_SPEC` | An OpenAPI document has errors. All of them are listed |
 | `CLI_NAME_CONFLICT` | Two operations or types get the same name |
 | `CLI_OUTPUT` | The output cannot be written |
+| `CLI_RUN` | `testurio run` cannot start the tests, or no test has run |
 
 ## Use in Code
 
 | Export | Description |
 |---|---|
-| `defineConfig(config)` | Types for the config file |
+| `defineConfig(config)` | Types for the config file. That of the section `run` is `RunConfig` |
 | `createCli()` | The command, a `Command` of `commander` |
 | `loadConfig(path?)` | Reads and checks a config file: `{ config, filepath }` |
 | `configSchema` | Zod schema of the config |

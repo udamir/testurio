@@ -53,6 +53,8 @@ export default defineConfig({
 
 A reporter that is added with `addReporter()` works too, but each test file has an object of its own.
 
+`testurio run` takes them from [`run.reporters`](/api/cli#options-of-run) of `testurio.config.ts`.
+
 ## Allure
 
 ```bash

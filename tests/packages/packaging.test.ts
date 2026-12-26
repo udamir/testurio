@@ -1,5 +1,5 @@
 /**
- * Builds and packs the packages, and uses the archives like a project that installs them from npm.
+ * Packs the built packages (pnpm build), and uses the archives like a project that installs them from npm.
  */
 
 import { execFile } from "node:child_process";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SmokeOutput } from "../fixtures/packages/smoke";
-import { cleanEnv } from "../helpers/run-vitest";
+import { checkBuilt, cleanEnv } from "../helpers/run-vitest";
 
 const run = promisify(execFile);
 
@@ -97,8 +97,7 @@ async function runSmoke(dir: string): Promise<SmokeOutput> {
 
 beforeAll(async () => {
 	mkdirSync(ARCHIVES_DIR, { recursive: true });
-	// With coverage other tests use the built packages at this time, so they are built before the run
-	if (!process.env.NODE_V8_COVERAGE) await runIn(ROOT_DIR, "pnpm", "build");
+	checkBuilt(folders.map((folder) => path.basename(folder)));
 	await runIn(ROOT_DIR, "pnpm", "--recursive", "--filter", "./packages/*", "pack", "--pack-destination", ARCHIVES_DIR);
 }, 180_000);
 

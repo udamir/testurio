@@ -42,7 +42,7 @@ describe("error page", () => {
 	});
 
 	it("T-HOK-35: an error of @testurio/vitest leaves out the lines without a value", () => {
-		const details = { componentType: "Server", component: "proxy" };
+		const details = { componentType: "Server", component: "proxy", isolation: "isolate: false," };
 		const error = vitestError("ERR_KEPT_ISOLATED", details);
 		expect(error).toBeInstanceOf(UsageError);
 		expect(error).toMatchObject({ code: "ERR_KEPT_ISOLATED", details });

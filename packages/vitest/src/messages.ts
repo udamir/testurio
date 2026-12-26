@@ -17,6 +17,19 @@ export interface TesturioSettings {
 	payloads: boolean;
 }
 
+/** From `testurio run` to the tests, by `provide()` */
+export interface CommandSettings {
+	/** Limit for one test case (ms). Wins over the scenario */
+	timeout?: number;
+	/** Limit for the test cases of a scenario without one */
+	defaultTimeout?: number;
+	failOnWarnings: boolean;
+	/** The chosen reporter of Vitest does not show the warnings of tests that pass */
+	printsWarnings: boolean;
+	/** For errors after the end of the run, of which Vitest may not hear any more. One JSON text for each line */
+	lateErrorsFile?: string;
+}
+
 /** An error as plain values */
 export interface ErrorMessage {
 	name: string;
@@ -74,6 +87,8 @@ declare module "vitest" {
 	interface ProvidedContext {
 		/** Missing without the reporter of testurio */
 		testurio?: TesturioSettings;
+		/** Missing without `testurio run` */
+		testurioCommand?: CommandSettings;
 	}
 	interface TaskMeta {
 		testurio?: ScenarioMeta;

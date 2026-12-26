@@ -56,11 +56,21 @@ describe("package.json", () => {
 					types: { import: "./dist/reporter.d.ts", require: "./dist/reporter.require.d.ts" },
 					default: "./dist/reporter.js",
 				},
+				"./run": {
+					types: { import: "./dist/run.d.ts", require: "./dist/run.require.d.ts" },
+					default: "./dist/run.js",
+				},
 				"./package.json": "./package.json",
 			},
 			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.1" },
 		});
 		expect(manifest).not.toHaveProperty("dependencies");
+	});
+
+	it("T-64: the command line works without vitest", () => {
+		const { peerDependencies, peerDependenciesMeta } = manifestOf("cli");
+		expect(peerDependencies).toMatchObject({ "@testurio/vitest": "workspace:^", vitest: "^5.1.1" });
+		expect(peerDependenciesMeta).toEqual({ "@testurio/vitest": { optional: true }, vitest: { optional: true } });
 	});
 
 	it.each(
