@@ -22,7 +22,6 @@ const adapter = new RabbitMQAdapter({
 
 interface Topics {
   'orders.created': { orderId: string };
-  'orders.#': { orderId: string };
 }
 
 const publisher = new Publisher<Topics>('pub', { adapter });
@@ -69,6 +68,8 @@ const configured = new RabbitMQAdapter({
 });
 ```
 
+All options are in the [documentation](https://udamir.github.io/testurio/api/adapter-rabbitmq).
+
 With `autoAck: false` a message is acknowledged after its `onMessage` hooks have run, and rejected without requeue when one of them fails. A message for a `waitMessage` step is acknowledged when it arrives.
 
 ## Without an Exchange
@@ -95,32 +96,32 @@ A queue gives each message to one consumer only. Patterns and queues that alread
 const withOptions = testCase('publish with options', (test) => {
   test.use(publisher).publish('orders.created', { orderId: '123' }, {
     routingKey: 'eu.orders.created', // Default: the topic
-    key: 'order-123',                // message.key of the subscriber, does not change the routing
     headers: { source: 'test' },
+    correlationId: 'request-1',
+    replyTo: 'answers',
   });
 });
 ```
 
 ## Topic Patterns
 
-RabbitMQ topic exchange supports pattern matching:
+With a topic exchange a subscriber can use patterns. They need no entry in the type of the topics:
 
-- `*` matches exactly one word (e.g., `orders.*` matches `orders.created`)
-- `#` matches zero or more words (e.g., `orders.#` matches `orders.created.eu`)
+- `*` stands for exactly one word: `orders.*` matches `orders.created`
+- `#` stands for any number of words: `orders.#` matches `orders.created.eu`
+
+`message.topic` is the real topic.
 
 ## Message Metadata
 
-Access RabbitMQ-specific metadata from received messages:
-
 ```typescript
-import { getRoutingKey, isRedelivered } from '@testurio/adapter-rabbitmq';
-
 const metadata = testCase('reads the metadata', (test) => {
   test
     .use(subscriber)
     .waitMessage('orders.#')
-    .assert('routing key', (message) => getRoutingKey(message.metadata) === 'orders.created')
-    .assert('is new', (message) => !isRedelivered(message.metadata));
+    .assert('routing key', (message) => message.metadata.routingKey === 'orders.created')
+    .assert('is new', (message) => !message.metadata.redelivered)
+    .assert('type', (message) => message.metadata.properties.contentType === 'application/json');
 });
 ```
 

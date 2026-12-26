@@ -1,13 +1,11 @@
 /**
- * ProtobufCodec — first-class protobuf `Codec` with per-topic message-type
- * dispatch via an ordered bindings array.
+ * Codec for protobuf. The topic of a message chooses its type.
  *
- * Each binding pairs a matcher (`string` exact / `RegExp` / predicate) with
- * a fully-qualified protobuf type name. The codec uses the dispatch `key`
- * (set by the adapter to the **concrete** topic, per task 034 R1) to pick
- * which `protobuf.Type` to encode/decode. First match wins.
+ * Each binding has a matcher (text, RegExp or function) and the full name of a message type. The
+ * adapter passes the real topic of the message as `key`, never the pattern of a subscription. The
+ * first binding that matches counts.
  *
- * Throws `CodecError` when no entry matches the key. No silent fallback.
+ * Throws `CodecError` when no binding matches the key.
  */
 
 import { existsSync } from "node:fs";
@@ -18,21 +16,15 @@ import { CodecError } from "testurio";
 import { createError, describeValue, isObject } from "testurio/internal";
 
 /**
- * A matcher decides whether a given runtime key resolves to a binding entry.
+ * Whether a binding is for the topic of a message:
  *
- * - `string` — exact equality (`key === match`).
- * - `RegExp` — `match.test(key)`. Use anchored regex (`^…$`) for strict
- *   single-segment matching; unanchored is allowed.
- * - `(key) => boolean` — predicate. Use this to compose with the adapter
- *   matcher utilities exposed by task 039 (`matchAmqpTopic` from
- *   `@testurio/adapter-rabbitmq`, `matchGlobChannel` from
- *   `@testurio/adapter-redis`, `matchRegex` from `@testurio/adapter-kafka`),
- *   or for any custom runtime condition.
+ * - a text: the topic is equal to it
+ * - a RegExp: `match.test(topic)`. Use `^` and `$` to match the whole topic
+ * - a function: gets the topic and returns a boolean
  *
- * The predicate is invoked with the concrete topic key per the R1 invariant —
- * never a subscription pattern. Predicates that throw are treated as
- * "no match" and the scan continues; the last thrown error is captured on
- * `CodecError.cause` if no later entry matches (R7).
+ * The topic is the real one of the message, not the pattern of a subscription. On RabbitMQ it is the
+ * routing key and can be empty. A function that throws does not match; when no other binding
+ * matches, its error is the `cause` of the `CodecError`.
  */
 export type ProtobufBindingMatch = string | RegExp | ((key: string) => boolean);
 
@@ -64,10 +56,7 @@ export interface ProtobufCodecOptions {
 	 * - `string[]` — load several files into one root in a single call.
 	 *   Use this when your bindings span multiple top-level `.proto` files.
 	 *
-	 * R4 (v2.1): the previous `protobuf.Root` escape hatch is dropped —
-	 * `instanceof protobuf.Root` is fragile across duplicate protobufjs
-	 * installs. `protoc -I include/path` semantics are covered by
-	 * `includePaths` below.
+	 * For the folders of `protoc -I` use `includePaths`.
 	 */
 	proto: string | string[];
 
@@ -95,10 +84,9 @@ export interface ProtobufCodecOptions {
 
 	/**
 	 * protobufjs `toObject` options applied on every decode.
-	 * Defaults (A9): `{ defaults: true, longs: String, enums: String }`.
-	 * `bytes` is intentionally NOT defaulted — protobufjs's native default
-	 * (`bytes → Uint8Array`) kicks in, which is what binary-envelope use
-	 * cases want. Override to get base64 strings or `Array`s.
+	 * Default: `{ defaults: true, longs: String, enums: String }`.
+	 * Fields of the type `bytes` are a `Uint8Array`. Set `bytes` to get a
+	 * base64 text or an `Array`.
 	 */
 	decodeOptions?: protobuf.IConversionOptions;
 
@@ -170,7 +158,7 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 			type: this.findType(type, index, options.bindings),
 		}));
 
-		// A9: `bytes` omitted so protobufjs's native `bytes → Uint8Array` kicks in.
+		// Without `bytes` protobufjs gives a Uint8Array
 		this.decodeOptions = options.decodeOptions ?? {
 			defaults: true,
 			longs: String,
@@ -225,9 +213,8 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 	/**
 	 * First-match-wins resolution over the entries array.
 	 *
-	 * R7: predicates that throw are treated as "no match" and the scan
-	 * continues, BUT the last thrown error is captured in `predicateThrow`
-	 * so the no-match `CodecError` can surface it via `.cause`.
+	 * A predicate that throws does not match. Its error is kept in
+	 * `predicateThrow`, for the `cause` of the `CodecError` when nothing matches.
 	 */
 	private matchEntry(key: string): {
 		hit?: ResolvedEntry;
@@ -282,8 +269,7 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 	}
 
 	/**
-	 * M-5: when subject is Uint8Array, log byteLength + first-16-byte hex
-	 * preview instead of the raw bytes. Prevents large-payload log spam.
+	 * Of bytes only the length and the first 16 go into the error.
 	 */
 	private truncateSubject(subject: unknown): unknown {
 		if (subject instanceof Uint8Array) {

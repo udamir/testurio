@@ -2,8 +2,8 @@
  * JSON Codec
  *
  * Default codec implementation using JSON serialization.
- * Supports custom reviver/replacer functions for advanced use cases.
- * Works with any data type - protocol messages, MQ payloads, etc.
+ * Takes custom reviver and replacer functions.
+ * Used for messages of protocols and payloads of message queues.
  */
 
 import type { Codec, WireFormat } from "./codec.types";
@@ -114,9 +114,7 @@ export class JsonCodec implements Codec<string> {
 	 * Decode a JSON wire payload to data.
 	 *
 	 * Accepts both `string` and `Uint8Array`/`Buffer` (UTF-8). When given bytes,
-	 * normalizes them to a UTF-8 string before parsing. This lets MQ adapters
-	 * pass raw transport bytes directly without any text/binary dispatch logic
-	 * leaking into the adapter layer.
+	 * reads them as UTF-8, so adapters can pass the bytes of the broker.
 	 *
 	 * The dispatch key belongs to `Codec.decode`. JsonCodec does not use it.
 	 */

@@ -27,7 +27,7 @@ A line of a text is left out when its values are missing.
 
 ### ERR_INVALID_OPTION
 
-An option of a component, protocol, adapter, codec, reporter or scenario is missing, has the wrong type or range, or contradicts another one. Thrown by the constructor.
+An option of a component, protocol, adapter, codec, reporter or scenario is missing, has the wrong type or range, or contradicts another one. Thrown by the constructor. For the options of `publish()` and the entries of `publishBatch()` it is thrown while the test runs, and nothing is sent.
 
 ```text
 Invalid option "{path}" for {owner}: expected {expected}, received {received}.
@@ -38,7 +38,7 @@ Class `UsageError`, thrown when the test is defined.
 
 ### ERR_INVALID_ARGUMENT
 
-An argument of a step, hook or helper is missing or has the wrong type: a predicate that is no function, an empty topic, an exec() without callback, a NaN timeout, run(undefined).
+An argument of a step, hook or helper is missing or has the wrong type: a predicate that is no function, an empty topic, an exec() without callback, a NaN timeout, run(undefined). While the test runs: the payload `undefined` of publish(), and an own adapter that does not [pass on the names of a pattern](/advanced/custom-adapter#an-adapter-around-another-one).
 
 ```text
 {method}() of {owner}: argument "{argument}" must be {expected}, received {received}.
@@ -478,7 +478,7 @@ Class `ExpectAssertionError`, thrown while the test runs.
 
 ### ERR_VALIDATION
 
-A payload does not pass its schema: automatic, or by validate().
+A payload does not pass its schema: automatic, or by validate(). For a message queue the text names the pattern when its schema was used.
 
 ```text
 {kind} failed: {direction} "{operation}" ({schemaOf}) of {componentType} "{component}" does not match its schema.
@@ -547,7 +547,7 @@ Class `CodecError`, thrown while the test runs.
 
 ### ERR_DECODE
 
-Received bytes cannot be decoded. Later messages still arrive.
+Received bytes cannot be decoded. Later messages still arrive. Also a message that is not in the form of `envelope: true` of [Redis](/api/adapter-redis#keys-and-headers).
 
 ```text
 Failed to decode a message with {codec} codec on {componentType} "{component}": {reason}
@@ -662,7 +662,7 @@ Class `UsageError`, thrown while the test runs.
 
 ### ERR_PUBLISH
 
-A publish or one entry of publishBatch() is refused by the broker or cannot be routed.
+A publish or one entry of publishBatch() is refused by the broker, gets no answer, or names a partition that does not exist.
 
 ```text
 Publisher "{component}": publishing to "{topic}" failed: {reason}{entries}.
@@ -916,7 +916,7 @@ Reported when the test is defined.
 
 ### WARN_NO_RECEIVER
 
-broadcast() reaches no connection, or a publish returns 0 receivers on Redis Pub/Sub.
+broadcast() reaches no connection, or a published message no subscriber of Redis Pub/Sub or no queue of RabbitMQ.
 
 ```text
 {componentType} "{component}": {method}("{operation}") reached nobody.
