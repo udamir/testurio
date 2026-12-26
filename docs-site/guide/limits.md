@@ -13,8 +13,11 @@ With [`@testurio/vitest`](/guide/test-runner):
 - `test()`, `test.describe()` and `scenarioTest()` have to be called while the file is loaded, not in a test or in a promise that nobody awaits.
 - `scenarioTest()` has to be called in the test file, not in a module that several files import.
 - Ctrl+C in `vitest run` ends the process without `after()` and `stop`, see [Ctrl+C](/guide/test-runner#ctrl-c).
-- A component with `lifetime: 'run'` needs one process for all files, see [Several Test Files](/guide/kept-components#several-test-files).
-- **Editors:** a config in a variable, `scenarioTest(config)`, shows an entry `config` that is no test. Write the object into the call. Vitest 5.1.0 shows such an entry also for an object, until the first run: use 5.1.1 or later.
+- A component with `lifetime: 'run'` needs one process for all files, one project and one environment, see [Several Test Files](/guide/kept-components#several-test-files).
+- [Warnings](/guide/errors-and-warnings#warnings) of a passed test are not shown. `failOnWarnings: true` in `scenarioTest()` makes them failures.
+- `expect.requireAssertions` in the config of Vitest counts only its own `expect()`. A test without one fails, also when all checks of testurio have passed.
+- `toMatchSnapshot()` of Vitest does not work in test cases that run at the same time.
+- **Editors:** a config in a variable, `scenarioTest(config)`, shows an entry `config` that is no test. Write the object into the call.
 - **Editors:** `testCase()` with `scenarioTests()` has its own button only in the same file. When it stands outside of the `describe()`, the first click runs nothing.
 
 ## HTTP

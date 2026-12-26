@@ -7,8 +7,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const types = readFileSync("dist/index.d.ts", "utf8");
 const written = types.replace(
-	/^import (\{[^}]*\}) from ['"]testurio['"];$/m,
-	'import type $1 from "testurio" with { "resolution-mode": "require" };'
+	/^import (?:type )?(\{[^}]*\}) from ['"](testurio(?:\/[\w-]+)?)['"];$/gm,
+	'import type $1 from "$2" with { "resolution-mode": "require" };'
 );
-if (written === types) throw new Error("dist/index.d.ts has no import of testurio");
+// `export ... from`, `import * as` and `import("testurio")` need another form
+const left = written.split("\n").find((line) => /['"]testurio['"/](?!.*"resolution-mode")/.test(line));
+if (written === types || left) throw new Error(`dist/index.d.ts: unexpected import of testurio: ${left ?? "none"}`);
 writeFileSync("dist/require.d.ts", written);

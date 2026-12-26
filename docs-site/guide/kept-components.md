@@ -96,7 +96,7 @@ describe('Orders', () => {
 });
 ```
 
-`'run'` needs one process for all files. Without these two lines the first file passes, and the others fail with [`ERR_KEPT_PARALLEL`](/api/errors#err_kept_parallel) or [`ERR_KEPT_ISOLATED`](/api/errors#err_kept_isolated):
+`'run'` needs one process for all files. Without these two lines only the first process that Vitest starts may use the component. Tests in the others fail, also those of the only file with the component. The error is [`ERR_KEPT_PARALLEL`](/api/errors#err_kept_parallel) or [`ERR_KEPT_ISOLATED`](/api/errors#err_kept_isolated):
 
 ```typescript
 // vitest.config.ts
@@ -110,7 +110,9 @@ export default defineConfig({
 });
 ```
 
-The files then share module state, module mocks, globals and fake timers. Put tests that need isolation into a [project](https://vitest.dev/guide/projects) of their own.
+These files have to be in one project of Vitest and have one environment. For a second project, or a file with `// @vitest-environment`, Vitest starts another process, and the component stops and starts again without an error.
+
+The files share module state, module mocks, globals and fake timers. Put tests that need isolation into a [project](https://vitest.dev/guide/projects) of their own.
 
 When a `'file'` component does not stop, its file fails. When a `'run'` component does not stop, the reason is written to stderr, and the exit code of Vitest stays as it is.
 
@@ -140,7 +142,7 @@ Hooks and mocks still belong to their scenario. Between two scenarios a proxy fo
 
 ## When a Connection Ends
 
-A kept `AsyncClient` that lost its connection between two test cases opens a new one, and the test case gets the warning [`WARN_KEPT_RECONNECTED`](/api/errors#warn_kept_reconnected). The new connection has no login and no subscriptions. If the connection breaks during a test case, that test case fails.
+A kept `AsyncClient` that lost its connection between two test cases opens a new one, and its result has the warning [`WARN_KEPT_RECONNECTED`](/api/errors#warn_kept_reconnected). The new connection has no login and no subscriptions. If the connection breaks during a test case, that test case fails.
 
 A kept proxy survives a restart of its backend:
 

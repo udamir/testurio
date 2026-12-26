@@ -1,0 +1,2 @@
+# Tests compare texts of files, also on Windows
+* text=auto eol=lf

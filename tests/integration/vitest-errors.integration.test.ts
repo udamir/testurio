@@ -2,8 +2,11 @@
  * What a failed test case shows in Vitest, for each protocol.
  */
 
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { firstPlace, lineOf, runVitest, type VitestRun } from "../helpers/run-vitest";
+import { firstPlace, lineOf, runVitest, TEMP, type VitestRun } from "../helpers/run-vitest";
 
 describe("Failed test cases", { timeout: 60_000 }, () => {
 	let run: VitestRun;
@@ -35,6 +38,27 @@ describe("Failed test cases", { timeout: 60_000 }, () => {
 		expect(run.output).toContain('Expected: "Bob"\nReceived: "Alice"');
 		expect(run.output).toContain('-   "password": "***",');
 		expect(run.output).not.toContain("s3cret");
+	});
+
+	it("T-112: shows the difference once, in the diff of Vitest", () => {
+		const [error] = run.tests.get("HTTP > Native expect")?.errors ?? [];
+		expect(error).toContain('  Expected: toEqual {\n  "label": "two"\n}\n  Received: {\n  "label": "one"\n}\n  At: ');
+		expect(error).not.toContain("Diff:");
+		// Vitest shows none for this one
+		expect(run.tests.get("HTTP > Undefined expected")?.errors[0]).toContain("Diff: \n  - undefined\n  + {");
+	});
+
+	it.each([
+		["with NO_COLOR", {}],
+		["with colours in the terminal", { NO_COLOR: undefined, FORCE_COLOR: "1" }],
+	])("T-112: no colour codes in the files of JSON and JUnit, %s", async (_, env) => {
+		const junit = path.join(TEMP, `${randomUUID()}.xml`);
+		const colored = await runVitest(["errors.test.ts", "--reporter=junit", `--outputFile.junit=${junit}`], { env });
+		const text = readFileSync(junit, "utf8") + [...colored.tests.values()].flatMap(({ errors }) => errors).join("\n");
+		rmSync(junit);
+		expect(text).toContain("Received: {");
+		expect(text).not.toMatch(/\[\d+m/);
+		expect(/\[3[12]m/.test(colored.output)).toBe("FORCE_COLOR" in env);
 	});
 
 	it("T-42: a failed test case leaves the next one alone", () => {

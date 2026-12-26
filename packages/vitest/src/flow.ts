@@ -2,21 +2,22 @@
  * The test cases of a `test.describe()` with `stopOnFailure`.
  */
 
-import { prefixed } from "./failure";
+import { prefixed, setFrames } from "./failure";
 
 export interface Member {
 	name: string;
 	/** Marked with test.skip(): it does not run, and the others do not wait for it */
 	isSkipped: boolean;
+	/** What Vitest says after its own test and all hooks. undefined: its test was left out, for example by a filter */
+	outcome(): string | undefined;
 	/** Returns why it failed */
 	run(signal: AbortSignal): Promise<Error | undefined>;
 }
 
 export class Flow {
 	private readonly members: Member[] = [];
+	/** They have run inside of a later one */
 	private readonly passed = new Set<Member>();
-	/** The test that failed last. Its own retry still runs. */
-	private failed?: Member;
 
 	constructor(private readonly name: string) {}
 
@@ -26,26 +27,32 @@ export class Flow {
 
 	/** Why a test does not run */
 	skipNote(member: Member): string | undefined {
-		return this.failed && this.failed !== member ? `"${this.failed.name}" failed` : undefined;
+		const failed = this.before(member).find((earlier) => earlier.outcome() === "fail");
+		return failed && `"${failed.name}" failed`;
 	}
 
 	/** Runs a test, and before it those that a filter has left out */
 	async run(member: Member, signal: AbortSignal): Promise<Error | undefined> {
-		const error = (await this.runEarlier(member, signal)) ?? (await member.run(signal));
-		this.failed = error && member;
-		if (!error) this.passed.add(member);
-		return error;
-	}
-
-	private async runEarlier(member: Member, signal: AbortSignal): Promise<Error | undefined> {
-		for (const earlier of this.members.slice(0, this.members.indexOf(member))) {
-			if (earlier.isSkipped || this.passed.has(earlier)) continue;
-			const error = await earlier.run(signal);
+		for (const earlier of this.before(member)) {
+			if (earlier.isSkipped || earlier.outcome() || this.passed.has(earlier)) continue;
+			// Vitest counts expect.soft() for the test that is running, and testurio does not see it
+			const error = (await earlier.run(signal)) ?? (member.outcome() === "fail" ? softError() : undefined);
 			if (error) {
 				return prefixed(error, `"${earlier.name}", which runs before "${member.name}" in "${this.name}", failed: `);
 			}
 			this.passed.add(earlier);
 		}
-		return undefined;
+		return member.run(signal);
 	}
+
+	private before(member: Member): Member[] {
+		return this.members.slice(0, this.members.indexOf(member));
+	}
+}
+
+/** Vitest shows the failed check itself, with its line */
+function softError(): Error {
+	const error = new Error("an expect.soft() of Vitest");
+	setFrames(error, []);
+	return error;
 }

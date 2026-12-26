@@ -263,4 +263,4 @@ const recovers = testCase('recovers after one failure', (test) => {
 });
 ```
 
-A second mock for the same route would never be asked: the first one answers every call, and the test case gets the warning `WARN_UNREACHABLE_MOCK`. The counter keeps its value between runs of the test case; reset it in the test when a test case runs more than once.
+A second mock for the same route would never be asked: the first one answers every call, and the result has the warning `WARN_UNREACHABLE_MOCK`. The counter keeps its value between runs of the test case; reset it in the test when a test case runs more than once.

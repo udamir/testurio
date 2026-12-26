@@ -54,7 +54,7 @@ describe("package.json", () => {
 				},
 				"./package.json": "./package.json",
 			},
-			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.0" },
+			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.1" },
 		});
 		expect(manifest).not.toHaveProperty("dependencies");
 	});

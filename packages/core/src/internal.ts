@@ -26,7 +26,7 @@ export { formatAddress, isKept } from "./components/base/component-roles";
 export { connectFailure } from "./components/base/connection-traffic";
 export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
 export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/safe-stringify";
-export { captureSourceFrame } from "./components/base/expect/source-frame";
+export { captureSourceFrame, pathBelow } from "./components/base/expect/source-frame";
 export type { Hook } from "./components/base/hook.types";
 export {
 	BaseHookBuilder,

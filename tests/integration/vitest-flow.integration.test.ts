@@ -27,6 +27,54 @@ describe("Flow", { timeout: 60_000 }, () => {
 		expect(run.named("passed")).toContain("Shop > Free > Two");
 	});
 
+	const HOOKS = {
+		beforeEach: "before",
+		afterEach: "after",
+		onTestFinished: "finished",
+		aroundEach: "around",
+		"expect.soft": "soft",
+	};
+
+	it.each(
+		Object.entries(HOOKS)
+	)("T-111: a member that only Vitest fails, by %s, ends the flow", async (hook, label) => {
+		const run = await runVitest(["flow-hooks.test.ts", "-t", `${hook} `]);
+
+		expect(run.exitCode).toBe(1);
+		expect(run.named("failed")).toEqual([`${hook} > Checkout > A`]);
+		expect(run.output.match(/\["A" failed\]/g)).toHaveLength(2);
+		// Nothing of it runs hidden in a later one
+		expect(run.only("begin")).toEqual(hook === "beforeEach" ? [] : [`begin ${label} A`]);
+	});
+
+	it.each(Object.entries(HOOKS))("T-111: its retry passes, and the later ones run: %s", async (hook, label) => {
+		const run = await runVitest(["flow-hooks.test.ts", "--retry=1", "-t", `${hook} `]);
+
+		expect(run.exitCode).toBe(0);
+		expect(run.named("passed")).toEqual(["A", "B", "C"].map((name) => `${hook} > Checkout > ${name}`));
+		const tries = hook === "beforeEach" ? ["A", "B", "C"] : ["A", "A", "B", "C"];
+		expect(run.only("begin")).toEqual(tries.map((name) => `begin ${label} ${name}`));
+	});
+
+	it("T-111: expect.soft() in a member that runs before the selected one", async () => {
+		const args = ["flow-hooks.test.ts", "-t", "expect.soft > Checkout > B"];
+		const run = await runVitest(args);
+		expect(run.exitCode).toBe(1);
+		expect(run.only("begin")).toEqual(["begin soft A"]);
+		expect(run.output).toContain('Error: "A", which runs before "B" in "Checkout", failed: an expect.soft() of Vitest');
+
+		const retried = await runVitest([...args, "--retry=1"]);
+		expect(retried.exitCode).toBe(0);
+		expect(retried.only("begin")).toEqual(["begin soft A", "begin soft A", "begin soft B"]);
+	});
+
+	it("T-111: a member that a hook skips does not run hidden in the next one", async () => {
+		const run = await runVitest(["flow-hooks.test.ts", "-t", "skip "]);
+		expect(run.exitCode).toBe(0);
+		expect(run.named("passed")).toEqual(["skip > Checkout > B"]);
+		expect(run.only("begin")).toEqual(["begin skip B"]);
+	});
+
 	it("T-22: a retry of the failed member runs, and then the later ones", async () => {
 		const run = await flow(["--retry=1"], "Order:1");
 		expect(run.exitCode).toBe(0);

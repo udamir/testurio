@@ -4,7 +4,7 @@
 
 import { type TestCase, type TestCaseMetadata, TestScenario, type TestScenarioConfig, testCase } from "testurio";
 import { checkBoolean, createError, toError } from "testurio/internal";
-import { checkGroup, checkGroupOptions, checkNames, optionsObject, returnedError } from "./checks";
+import { checkGroup, checkGroupOptions, checkNames, inOwnWords, optionsObject, returnedError } from "./checks";
 import { blameCaller, callerOf, vitestError } from "./errors";
 import { setFrames } from "./failure";
 import { Flow } from "./flow";
@@ -154,10 +154,18 @@ function createSuite(config: ScenarioTestConfig, place: string | undefined): Sce
 	const outer = currentGroup();
 	if (outer) throw vitestError("ERR_SCENARIO_SUITE", { scenario: name, otherScenario: outer.name });
 
-	const scenario = new TestScenario({ ...rest, name });
+	const scenario = createScenario({ ...rest, name });
 	if (init) scenario.init(init);
 	if (stop) scenario.stop(stop);
 	return new ScenarioSuite(scenario, { concurrent: concurrent === true, place });
+}
+
+function createScenario(config: TestScenarioConfig): TestScenario {
+	try {
+		return new TestScenario(config);
+	} catch (error) {
+		throw inOwnWords(error);
+	}
 }
 
 type DescribeRest = [declare: () => SyncResult] | [options: DescribeOptions, declare: () => SyncResult];

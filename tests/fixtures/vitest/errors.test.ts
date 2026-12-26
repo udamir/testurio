@@ -53,6 +53,17 @@ describe("HTTP", () => {
 				expect({ ...body, password: given }).toEqual({ label: "one", password: wanted });
 			});
 	});
+	test("Undefined expected", (t) => {
+		t.use(s.client).request("work", { ...route, body: { label: "one" } });
+		t.use(s.server)
+			.onRequest("work", route)
+			.mockResponse(() => ({ code: 200, body: { label: "one" } }));
+		t.use(s.client)
+			.onResponse("work")
+			.assert("is empty", ({ body }) => {
+				expect<unknown>(body).toEqual(undefined);
+			});
+	});
 	test("Throwing mock", (t) => {
 		t.use(s.client).request("work", { ...route, body: { label: "one" } });
 		t.use(s.server)

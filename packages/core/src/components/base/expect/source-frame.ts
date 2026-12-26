@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import path, { win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface SourceFrame {
@@ -13,7 +13,9 @@ const FRAME_PAREN = /^\s*at\s+(.+?)\s+\((.+):(\d+):(\d+)\)\s*$/;
 const FRAME_PLAIN = /^\s*at\s+(?:async\s+)?(.+):(\d+):(\d+)\s*$/;
 const INSTALLED_RX = /[\\/]node_modules[\\/]@?testurio[\\/]/;
 const NODE_INTERNAL_RX = /^(?:node:|internal[\\/])/;
-const DRIVE_RX = /^file:\/\/\/[a-z]:/i;
+/** Without a drive, and without the name of a computer */
+const POSIX_URL_RX = /^file:\/\/\/(?![a-z]:)/i;
+const DRIVE_RX = /^[a-z]:[\\/]/i;
 
 /** Folders with the code of this package, as a stack names them: the real ones, also through a link */
 const OWN_FOLDERS = findOwnFolders();
@@ -23,13 +25,30 @@ function findOwnFolders(): string[] {
 	const [, own = ""] = new Error().stack?.split("\n") ?? [];
 	const file = parseFrameLine(own)?.file;
 	if (!file) return [];
+	const { dirname, join } = rulesFor(file);
 	let folder = dirname(file);
 	while (!existsSync(join(folder, "package.json"))) {
 		const parent = dirname(folder);
 		if (parent === folder) return [];
 		folder = parent;
 	}
-	return ["src", "dist"].map((name) => join(folder, name) + sep);
+	return ["src", "dist"].map((name) => join(folder, name));
+}
+
+/** A path with a drive follows the rules of Windows on every system */
+function rulesFor(file: string): path.PlatformPath {
+	return DRIVE_RX.test(file) ? win32 : path;
+}
+
+/**
+ * The path from a folder to a file in it, "" when both are the same, undefined for a file elsewhere.
+ * Both separators, and names in another case, are the same on Windows.
+ */
+export function pathBelow(folder: string, file: string): string | undefined {
+	const { isAbsolute, relative, sep } = rulesFor(file);
+	if (!isAbsolute(file)) return undefined;
+	const below = relative(folder, file);
+	return below === ".." || below.startsWith(`..${sep}`) || isAbsolute(below) ? undefined : below;
 }
 
 export function captureSourceFrame(skipFn?: (...args: never) => unknown, errStack?: string): SourceFrame | undefined {
@@ -58,10 +77,12 @@ function parseFrameLine(line: string): SourceFrame | undefined {
 	return undefined;
 }
 
+/** One form for each file: on Windows, Vitest names a file as D:/a/b.ts, and Node as D:\a\b.ts or by its URL */
 function toPath(file: string): string {
+	if (DRIVE_RX.test(file)) return win32.normalize(file).replace(/^./, (drive) => drive.toUpperCase());
 	if (!file.startsWith("file://")) return file;
 	try {
-		return fileURLToPath(file, { windows: DRIVE_RX.test(file) });
+		return toPath(fileURLToPath(file, { windows: !POSIX_URL_RX.test(file) }));
 	} catch {
 		return file;
 	}
@@ -69,7 +90,7 @@ function toPath(file: string): string {
 
 function isInternalFrame(file: string): boolean {
 	return (
-		OWN_FOLDERS.some((folder) => file.startsWith(folder)) ||
+		OWN_FOLDERS.some((folder) => pathBelow(folder, file) !== undefined) ||
 		INSTALLED_RX.test(file) ||
 		NODE_INTERNAL_RX.test(file) ||
 		file === "<anonymous>"
@@ -77,16 +98,14 @@ function isInternalFrame(file: string): boolean {
 }
 
 export function formatSourceFrame(f: SourceFrame): string {
-	const rel = relativizePath(f.file);
-	return `${rel}:${f.line}:${f.column}`;
+	return `${relativizePath(f.file)}:${f.line}:${f.column}`;
 }
 
 function relativizePath(file: string): string {
 	try {
-		const root = process.cwd() + sep;
-		if (file.startsWith(root)) return file.slice(root.length);
+		return pathBelow(process.cwd(), file) || file;
 	} catch {
-		/* fall through */
+		// The folder of the process was deleted
+		return file;
 	}
-	return file;
 }

@@ -13,12 +13,16 @@ import { locate } from "./vitest-api";
 /** Test cases, and lists of test cases that run one after another */
 export type TestCaseList = ReadonlyArray<TestCase | readonly TestCase[]>;
 
-export interface ScenarioTestsOptions<List extends TestCaseList = TestCaseList> {
+export interface ScenarioTestsOptions {
 	/** Test cases and lists run at the same time. Default false */
 	concurrent?: boolean;
 	/** In a list a failed test case skips the later ones. Needs lists: `[[a, b], [c]]`. Default false */
-	stopOnFailure?: Extract<List[number], readonly TestCase[]> extends never ? false : boolean;
+	stopOnFailure?: boolean;
 }
+
+/** `stopOnFailure` has no meaning without lists. A type beside the options, so that it also holds for a variable. */
+type ForList<List extends TestCaseList> =
+	Extract<List[number], readonly TestCase[]> extends never ? { stopOnFailure?: false } : unknown;
 
 /**
  * Runs test cases as tests of Vitest, in the `describe()` or file where it is called.
@@ -32,14 +36,14 @@ export interface ScenarioTestsOptions<List extends TestCaseList = TestCaseList> 
 export function scenarioTests<const List extends TestCaseList>(
 	scenario: TestScenario,
 	testCases: List,
-	options: ScenarioTestsOptions<List> = {}
+	options?: ScenarioTestsOptions & ForList<NoInfer<List>>
 ): void {
-	const { concurrent = false, stopOnFailure = false } = options;
+	const { concurrent = false, stopOnFailure = false }: ScenarioTestsOptions = options ?? {};
 	const suite = blameCaller(scenarioTests, () => {
 		checkScenario(scenario);
 		openPosition("scenarioTests", scenario.name);
 		checkTestCases(testCases);
-		checkOptions(testCases, options);
+		checkOptions(testCases, options === undefined ? {} : options);
 		return new ScenarioSuite(scenario, { concurrent, place: callerOf(scenarioTests) });
 	});
 	const add = (testCase: TestCase, group: { concurrent: boolean; flow?: Flow }) => {

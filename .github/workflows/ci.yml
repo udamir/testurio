@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [master]
+  # A new version of Vitest 5 may change what @testurio/vitest needs
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ concurrency:
 jobs:
   test:
     name: Node ${{ matrix.node }}
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -67,6 +71,7 @@ jobs:
 
   coverage:
     name: Coverage
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -107,7 +112,7 @@ jobs:
         include:
           - { name: Windows, os: windows-latest }
           # The first version of "peerDependencies", and the newest one of the same major version
-          - { name: Vitest 5.1.0, os: ubuntu-latest, vitest: 5.1.0 }
+          - { name: oldest supported Vitest, os: ubuntu-latest, vitest: 5.1.1 }
           - { name: newest Vitest 5, os: ubuntu-latest, vitest: 5 }
     steps:
       - name: Checkout
@@ -136,7 +141,7 @@ jobs:
 
       # The matrix of the job "test" has the containers
       - name: Tests with the sources
-        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/types
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/types tests/unit/source-frame tests/unit/vitest-paths
 
       - name: Tests with the built packages
         run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest-
@@ -150,6 +155,7 @@ jobs:
 
   audit:
     name: Dependency audit
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

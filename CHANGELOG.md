@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
 - **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
 - **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.
+- **Errors:** no colour codes in differences when `NO_COLOR` is set; on Windows, places are relative to the project under Vitest too.
 - **Reporter types:** typos in error codes, step types and `metadata` no longer compile; [declare the names](https://udamir.github.io/testurio/advanced/custom-reporter.html) of your own components.
 
 ## [0.9.1] - 2026-12-26

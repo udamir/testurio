@@ -27,7 +27,7 @@ const entry = (task: TestCase | TestSuite) => ({
 	line: task.location?.line,
 	column: task.location?.column,
 });
-/** The modules of a run are those of all runs before too, with Vitest 5.1.0 also an older one of the same file */
+/** The modules of a run are those of all runs before too */
 const childrenOf = (modules: readonly TestModule[], file: string) =>
 	modules.findLast(({ relativeModuleId }) => relativeModuleId === file)?.children;
 const treeOf = (modules: readonly TestModule[], file: string) => {

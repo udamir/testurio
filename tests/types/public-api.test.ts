@@ -127,7 +127,10 @@ describe("sources", () => {
 		const wrong = imports.filter(({ file, fileName }) => {
 			if (!fileName.startsWith(".")) return /testurio/.test(fileName) && !/^testurio(\/internal)?$/.test(fileName);
 			const target = path.join(path.dirname(file), fileName);
-			return target !== path.join(packageOf(file), "package.json") && !target.startsWith(`${packageOf(file)}/src/`);
+			return (
+				target !== path.join(packageOf(file), "package.json") &&
+				!target.startsWith(path.join(packageOf(file), "src", path.sep))
+			);
 		});
 		expect(imports.length).toBeGreaterThan(300);
 		expect(wrong).toEqual([]);

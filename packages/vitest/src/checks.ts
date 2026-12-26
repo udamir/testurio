@@ -3,7 +3,7 @@
  */
 
 import { types } from "node:util";
-import type { TestCase, TestScenario, UsageError } from "testurio";
+import { type TestCase, type TestScenario, UsageError } from "testurio";
 import { checkBoolean, createError, describeValue, invalidOption, isObject, isSimilar } from "testurio/internal";
 
 /** An unknown option is an error. `hints` are for those that somebody is likely to try. */
@@ -76,6 +76,19 @@ export function returnedError(name: string, returned: unknown): Error | undefine
 	// Its own error would only hide this one
 	returned.catch(() => {});
 	return createError("ERR_ASYNC_BUILDER", { method: "test.describe", name });
+}
+
+/** Two errors of core name scenario() and run(), which the user of this package has not called */
+export function inOwnWords(error: unknown): unknown {
+	if (!(error instanceof UsageError)) return error;
+	const { code, details } = error;
+	if (code === "ERR_INVALID_OPTION" && details.owner === "scenario()") {
+		return createError(code, { ...details, owner: "scenarioTest()" });
+	}
+	if (code !== "ERR_SCENARIO_RUNNING") return error;
+	const hint =
+		"do not run describe() blocks with the same scenario at the same time, or give each a scenario of its own.";
+	return createError(code, { ...details, hint });
 }
 
 export function checkScenario(scenario: TestScenario): void {

@@ -65,6 +65,7 @@ describe("Wrong use", { timeout: 60_000 }, () => {
 		["stop-on-failure", "Fix: use test.describe(name, { stopOnFailure: true }, ...).", 5],
 		["misspelled", 'Fix: did you mean "components"?', 5],
 		["concurrent-type", 'Invalid option "concurrent" for scenarioTest(): expected true or false, received "yes".', 5],
+		["wrong-component", 'Invalid option "components[0]" for scenarioTest(): expected a component', 4],
 		// T-37
 		["no-name", 'testCase(): argument "name" must be a text that is not empty', 5],
 		["no-config", 'Invalid option "options" for scenarioTest(): expected an object, received undefined.', 4],
@@ -89,6 +90,15 @@ describe("Wrong use", { timeout: 60_000 }, () => {
 		const run = await runVitest(["kept/file-level.test.ts", "basic.test.ts", "--no-isolate", "--no-file-parallelism"]);
 		expect(run.exitCode).toBe(0);
 		expect(run.pids.size).toBe(1);
+	});
+
+	it("T-34: one scenario in two describe() that run at the same time", async () => {
+		const run = await runVitest(["shared-scenario.test.ts"]);
+		expect(run.exitCode).toBe(1);
+		expect(run.named("passed")).toHaveLength(1);
+		const [error] = run.tests.get(run.named("failed")[0])?.errors ?? [];
+		expect(error).toContain('UsageError: Scenario "Shared" is already running.\n  Fix: do not run describe() blocks');
+		expect(firstPlace(error)).toMatch(/^shared-scenario\.test\.ts:1[14]$/);
 	});
 
 	it("T-37: a scenario without a test is the error of Vitest", async () => {

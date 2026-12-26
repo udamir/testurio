@@ -35,7 +35,7 @@ export interface VitestRun {
 }
 
 export interface RunOptions {
-	env?: Record<string, string>;
+	env?: Record<string, string | undefined>;
 	config?: string;
 }
 
@@ -60,12 +60,30 @@ export function cleanEnv(): NodeJS.ProcessEnv {
 
 /**
  * On a loaded computer Vitest itself, also without testurio, sometimes ends like this after its last test: a library
- * of Vite in machine code fails at the exit. Such a run is repeated.
+ * of Vite in machine code fails at the exit. Such a run is repeated, see
+ * repeatAfterCrash().
  */
-export const isNativeCrash = (output: string) => /^memory allocation of \d+ bytes failed/m.test(output);
+const NATIVE_CRASH = /^memory allocation of \d+ bytes failed/m;
+
+const MAX_REPEATS = 2;
+
+/** Each repeat leaves a line on stderr */
+export async function repeatAfterCrash<T extends { output: string }>(run: () => T | Promise<T>): Promise<T> {
+	for (let repeat = 1; ; repeat++) {
+		const result = await run();
+		const [crash] = NATIVE_CRASH.exec(result.output) ?? [];
+		if (!crash) return result;
+		if (repeat > MAX_REPEATS) throw new Error(`Vitest crashed ${repeat} times:\n${result.output}`);
+		process.stderr.write(`Vitest crashed at its exit (${crash}), repeat ${repeat} of ${MAX_REPEATS}\n`);
+	}
+}
 
 /** @param args - Files, as a part of their path, and options of Vitest */
-export async function runVitest(args: string[], { env, config }: RunOptions = {}): Promise<VitestRun> {
+export function runVitest(args: string[], options?: RunOptions): Promise<VitestRun> {
+	return repeatAfterCrash(() => runOnce(args, options));
+}
+
+async function runOnce(args: string[], { env, config }: RunOptions = {}): Promise<VitestRun> {
 	mkdirSync(TEMP, { recursive: true });
 	const base = path.join(TEMP, randomUUID());
 	const [reportFile, recordFile] = [`${base}.json`, `${base}.jsonl`];
@@ -80,7 +98,6 @@ export async function runVitest(args: string[], { env, config }: RunOptions = {}
 	const report: Report = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, "utf8")) : { testResults: [] };
 	const records = readRecords(recordFile);
 	rmSync(reportFile, { force: true });
-	if (isNativeCrash(output)) return runVitest(args, { env, config });
 
 	const tests = new Map<string, RanTest>();
 	for (const { name, assertionResults } of report.testResults) {
@@ -107,13 +124,17 @@ export async function runVitest(args: string[], { env, config }: RunOptions = {}
 export async function runScript(name: string): Promise<Pick<VitestRun, "output" | "events">> {
 	mkdirSync(TEMP, { recursive: true });
 	const recordFile = path.join(TEMP, `${randomUUID()}.jsonl`);
-	const { output } = await runNode([path.join(FIXTURES, name)], { RECORD: recordFile });
-	const events = readRecords(recordFile).map(({ event }) => event);
-	return isNativeCrash(output) ? runScript(name) : { output, events };
+	return repeatAfterCrash(async () => {
+		const { output } = await runNode([path.join(FIXTURES, name)], { RECORD: recordFile });
+		return { output, events: readRecords(recordFile).map(({ event }) => event) };
+	});
 }
 
 /** Fails when a signal has ended the process */
-async function runNode(args: string[], env: Record<string, string>): Promise<Pick<VitestRun, "exitCode" | "output">> {
+async function runNode(
+	args: string[],
+	env: Record<string, string | undefined>
+): Promise<Pick<VitestRun, "exitCode" | "output">> {
 	const child = spawn(process.execPath, args, { cwd: FIXTURES, env: { ...cleanEnv(), NO_COLOR: "1", ...env } });
 	let output = "";
 	for (const stream of [child.stdout, child.stderr]) {
@@ -123,7 +144,7 @@ async function runNode(args: string[], env: Record<string, string>): Promise<Pic
 	}
 	const exitCode = await new Promise<number | null>((resolve, reject) => {
 		child.once("error", reject).once("close", (code, signal) => {
-			if (signal && !isNativeCrash(output)) reject(new Error(`The process was ended by ${signal}:\n${output}`));
+			if (signal && !NATIVE_CRASH.test(output)) reject(new Error(`The process was ended by ${signal}:\n${output}`));
 			else resolve(code);
 		});
 	});

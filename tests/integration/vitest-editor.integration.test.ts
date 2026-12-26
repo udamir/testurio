@@ -7,8 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { version } from "vitest/node";
-import { cleanEnv, FIXTURES, isNativeCrash, TEMP } from "../helpers/run-vitest";
+import { cleanEnv, FIXTURES, repeatAfterCrash, TEMP } from "../helpers/run-vitest";
 
 interface Entry {
 	type: "suite" | "test";
@@ -33,16 +32,16 @@ interface Ran {
 }
 
 /** @param how - "tree", "clicks" to run each entry too, or "no-location" */
-function open(file: string, how: "tree" | "clicks" | "no-location" = "tree"): Result {
+async function open(file: string, how: "tree" | "clicks" | "no-location" = "tree"): Promise<Result> {
 	mkdirSync(TEMP, { recursive: true });
 	const output = path.join(TEMP, `${randomUUID()}.json`);
-	const child = spawnSync(process.execPath, [path.join(FIXTURES, "editor-runs.mts"), output, how, file], {
-		cwd: FIXTURES,
-		env: { ...cleanEnv(), NO_COLOR: "1" },
-		encoding: "utf8",
+	const args = [path.join(FIXTURES, "editor-runs.mts"), output, how, file];
+	const env = { ...cleanEnv(), NO_COLOR: "1" };
+	const child = await repeatAfterCrash(() => {
+		const { status, stderr } = spawnSync(process.execPath, args, { cwd: FIXTURES, env, encoding: "utf8" });
+		return { status, output: stderr };
 	});
-	if (isNativeCrash(child.stderr)) return open(file, how);
-	expect(child.status, child.stderr).toBe(0);
+	expect(child.status, child.output).toBe(0);
 	const { results, errors }: { results: Result[]; errors: string[] } = JSON.parse(readFileSync(output, "utf8"));
 	rmSync(output);
 	expect(errors).toEqual([]);
@@ -71,21 +70,19 @@ describe("Editors", { timeout: 120_000 }, () => {
 	it.each([
 		...["editor/names.test.ts", "editor/kept.test.ts", "basic.test.ts", "sequence.test.ts"],
 		...["plain.test.ts", "only.test.ts"],
-	])("T-60: the tree of the source text is that of the run: %s", (file) => {
-		const { source, run } = open(file);
-		// Vitest 5.1.0 takes the object of scenarioTest({ ... }) for a test, 5.1.1 does not
-		const tests = version === "5.1.0" ? source.filter(({ name }) => !/(^| > )\{/.test(name)) : source;
+	])("T-60: the tree of the source text is that of the run: %s", async (file) => {
+		const { source, run } = await open(file);
 		// Vitest itself writes \" for a quote in the names that it reads from the source text
-		const names = tests.map((entry) => ({ ...entry, name: entry.name.replaceAll('\\"', '"') }));
+		const names = source.map((entry) => ({ ...entry, name: entry.name.replaceAll('\\"', '"') }));
 		expect(lines(names)).toEqual(lines(run));
 	});
 
-	it.each(["editor/names.test.ts", "editor/kept.test.ts"])("T-61, T-62: each entry runs alone: %s", (file) => {
-		checkClicks(open(file, "clicks"));
+	it.each(["editor/names.test.ts", "editor/kept.test.ts"])("T-61, T-62: each entry runs alone: %s", async (file) => {
+		checkClicks(await open(file, "clicks"));
 	});
 
-	it("T-59: a config in a variable gives one entry that is no test", () => {
-		const { source, run } = open("editor/variable.test.ts");
+	it("T-59: a config in a variable gives one entry that is no test", async () => {
+		const { source, run } = await open("editor/variable.test.ts");
 		const extra = source.filter(({ name }) => !run.some((entry) => entry.name === name));
 		expect(extra.map(({ name }) => name)).toEqual(["Users > config"]);
 	});
@@ -105,15 +102,15 @@ describe("Editors", { timeout: 120_000 }, () => {
 				["Users > Create user", 9, 21],
 			],
 		],
-	])("T-83: existing test cases keep the line of testCase(): %s", (file, expected) => {
-		const result = open(file, "clicks");
+	])("T-83: existing test cases keep the line of testCase(): %s", async (file, expected) => {
+		const result = await open(file, "clicks");
 		expect(places(result.source)).toEqual(expected);
 		expect(places(result.run)).toEqual(expected);
 		checkClicks(result);
 	});
 
-	it("T-83: test cases outside of the describe(), in two scenarios, and of another file", () => {
-		const result = open("editor/existing-outside.test.ts", "clicks");
+	it("T-83: test cases outside of the describe(), in two scenarios, and of another file", async () => {
+		const result = await open("editor/existing-outside.test.ts", "clicks");
 		const list = "Users > Get user -> Create user";
 		expect(places(result.run)).toEqual([
 			[`${list} > Get user`, 8, 17],
@@ -130,8 +127,8 @@ describe("Editors", { timeout: 120_000 }, () => {
 		}
 	});
 
-	it("T-83: adds no line when Vitest has none", () => {
-		const { run } = open("editor/existing-outside.test.ts", "no-location");
+	it("T-83: adds no line when Vitest has none", async () => {
+		const { run } = await open("editor/existing-outside.test.ts", "no-location");
 		expect(run.length).toBeGreaterThan(0);
 		for (const { line } of run) expect(line).toBeUndefined();
 	});

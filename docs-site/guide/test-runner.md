@@ -84,7 +84,7 @@ describe('Shop', () => {
 });
 ```
 
-- After a failure the later ones are skipped, with the note `"Log in" failed`.
+- After a failure, also one of `beforeEach()` or `afterEach()`, the later ones are skipped, with the note `"Log in" failed`.
 - With `--retry` the failed one runs again, and when it passes, the later ones run too.
 - When only `Pay` is selected, by `-t` or in the editor, `Log in` and `Order` run first inside of its test.
 
@@ -113,6 +113,8 @@ describe('Existing shop', () => {
 ## Time Limits and Retries
 
 The limits of testurio count, and their errors tell what a test waited for: `timeout` and `stopTimeout` in `scenarioTest()`. `testTimeout` and `hookTimeout` of Vitest do not apply to these tests.
+
+Set `timeout`: without it a test case as a whole has no limit, and neither have `exec()` and unary gRPC calls. A query that hangs would never end.
 
 A retry of Vitest runs only the test case again. The components, `init` and `stop` run once.
 

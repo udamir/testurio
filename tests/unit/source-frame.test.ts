@@ -6,11 +6,12 @@
 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	captureSourceFrame,
 	formatSourceFrame,
+	pathBelow,
 	type SourceFrame,
 } from "../../packages/core/src/components/base/expect/source-frame";
 
@@ -102,6 +103,11 @@ describe("frames of every platform", () => {
 		["at file:///C:/a/t.ts:3:4", "C:\\a\\t.ts"],
 		["at C:\\a\\t.ts:3:4", "C:\\a\\t.ts"],
 		["at async Object.<anonymous> (C:\\a\\t.ts:3:4)", "C:\\a\\t.ts"],
+		["at D:/a/t.ts:3:4", "D:\\a\\t.ts"],
+		["at d:\\a/b\\t.ts:3:4", "D:\\a\\b\\t.ts"],
+		["at run (D:/my app/t.ts:3:4)", "D:\\my app\\t.ts"],
+		["at async run (file:///d:/my%20app/100%25/t.ts:3:4)", "D:\\my app\\100%\\t.ts"],
+		["at file://server/my%20app/t.ts:3:4", "\\\\server\\my app\\t.ts"],
 		["at async Object.<anonymous> (file:///Users/a/t.ts:3:4)", "/Users/a/t.ts"],
 		["at async /Users/a/t.ts:3:4", "/Users/a/t.ts"],
 		["at async file:///Users/a/t.ts:3:4", "/Users/a/t.ts"],
@@ -114,7 +120,58 @@ describe("frames of every platform", () => {
 
 	it("T-HOK-30: shows a path below the project relative to it", () => {
 		const frame = frameOf(`at ${pathToFileURL(join(process.cwd(), "tests/my file.test.ts"))}:3:4`);
-		expect(frame && formatSourceFrame(frame)).toBe("tests/my file.test.ts:3:4");
+		expect(frame && formatSourceFrame(frame)).toBe(`${join("tests", "my file.test.ts")}:3:4`);
+	});
+});
+
+describe("pathBelow", () => {
+	it.each([
+		["D:\\my app", "D:/my app/tests/x.ts", "tests\\x.ts"],
+		["d:/my app", "D:\\My App\\tests/x.ts", "tests\\x.ts"],
+		["D:\\my app\\x.ts", "d:/my app/x.ts", ""],
+		["D:\\my app", "D:/my app 2/x.ts", undefined],
+		["D:\\my app", "C:/my app/x.ts", undefined],
+		["/my app", "/my app/..x.ts", "..x.ts"],
+		["/my app/x.ts", "/my app/x.ts", ""],
+		["/my app", "/my app 2/x.ts", undefined],
+		["/my app/a", "/my app", undefined],
+		[process.cwd(), "webpack://app/./x.ts", undefined],
+	])("T-114: from %s to %s", (folder, file, below) => {
+		expect(pathBelow(folder, file)).toBe(below);
+	});
+});
+
+describe("testurio on Windows, not in node_modules", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.doUnmock("node:fs");
+		vi.resetModules();
+	});
+
+	// Vitest names the files that it has transformed with /, Node names those of ES modules by URLs
+	it.each([
+		["Vitest", "D:/my app/core/src/expect/source-frame.ts"],
+		["CommonJS", "D:\\my app\\core\\dist\\index.js"],
+		["ES modules", "file:///d:/my%20app/core/dist/index.mjs"],
+	])("T-114: skips its own frames in every form, loaded by %s", async (_, own) => {
+		vi.resetModules();
+		vi.doMock("node:fs", () => ({ existsSync: (file: string) => file === "D:\\my app\\core\\package.json" }));
+		const { prepareStackTrace } = Error;
+		Error.prepareStackTrace = () => `Error\n    at findOwnFolders (${own}:1:1)`;
+		const loaded = await import("../../packages/core/src/components/base/expect/source-frame").finally(() => {
+			Error.prepareStackTrace = prepareStackTrace;
+		});
+		vi.spyOn(process, "cwd").mockReturnValue("d:\\my app");
+
+		const stack = [
+			"Error",
+			"    at toBe (D:/my app/core/src/equality.ts:1:2)",
+			"    at toBe (d:\\my app\\core\\dist\\index.js:1:2)",
+			"    at toBe (file:///D:/my%20app/core/dist/index.mjs:1:2)",
+			"    at D:/my app/core/tests/x.test.ts:3:4",
+		].join("\n");
+		const frame = loaded.captureSourceFrame(undefined, stack);
+		expect(frame && loaded.formatSourceFrame(frame)).toBe("core\\tests\\x.test.ts:3:4");
 	});
 });
 
@@ -139,7 +196,7 @@ describe("formatSourceFrame", () => {
 	it("formats relative paths when file is under cwd", () => {
 		const cwd = process.cwd();
 		const f: SourceFrame = { file: `${cwd}/tests/foo.test.ts`, line: 42, column: 21 };
-		expect(formatSourceFrame(f)).toBe("tests/foo.test.ts:42:21");
+		expect(formatSourceFrame(f)).toBe(`${join("tests", "foo.test.ts")}:42:21`);
 	});
 
 	it("preserves absolute paths when file is outside cwd", () => {

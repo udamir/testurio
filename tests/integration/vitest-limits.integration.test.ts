@@ -15,3 +15,11 @@ it("T-39: `timeout` of the scenario counts, and those of Vitest do not", { timeo
 	expect(error).toContain('Waiting for: the function given to mockResponse() of step 2 onRequest("work")');
 	expect(run.only("stop")).toEqual(["stop limited", "stop free"]);
 });
+
+it("T-113: a warning fails its test only with `failOnWarnings`", { timeout: 60_000 }, async () => {
+	const run = await runVitest(["warnings.test.ts"]);
+
+	expect(run.named("passed")).toEqual(["Default > Unused mock"]);
+	expect(run.named("failed")).toEqual(["Strict > Unused mock"]);
+	expect(run.tests.get("Strict > Unused mock")?.errors[0]).toMatch(/onRequest\("work"\).* was never called/);
+});

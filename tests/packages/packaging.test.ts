@@ -79,7 +79,6 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 /** The output of Vitest in a project. It ends with an error, because a test fails on purpose. */
 async function runTests(dir: string): Promise<string> {
 	cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/users.test.ts"), path.join(dir, "users.test.ts"));
-	// Otherwise Vitest finds that of the repository
 	// Otherwise Vitest takes the cache of this repository, sees another lockfile and deletes it under the running tests
 	const config = { test: { fsModuleCachePath: path.join(dir, "node_modules/.vitest-cache") } };
 	writeFileSync(path.join(dir, "vitest.config.mjs"), `export default ${JSON.stringify(config)};\n`);
@@ -173,11 +172,11 @@ describe("Packed packages", () => {
 		await expect(runIn(dir, "pnpm", "exec", "testurio", "generate")).rejects.toThrow("install TypeScript 5 or 6");
 	});
 
-	it.each(["4.1.0", "99.0.0"])("T-38: names the supported versions when it finds Vitest %s", {
+	it.each(["4.1.0", "5.1.0", "99.0.0"])("T-38: names the supported versions when it finds Vitest %s", {
 		timeout: 180_000,
 	}, async (version) => {
 		const dir = path.join(WORK_DIR, `vitest-${version}`);
-		const isReal = version === "4.1.0";
+		const isReal = version !== "99.0.0";
 		mkdirSync(path.join(dir, "next"), { recursive: true });
 		// A version that nobody knows, without the exports of today
 		const next = {
@@ -198,7 +197,7 @@ describe("Packed packages", () => {
 		const load = () => run(process.execPath, ["--input-type=module", "-e", 'import "@testurio/vitest"'], { cwd: dir });
 		const output = isReal ? await runTests(dir) : await load().catch(({ stderr }) => String(stderr));
 
-		expect(output).toContain(`@testurio/vitest needs Vitest 5.1 or later of version 5, found ${version}.`);
+		expect(output).toContain(`@testurio/vitest needs Vitest 5.1.1 or later of version 5, found ${version}.`);
 		expect(output).toContain("Fix: pnpm add -D vitest@5");
 	});
 

@@ -745,7 +745,7 @@ Class `UsageError`, thrown when the test is defined.
 `@testurio/vitest` is used with a version of Vitest that it does not support.
 
 ```text
-@testurio/vitest needs Vitest 5.1 or later of version 5, found {found}.
+@testurio/vitest needs Vitest 5.1.1 or later of version 5, found {found}.
   Fix: pnpm add -D vitest@5
 ```
 

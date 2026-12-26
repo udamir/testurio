@@ -2,7 +2,14 @@
  * Types of @testurio/vitest. `pnpm typecheck` is the test: the wrong calls are never made.
  */
 
-import { type ScenarioTest, type ScenarioTestConfig, scenarioTest, scenarioTests } from "@testurio/vitest";
+import {
+	type ScenarioTest,
+	type ScenarioTestConfig,
+	type ScenarioTestsOptions,
+	scenarioTest,
+	scenarioTests,
+	type TestCaseList,
+} from "@testurio/vitest";
 import {
 	type Address,
 	AsyncClient,
@@ -174,6 +181,22 @@ describe("types of scenarioTests()", () => {
 			scenarioTests(users, [[one, two]], { stopOnFailure: true });
 			scenarioTests(users, list);
 			scenarioTests(users, lists, { stopOnFailure: true });
+			scenarioTests(users, [one], undefined);
+			scenarioTests(users, [], { concurrent: true });
+
+			const options: ScenarioTestsOptions = { stopOnFailure: true };
+			const mixed: TestCaseList = [one, [two]];
+			scenarioTests(users, [[one, two]], options);
+			scenarioTests(users, lists, options);
+			scenarioTests(users, mixed, options);
+			const together = { concurrent: true };
+			scenarioTests(users, [one, two], together);
+			// @ts-expect-error - options in a variable may stop on a failure, and there is no list
+			scenarioTests(users, [one, two], options);
+			// @ts-expect-error - the same with a variable for the test cases
+			scenarioTests(users, list, options);
+			// @ts-expect-error - may be true
+			scenarioTests(users, [one, two], { stopOnFailure: Math.random() > 2 });
 
 			// @ts-expect-error - nothing to stop without a list of its own
 			scenarioTests(users, [one, two], { stopOnFailure: true });

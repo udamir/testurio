@@ -4,6 +4,7 @@
 
 import type { TestCase, TestScenario } from "testurio";
 import { type ScenarioSession, toError } from "testurio/internal";
+import { inOwnWords } from "./checks";
 import { vitestError } from "./errors";
 import { failureOf, setFrames } from "./failure";
 import type { Flow, Member } from "./flow";
@@ -17,6 +18,7 @@ import {
 	isLoaded,
 	isSelected,
 	type Mode,
+	outcomeOf,
 	type Position,
 	type Suite,
 	type Task,
@@ -98,6 +100,7 @@ export class ScenarioSuite {
 		const member: Member = {
 			name: testCase.name,
 			isSkipped: mode === "skip",
+			outcome: () => task && outcomeOf(task),
 			run: (signal) => this.runTestCase(own, signal),
 		};
 		flow?.add(member);
@@ -131,7 +134,7 @@ export class ScenarioSuite {
 			this.session = this.scenario.session({ checkKept });
 			this.startError = await this.session.start();
 		} catch (error) {
-			this.startError = toError(error);
+			this.startError = toError(inOwnWords(error));
 			setFrames(this.startError, [this.settings.place]);
 		}
 	}

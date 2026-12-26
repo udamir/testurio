@@ -32,7 +32,7 @@ export const ERRORS = {
 		type: "UsageError",
 		text: [
 			'Scenario "{scenario}" is already running{nested}.',
-			"  Fix: await the first run(), or pass all test cases to one call: run(a, b) runs them in parallel, run([a, b]) one after another.",
+			"  Fix: {hint|await the first run(), or pass all test cases to one call: run(a, b) runs them in parallel, run([a, b]) one after another.}",
 		],
 	},
 	ERR_COMPONENT_IN_USE: {

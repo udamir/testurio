@@ -108,7 +108,7 @@ Assertion failed: is Alice
   Received: 404
 ```
 
-`toEqual()`, `toStrictEqual()` and `toMatchObject()` add the differences, in colours for terminals. To remove the colours:
+`toEqual()`, `toStrictEqual()` and `toMatchObject()` add the differences, in colours for terminals. The variable `NO_COLOR` leaves them out. To remove the colours:
 
 ```typescript
 declare const message: string;

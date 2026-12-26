@@ -1,6 +1,6 @@
 # @testurio/vitest
 
-Test cases as tests of [Vitest](https://vitest.dev) 5.1 or later. The guide is [Test Runner](/guide/test-runner).
+Test cases as tests of [Vitest](https://vitest.dev) 5.1.1 or later. The guide is [Test Runner](/guide/test-runner).
 
 ```bash
 npm install testurio @testurio/vitest vitest --save-dev

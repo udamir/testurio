@@ -59,6 +59,8 @@ They are in `warnings` of the test case and of the run:
 for (const { code, message } of result.warnings) console.warn(code, message);
 ```
 
+[`@testurio/vitest`](/guide/test-runner) does not show warnings of a passed test. Make them failures there.
+
 ### Fail on Warnings
 
 With `failOnWarnings` a test case with a warning fails. Use it for example in CI:

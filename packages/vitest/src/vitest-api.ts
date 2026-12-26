@@ -4,7 +4,7 @@
  */
 
 import { createRequire } from "node:module";
-import { isObject } from "testurio/internal";
+import { isObject, pathBelow } from "testurio/internal";
 import type { RunnerTestFile, RunnerTestSuite, SuiteCollector } from "vitest";
 // A namespace: a name that another version does not have must not fail before the check of the version
 import * as vitest from "vitest";
@@ -21,8 +21,8 @@ export type Mode = "run" | "only" | "skip";
 function checkVersion(): void {
 	const manifest: unknown = createRequire(import.meta.url)("vitest/package.json");
 	const found = isObject(manifest) ? String(manifest.version) : "an unknown version";
-	const [major, minor] = found.split(".").map(Number);
-	if (major !== 5 || minor < 1) throw vitestError("ERR_VITEST_VERSION", { found });
+	const [major, minor, patch] = found.split(/[.-]/).map(Number);
+	if (major !== 5 || minor < 1 || (minor === 1 && patch < 1)) throw vitestError("ERR_VITEST_VERSION", { found });
 }
 
 /** Where a call of the user stands: in a describe(), or directly in the file */
@@ -62,6 +62,11 @@ export function isSelected({ mode }: Task): boolean {
 	return mode === "run" || mode === "queued";
 }
 
+/** How Vitest has ended a test, with its hooks. undefined: it did not run, because a filter, `only` or `skip` left it out */
+export function outcomeOf(task: Task): string | undefined {
+	return "result" in task ? task.result?.state : undefined;
+}
+
 /**
  * Give a test that was just added the line of its test case, so that an editor finds it in the source text.
  * Only where Vitest has lines, and in the file of the test.
@@ -71,9 +76,8 @@ export function locate(task: Task | undefined, place?: { file: string; line: num
 	// Vitest finds no line of the user for a test in a list, because it calls the function of a describe() later
 	const own = task.location ?? currentPosition().suite?.location;
 	if (!own) return;
-	// Vitest writes / on Windows too
-	const isHere = place?.file.replaceAll("\\", "/") === task.file.filepath;
-	task.location = place && isHere ? { line: place.line, column: place.column } : own;
+	const isHere = place && pathBelow(place.file, task.file.filepath) === "";
+	task.location = isHere ? { line: place.line, column: place.column } : own;
 }
 
 export interface WorkerSettings {
