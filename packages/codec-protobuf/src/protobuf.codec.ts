@@ -13,7 +13,7 @@ import path from "node:path";
 import protobuf from "protobufjs";
 import type { Codec, WireFormat } from "testurio";
 import { CodecError } from "testurio";
-import { createError, describeValue, isObject } from "testurio/internal";
+import { createError, describeValue, hexOf, isObject } from "testurio/internal";
 
 /**
  * Whether a binding is for the topic of a message:
@@ -273,10 +273,7 @@ export class ProtobufCodec implements Codec<Uint8Array> {
 	 */
 	private truncateSubject(subject: unknown): unknown {
 		if (subject instanceof Uint8Array) {
-			const hex = Array.from(subject.slice(0, 16))
-				.map((b) => b.toString(16).padStart(2, "0"))
-				.join("");
-			return `<Uint8Array len=${subject.byteLength} 0x${hex}${subject.byteLength > 16 ? "…" : ""}>`;
+			return `<Uint8Array len=${subject.byteLength} 0x${hexOf(subject, 16)}${subject.byteLength > 16 ? "…" : ""}>`;
 		}
 		return subject;
 	}

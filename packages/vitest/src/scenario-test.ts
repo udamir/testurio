@@ -10,10 +10,10 @@ import { setFrames } from "./failure";
 import { Flow } from "./flow";
 import { openPosition, ScenarioSuite } from "./scenario-suite";
 import type { DescribeOptions, StepDeclaration, SyncResult } from "./types";
-import { currentPosition, currentTasks, type Mode, type Suite } from "./vitest-api";
+import { currentPosition, currentTasks, type Mode, pathOf, type Suite } from "./vitest-api";
 
 export interface ScenarioTestConfig extends Omit<TestScenarioConfig, "name"> {
-	/** For reports and errors. Default: name of the surrounding describe(), or of the file */
+	/** For reports and errors. Default: names of the describe() calls around it (`v1 > Users`), or that of the file */
 	name?: string;
 	/** Test cases and test.describe() blocks run at the same time. Default false */
 	concurrent?: boolean;
@@ -149,7 +149,7 @@ function createSuite(config: ScenarioTestConfig, place: string | undefined): Sce
 	optionsObject(owner, config);
 	const { suite, file } = openPosition("scenarioTest", config.name);
 	checkNames(owner, config, OPTIONS, HINTS);
-	const { init, stop, concurrent, name = suite?.name || file.name, ...rest } = config;
+	const { init, stop, concurrent, name = pathOf(suite) || file.name, ...rest } = config;
 	if (concurrent !== undefined) checkBoolean(owner, "concurrent", concurrent);
 	const outer = currentGroup();
 	if (outer) throw vitestError("ERR_SCENARIO_SUITE", { scenario: name, otherScenario: outer.name });

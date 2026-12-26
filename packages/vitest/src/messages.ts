@@ -87,8 +87,10 @@ declare module "vitest" {
  * A copy that can be sent to another process, without secrets. Bytes, dates, Map, Set and Error stay what they are,
  * objects of a class look as in JSON.
  */
-export function plainCopy<T>(value: T): T {
-	return plainValue(value) as T;
+export function plainCopy<T>(value: T): T;
+// Nothing can prove the first signature: the user declares fields of `metadata`, and toJSON() may give anything
+export function plainCopy(value: unknown): unknown {
+	return plainValue(value);
 }
 
 /** Texts of the warnings that the error does not show already, as it does with `failOnWarnings` */

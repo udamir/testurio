@@ -6,11 +6,12 @@
 
 import { safeStringify } from "../components/base/expect/safe-stringify";
 import type { TestWarning } from "../errors/create-error";
+import { isOpenSecret, redactText } from "../errors/redact";
 import { checkReporter } from "../execution/argument-checks";
 import type { TestCaseResult, TestResult, TestStepResult, TestStepStart } from "../execution/execution.types";
 import { toError } from "../utils";
 
-/** Id and name of a scenario; the id is the same in all of its runs */
+/** Id and name of a scenario; the id is the same in all of its runs, with `file` also in every run of the tests */
 export interface ScenarioRef {
 	id: string;
 	name: string;
@@ -25,6 +26,16 @@ export interface ScenarioRef {
 export interface TestCaseRef {
 	id: string;
 	name: string;
+}
+
+/** Id of a test case that has the same key in every run: only `TesturioReporter` of `@testurio/vitest` knows one */
+export function executionId(key: string, startTime: number): string {
+	return `${key}@${startTime}`;
+}
+
+/** The key in an id of executionId() */
+export function keyOfExecution(id: string): string {
+	return id.replace(/@\d+$/, "");
 }
 
 /** Tells to what an event belongs: test cases may run at the same time */
@@ -174,7 +185,7 @@ export class ConsoleReporter implements TestReporter {
 /**
  * JSON Reporter
  *
- * Outputs test results as JSON. Values that JSON does not know are written as text.
+ * Outputs test results as JSON, without secrets. Values that JSON does not know are written as text.
  */
 export class JsonReporter implements TestReporter {
 	readonly name = "json";
@@ -187,7 +198,11 @@ export class JsonReporter implements TestReporter {
 	}
 
 	onComplete(result: TestResult): void {
-		const pretty = safeStringify(result, { maxBytes: Number.POSITIVE_INFINITY });
+		const pretty = safeStringify(result, {
+			maxBytes: Number.POSITIVE_INFINITY,
+			hide: isOpenSecret,
+			redact: redactText,
+		});
 		const json = this.prettyPrint ? pretty : JSON.stringify(JSON.parse(pretty));
 		this.output.push(json);
 		console.log(json);

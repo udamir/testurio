@@ -81,6 +81,8 @@ Error messages, their details, warnings and the payloads of results show `***` i
 - private keys in PEM form,
 - passwords in URLs.
 
+The same goes for bytes, whose first 100 are printed as hex. Secrets in compressed or encrypted bytes and in binary formats, such as Protobuf or MessagePack, are not recognized.
+
 Your handlers and the other side always get the real values. A secret under another name, for example in a field `pin`, is not recognized.
 
 ## Errors in Your Own Code

@@ -4,7 +4,7 @@
 
 import { formatSourceFrame, type SourceFrame } from "../components/base/expect/source-frame";
 import type { ErrorCode } from "./catalogue";
-import { redactText } from "./redact";
+import { redactPair, redactText } from "./redact";
 import { type ErrorDetails, plainDetails, renderError } from "./render";
 import { describeValue } from "./shorten";
 
@@ -121,14 +121,17 @@ export class ExpectAssertionError extends AssertionFailedError {
 }
 
 function expectDetails(params: ExpectAssertionErrorParams): ErrorDetails {
-	const { operator, actual, diff, sourceLocation, description, needed } = params;
+	const { operator, diff, sourceLocation, description, needed } = params;
+	// Two hidden texts of bytes may be the same
+	const areBytes = params.expected instanceof Uint8Array && params.actual instanceof Uint8Array;
+	const { expected: wanted, actual } = areBytes ? redactPair(params.expected, params.actual) : params;
 	const common = {
 		operator,
 		actual: describeValue(actual, EXPECT_VALUE_LENGTH),
 		sourceLocation: sourceLocation && formatSourceFrame(sourceLocation),
 	};
 	if (needed) return { ...common, needed, type: typeName(actual) };
-	const expected = params.expectedText ?? describeValue(params.expected, EXPECT_VALUE_LENGTH);
+	const expected = params.expectedText ?? describeValue(wanted, EXPECT_VALUE_LENGTH);
 	return { ...common, expected, diff: diff && `\n${diff}`, description };
 }
 

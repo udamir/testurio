@@ -1,4 +1,4 @@
-import { isSecretKey } from "../../../errors/redact";
+import { isSecretField, isSecretKey, printBytes } from "../../../errors/redact";
 
 export interface SafeStringifyOpts {
 	maxBytes: number;
@@ -84,7 +84,7 @@ class Printer {
 			this.write(separator + indent);
 			if (!list) this.write(`${JSON.stringify(name)}: `);
 			separator = ",";
-			if (this.opts.hide?.(value, String(name))) this.write('"***"');
+			if (this.opts.hide?.(value, String(name)) || isSecretBytes(value, name, entry)) this.write('"***"');
 			else this.print(entry ?? null, depth + 1);
 		}
 		if (separator === ",") this.write(`\n${"  ".repeat(depth)}${list ? "]" : "}"}`);
@@ -120,16 +120,18 @@ function unwrap(value: object): unknown {
 	if (value instanceof Date) return { __type: "Date", iso: Number.isNaN(value.getTime()) ? null : value.toISOString() };
 	if (value instanceof RegExp) return String(value);
 	if (value instanceof Error) return { __type: "Error", name: value.name, message: value.message };
-	if (value instanceof Uint8Array) {
-		const hex = Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex", 0, 100);
-		return { __type: value.constructor.name, length: value.length, hex };
-	}
+	if (value instanceof Uint8Array) return printBytes(value);
 	if (!("toJSON" in value) || typeof value.toJSON !== "function") return value;
 	try {
 		return value.toJSON();
 	} catch (error) {
 		return `[toJSON() threw ${error}]`;
 	}
+}
+
+/** Hidden always, as in a Map: the text shows only hex, where nobody finds a secret */
+function isSecretBytes(holder: object, name: string | number, value: unknown): boolean {
+	return value instanceof Uint8Array && isSecretField(holder, String(name));
 }
 
 function* ownNames(value: object): Generator<string> {
@@ -174,7 +176,8 @@ export function safeStringifyMultiline(value: unknown, depth: number, maxDepth: 
 				lines.push(`${indent}"…"`);
 				break;
 			}
-			const entry = walk(read(v, name), d + 1);
+			const item = read(v, name);
+			const entry = isSecretBytes(v, name, item) ? '"***"' : walk(item, d + 1);
 			lines.push(list ? `${indent}${entry}` : `${indent}${JSON.stringify(name)}: ${entry}`);
 		}
 		path.delete(v);

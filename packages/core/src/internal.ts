@@ -64,7 +64,15 @@ export {
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
-export { isSecretField, plainValue, redactPair, redactText, redactValue, type ValuePair } from "./errors/redact";
+export {
+	hexOf,
+	isSecretField,
+	plainValue,
+	redactPair,
+	redactText,
+	redactValue,
+	type ValuePair,
+} from "./errors/redact";
 export { type ErrorDetails, renderText } from "./errors/render";
 export { describeValue, shorten, shortList } from "./errors/shorten";
 export { DropMessageError } from "./errors/testurio-error";
@@ -112,6 +120,7 @@ export type {
 } from "./protocols/http/http.types";
 export { NO_TLS, NOT_TRUSTED, ServerSockets, serverTls } from "./protocols/tls";
 export { AssertionCollector } from "./recording/assertion-collector";
+export { executionId, keyOfExecution } from "./recording/reporter";
 export { ReporterQueue } from "./recording/reporter-queue";
 export { createDeferred, type Deferred, generateId, toError } from "./utils";
 export type {
