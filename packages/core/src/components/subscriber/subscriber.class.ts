@@ -294,11 +294,17 @@ export class Subscriber<
 		subscriptions?: readonly string[] | "all"
 	): Promise<boolean> {
 		if (subscription.closed) return false;
+		const payload = isObject(message) && "payload" in message ? message.payload : message;
 		if (!subscriptions && !subscription.named.has(topic) && [...subscription.named].some(isPattern)) {
-			this.trackUnhandledError(this.missingSubscriptions(topic, subscription), testCaseId);
+			this.noteUnmatched(topic, testCaseId, payload);
+			const error = this.missingSubscriptions(topic, subscription);
+			this.trackUnhandledError(error, testCaseId);
+			// It may be for each of them, but not for one with other names only
+			for (const wait of this.openWaits(testCaseId)) {
+				if (wait.messageTypes?.some((name) => name === topic || isPattern(name))) this.rejectHook(wait, error);
+			}
 			return false;
 		}
-		const payload = isObject(message) && "payload" in message ? message.payload : message;
 		const delivery = { type: topic, ...namesOf(topic, subscription, subscriptions), payload, message };
 		const { names } = delivery;
 		const hookTopics = this.hookTopics.get(testCaseId);

@@ -361,8 +361,20 @@ export interface InvalidPart {
  */
 export type StatusFields<A> = A extends { readonly $statusFields: infer F } ? F : unknown;
 
+/**
+ * Whether T is unknown or any. `unknown extends T` alone is also true for a type that has only optional fields, when
+ * the compiler runs without `strictNullChecks`.
+ */
+export type IsUnknown<T> = unknown extends T
+	? 0 extends 1 & T
+		? true
+		: [keyof T] extends [never]
+			? true
+			: false
+	: false;
+
 /** A response with the fields of its protocol. One of which nothing is known stays so. */
-export type WithStatus<A, TResponse> = unknown extends TResponse ? TResponse : TResponse & StatusFields<A>;
+export type WithStatus<A, TResponse> = IsUnknown<TResponse> extends true ? TResponse : TResponse & StatusFields<A>;
 
 /** Answer of a mock that is a failure for the protocol. gRPC has the phantom type `$failedAnswer` for it. */
 export type FailedAnswer<A> = A extends { readonly $failedAnswer: infer F } ? F : never;
@@ -600,7 +612,7 @@ export type ProtocolRequestOptions<A> = A extends { $request: infer R }
  * @template P - Protocol type
  */
 export type ProtocolConnectParams<P> = P extends { $connectParams?: infer C }
-	? unknown extends C
+	? IsUnknown<C> extends true
 		? Record<string, unknown>
 		: C
 	: Record<string, unknown>;

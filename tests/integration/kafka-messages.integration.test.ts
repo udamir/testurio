@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createTopics, getKafkaConfig, isKafkaAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
+import { Probe } from "../helpers/probe-component";
 import { uniq } from "../helpers/rabbit-client";
 
 const user = z.object({ name: z.string() });
@@ -188,6 +189,40 @@ describe.skipIf(!isKafkaAvailable())("Messages of Kafka", () => {
 		expect(await read(topic)).toMatchObject([
 			{ partition: 0, value: '"option"' },
 			{ partition: 1, value: '"own"' },
+		]);
+	});
+
+	it.each<[string, Partial<KafkaAdapterConfig>]>([
+		["the option", {}],
+		["the option, without repeated calls of the client", { producerOptions: { retry: { retries: 0 } } }],
+		["an own partitioner", { producerOptions: { createPartitioner: () => () => 4 } }],
+	])("N5: a partition that is added during the run is used at once, by %s", async (_, config) => {
+		const topic = await createTopic();
+		const publisher = new Publisher("pub", { adapter: createAdapter(config) });
+		const system = new Probe("system");
+		const admin = new Kafka({ brokers: getKafkaConfig().brokers, logLevel: logLevel.NOTHING }).admin();
+		await admin.connect();
+		ends.push(() => admin.disconnect());
+		const result = await scenario({ name: "s", components: [publisher, system] }).run(
+			testCase("t", (test) => {
+				test.use(publisher).publish(topic, "before", { partition: 0 });
+				test
+					.use(system)
+					.run("adds partitions", () => admin.createPartitions({ topicPartitions: [{ topic, count: 5 }] }));
+				const options = config.producerOptions?.createPartitioner ? undefined : { partition: 4 };
+				test.use(publisher).publish(topic, "after", options);
+				test.use(publisher).publishBatch(topic, [
+					{ payload: "batch", partition: 3 },
+					{ payload: "last", partition: 4 },
+				]);
+			})
+		);
+		expect(result.passed, errorOf(result)).toBe(true);
+		expect((await read(topic)).map(({ partition, value }) => [partition, value])).toEqual([
+			[0, '"before"'],
+			[3, '"batch"'],
+			[4, '"after"'],
+			[4, '"last"'],
 		]);
 	});
 

@@ -8,7 +8,7 @@ import type { RedisOptions } from "ioredis";
 import type { PublishOptions } from "testurio";
 
 /** What the config of every address has */
-export interface RedisPubSubSettings<E extends boolean, P extends boolean> {
+export interface RedisPubSubSettings<E extends boolean = boolean, P extends boolean = boolean> {
 	/**
 	 * Redis host. Required, unless `redisOptions` has a `path` or `sentinels`.
 	 */
@@ -62,23 +62,34 @@ export interface RedisPubSubSettings<E extends boolean, P extends boolean> {
 
 /** Where Redis is: a host, a socket or sentinels */
 export type RedisPubSubAddress =
-	| { host: string }
 	| {
 			redisOptions: RedisOptions &
-				({ host: string } | { path: string } | { sentinels: NonNullable<RedisOptions["sentinels"]> });
-	  };
+				({ path: string } | { sentinels: NonNullable<RedisOptions["sentinels"]> } | { host: string });
+	  }
+	| { host: string };
 
 /**
- * Redis Pub/Sub adapter configuration
+ * A config with an address. What a type argument promises has to be in it: without `envelope: true` there are no
+ * keys.
+ */
+export type RedisPubSubCheckedConfig<E extends boolean, P extends boolean> = RedisPubSubSettings<E, P> &
+	RedisPubSubAddress &
+	({ envelope: NoInfer<E> } | ([false] extends [E] ? unknown : never)) &
+	({ usePatterns: NoInfer<P> } | ([false] extends [P] ? unknown : never));
+
+/**
+ * Redis Pub/Sub adapter configuration. Without type arguments it is the one of every adapter, which an interface
+ * can extend. The compiler does not look for an address in it.
  *
  * @template E - The option `envelope`
  * @template P - The option `usePatterns`
  */
-export type RedisPubSubAdapterConfig<E extends boolean = boolean, P extends boolean = boolean> = RedisPubSubSettings<
-	E,
-	P
-> &
-	RedisPubSubAddress;
+export type RedisPubSubAdapterConfig<E extends boolean = boolean, P extends boolean = boolean> = [
+	boolean,
+	boolean,
+] extends [E, P]
+	? RedisPubSubSettings
+	: RedisPubSubCheckedConfig<E, P>;
 
 /** Redis Pub/Sub has no keys and headers. They need `envelope: true`. */
 export interface RedisPubSubPublishOptions {
@@ -124,7 +135,8 @@ export interface RedisPubSubMessageMetadata {
 	channel: string;
 
 	/**
-	 * The pattern that matched (for pattern subscriptions)
+	 * With `usePatterns`, the name of the test case that matched this message. With several it is the one that was
+	 * subscribed first.
 	 */
 	pattern?: string;
 
@@ -134,10 +146,15 @@ export interface RedisPubSubMessageMetadata {
 	isPattern: boolean;
 }
 
+/** A message is no metadata, its field `metadata` is */
+type NoMessage<M> = M extends { payload: unknown } ? never : unknown;
+
 /**
  * Type guard to check if metadata is Redis Pub/Sub metadata, for an adapter that is chosen at run time
  */
-export function isRedisPubSubMetadata(metadata: unknown): metadata is RedisPubSubMessageMetadata {
+export function isRedisPubSubMetadata<M>(
+	metadata: M & NoMessage<M>
+): metadata is M & NoMessage<M> & RedisPubSubMessageMetadata {
 	return (
 		typeof metadata === "object" &&
 		metadata !== null &&

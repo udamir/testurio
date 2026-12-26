@@ -9,6 +9,7 @@ import type { Redis } from "ioredis";
 import { type Codec, CodecError, type IMQSubscriberAdapter } from "testurio";
 import { createError, isObject } from "testurio/internal";
 import { closeClient, commandFailure, isClosing, withoutSecrets } from "../connection";
+import { PatternCopies } from "./pubsub.copies";
 import type { RedisEnvelopeMessage, RedisPubSubMessage, RedisPubSubMessageMetadata } from "./pubsub.types";
 
 /** What a message of `envelope: true` holds */
@@ -40,14 +41,19 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
 	private subscribedTopics: Set<string> = new Set();
+	/** With patterns */
+	private readonly copies?: PatternCopies;
 
 	constructor(
 		private readonly redis: Redis,
 		private readonly codec: Codec,
-		private readonly usePatterns: boolean = false,
+		usePatterns: boolean = false,
 		private readonly envelope: boolean = false
 	) {
 		this.id = `redis-sub-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+		if (usePatterns) {
+			this.copies = new PatternCopies(redis, (channel, content, names) => this.handleMessage(channel, content, names));
+		}
 	}
 
 	get isConnected(): boolean {
@@ -61,9 +67,10 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 		// Set up message handler — use the `*Buffer` event variants so the codec
 		// receives raw payload bytes. Wire-format normalization (text vs binary)
 		// is the codec's responsibility, not the adapter's.
-		if (this.usePatterns) {
+		const { copies } = this;
+		if (copies) {
 			this.redis.on("pmessageBuffer", (pattern: Buffer, channel: Buffer, message: Buffer) => {
-				void this.handleMessage(channel.toString("utf8"), message, pattern.toString("utf8"));
+				copies.add(pattern.toString("utf8"), channel.toString("utf8"), message);
 			});
 		} else {
 			this.redis.on("messageBuffer", (channel: Buffer, message: Buffer) => {
@@ -87,8 +94,14 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 		this.redis.on("close", () => {
 			if (this.isClosed || isClosing(this.redis) || isLost) return;
 			isLost = true;
-			this.disconnectHandler?.();
+			void this.handleLoss();
 		});
+	}
+
+	/** The loss ends all waits, so a message whose copies were still arriving comes before it */
+	private async handleLoss(): Promise<void> {
+		await this.copies?.disconnected();
+		if (!this.isClosed) this.disconnectHandler?.();
 	}
 
 	/**
@@ -101,7 +114,7 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 		for (const t of inputTopics) {
 			if (this.subscribedTopics.has(t)) continue;
 			try {
-				await (this.usePatterns ? this.redis.psubscribe(t) : this.redis.subscribe(t));
+				await (this.copies ?? this.redis).subscribe(t);
 			} catch (cause) {
 				throw createError("ERR_SUBSCRIBE", { topics: [t], reason: commandFailure(this.redis, cause) }, { cause });
 			}
@@ -116,11 +129,7 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 		const inputTopics = Array.isArray(topic) ? topic : [topic];
 		for (const t of inputTopics) {
 			if (!this.subscribedTopics.has(t)) continue;
-			if (this.usePatterns) {
-				await this.redis.punsubscribe(t);
-			} else {
-				await this.redis.unsubscribe(t);
-			}
+			await (this.copies ?? this.redis).unsubscribe(t);
 			this.subscribedTopics.delete(t);
 		}
 	}
@@ -149,11 +158,13 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 		return channel;
 	}
 
-	private async handleMessage(channel: string, rawMessage: Buffer, pattern?: string): Promise<void> {
+	/** @param patterns - Those that match, none without the option `usePatterns` */
+	private async handleMessage(channel: string, rawMessage: Buffer, patterns: readonly string[] = []): Promise<void> {
 		if (!this.messageHandler || this.isClosed) {
 			return;
 		}
 
+		const [pattern] = patterns;
 		try {
 			// Pass raw bytes to the codec; the codec normalizes.
 			// R1: the dispatch key is the CONCRETE channel, never `pattern ?? channel`.
@@ -169,8 +180,7 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 			const content = this.envelope ? this.contentOf(decoded) : { payload: decoded };
 			const message = { topic: channel, ...content, metadata };
 
-			// Redis sends a message once for each pattern that matches, so there is only one name
-			this.messageHandler(channel, message, [pattern ?? channel]);
+			this.messageHandler(channel, message, pattern === undefined ? [channel] : patterns);
 		} catch (error) {
 			this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
 		}

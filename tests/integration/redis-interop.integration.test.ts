@@ -18,6 +18,15 @@ import { getRedisConfig, isRedisAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
 
+type Declare<E extends boolean> = (
+	test: TestCaseBuilder,
+	pub: Publisher<DefaultTopics, RedisPubSubAdapter<E>>,
+	sub: Subscriber<DefaultTopics, RedisPubSubAdapter<E>>,
+	channel: string,
+	probe: Probe
+) => void;
+
+const address = () => ({ host: getRedisConfig().host, port: getRedisConfig().port });
 const uniq = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
@@ -38,18 +47,7 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 	});
 
 	/** A test case with a publisher and a subscriber for one channel */
-	async function run<E extends boolean = false>(
-		declare: (
-			test: TestCaseBuilder,
-			pub: Publisher<DefaultTopics, RedisPubSubAdapter<E>>,
-			sub: Subscriber<DefaultTopics, RedisPubSubAdapter<E>>,
-			channel: string,
-			probe: Probe
-		) => void,
-		envelope?: E
-	) {
-		const { host, port } = getRedisConfig();
-		const adapter = new RedisPubSubAdapter({ host, port, envelope });
+	async function runWith<E extends boolean>(adapter: RedisPubSubAdapter<E>, declare: Declare<E>) {
 		const publisher = new Publisher<DefaultTopics, RedisPubSubAdapter<E>>("pub", { adapter });
 		const subscriber = new Subscriber<DefaultTopics, RedisPubSubAdapter<E>>("sub", { adapter });
 		const probe = new Probe("p");
@@ -60,6 +58,11 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 		const sent = () => received.filter(([name]) => name === channel).map(([, text]) => text);
 		return { result, error: errorOf(result), failure: result.testCases[0].failure, channel, sent };
 	}
+
+	const plain = new RedisPubSubAdapter(address());
+	const envelope = new RedisPubSubAdapter({ ...address(), envelope: true });
+	const run = (declare: Declare<false>) => runWith(plain, declare);
+	const runEnvelope = (declare: Declare<true>) => runWith(envelope, declare);
 
 	const values: [string, unknown][] = [
 		["an object", { orderId: "7", lines: [1, 2] }],
@@ -98,7 +101,7 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 	it("T-09: with envelope: true key, headers and time arrive, and the form is that of 0.9", async () => {
 		const seen: QueueMessage[] = [];
 		const options = { key: "ORD-1", headers: { source: "test" } };
-		const { error, channel, sent } = await run((test, pub, sub, channel) => {
+		const { error, channel, sent } = await runEnvelope((test, pub, sub, channel) => {
 			test.use(pub).publish(channel, { n: 1 }, options);
 			test.use(pub).publishBatch(channel, [{ payload: null, ...options }, { payload: 3 }]);
 			for (let i = 0; i < 3; i++) {
@@ -107,7 +110,7 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 					.waitMessage(channel)
 					.assert((message) => seen.push(message));
 			}
-		}, true);
+		});
 		expect(error).toBe("");
 		const common = { topic: channel, timestamp: expect.any(Number) };
 		expect(seen).toMatchObject([
@@ -121,7 +124,7 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 	});
 
 	it("T-09: with envelope: true the time is a number, also from a codec that reads large numbers as text", async () => {
-		const { error } = await run((test, _pub, sub, channel, probe) => {
+		const { error } = await runEnvelope((test, _pub, sub, channel, probe) => {
 			test
 				.use(probe)
 				.run("another program sends", () => system.publish(channel, '{"payload":1,"timestamp":"1798277297000"}'));
@@ -129,7 +132,7 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 				.use(sub)
 				.waitMessage(channel)
 				.assert(({ timestamp }) => timestamp === 1_798_277_297_000);
-		}, true);
+		});
 		expect(error).toBe("");
 	});
 
@@ -143,13 +146,13 @@ describe.skipIf(!isRedisAvailable())("Redis Pub/Sub and other programs", () => {
 		["a key that is no text", '{"payload":1,"key":5,"timestamp":1}'],
 		["a header that is no text", '{"payload":1,"headers":{"a":1},"timestamp":1}'],
 	])("T-09: with envelope: true %s of another program is an error of the message", async (_, text) => {
-		const { error, result } = await run((test, _pub, sub, channel, probe) => {
+		const { error, result } = await runEnvelope((test, _pub, sub, channel, probe) => {
 			test.use(sub).onMessage(channel);
 			test.use(probe).run("another program sends", async () => {
 				await system.publish(channel, text);
 				await expect.poll(() => sub.getUnhandledErrors()).toHaveLength(1);
 			});
-		}, true);
+		});
 		expect(result.testCases[0].failure?.code).toBe("ERR_DECODE");
 		expect(error).toContain("the message is not in the form { payload, key, headers, timestamp } of envelope: true");
 	});

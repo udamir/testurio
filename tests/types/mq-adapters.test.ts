@@ -6,6 +6,7 @@
 import {
 	getKafkaOffset,
 	getKafkaPartition,
+	isKafkaMetadata,
 	KafkaAdapter,
 	type KafkaAdapterConfig,
 	type KafkaMessage,
@@ -14,12 +15,21 @@ import {
 import {
 	getDeliveryTag,
 	getRoutingKey,
+	isRabbitMQMetadata,
 	RabbitMQAdapter,
 	type RabbitMQAdapterConfig,
 	type RabbitMQMessageMetadata,
 	type RabbitMQMode,
+	type RabbitMQTopicConfig,
 } from "@testurio/adapter-rabbitmq";
-import { getPattern, RedisPubSubAdapter, type RedisPubSubMessageMetadata } from "@testurio/adapter-redis";
+import {
+	getPattern,
+	isRedisPubSubMetadata,
+	RedisPubSubAdapter,
+	type RedisPubSubAdapterConfig,
+	type RedisPubSubMessageMetadata,
+	type RedisPubSubSettings,
+} from "@testurio/adapter-redis";
 import { ProtobufCodec } from "@testurio/codec-protobuf";
 import {
 	type Codec,
@@ -79,6 +89,29 @@ describe("Messages", () => {
 			hook.assert((message) => getRoutingKey(message.metadata));
 			// @ts-expect-error a field of RabbitMQ
 			hook.assert(({ metadata }) => metadata.properties.replyTo);
+		});
+	});
+
+	it("N7: the guards take metadata, not the message", () => {
+		declareSteps((test) => {
+			const hook = test.use(new Subscriber<Topics>("sub", { adapter: kafka })).onMessage("users");
+			const check = (message: QueueMessage) => {
+				if (isKafkaMetadata(message.metadata)) expectTypeOf(message.metadata.partition).toEqualTypeOf<number>();
+				if (isRabbitMQMetadata(message.metadata)) return message.metadata.redelivered;
+				return isRedisPubSubMetadata(message.metadata) && message.metadata.isPattern;
+			};
+			hook.assert(check);
+			const either = (metadata: KafkaMessageMetadata | RabbitMQMessageMetadata) =>
+				isKafkaMetadata(metadata) ? metadata.offset : metadata.routingKey;
+			const list = (metadata: unknown[]): KafkaMessageMetadata[] => metadata.filter(isKafkaMetadata);
+
+			// @ts-expect-error a message
+			hook.assert((message) => isKafkaMetadata(message));
+			// @ts-expect-error a message
+			hook.assert((message: QueueMessage) => isRabbitMQMetadata(message));
+			// @ts-expect-error a message
+			hook.assert((message: QueueMessage) => isRedisPubSubMetadata(message));
+			return [either, list];
 		});
 	});
 
@@ -213,6 +246,115 @@ describe("Configs", () => {
 		});
 	});
 
+	it("T3: a type argument of Redis needs its option in the config", () => {
+		const create = <E extends boolean>(envelope: E) => new RedisPubSubAdapter({ host, envelope });
+		expectTypeOf(create<true>).returns.toEqualTypeOf<RedisPubSubAdapter<true, false>>();
+		declareSteps(() => {
+			new RedisPubSubAdapter<true>({ host, envelope: true });
+			new RedisPubSubAdapter<true, true>({ redisOptions: { path: "/s" }, envelope: true, usePatterns: true });
+			new RedisPubSubAdapter<false, false>({ host });
+			// @ts-expect-error without an envelope there are no keys
+			new RedisPubSubAdapter<true>({ host });
+			// @ts-expect-error perhaps without an envelope
+			new RedisPubSubAdapter<true>({ host, envelope: isOther });
+			// @ts-expect-error without usePatterns a name is only a name
+			new RedisPubSubAdapter<false, true>({ host });
+			// @ts-expect-error without usePatterns a name is only a name
+			new RedisPubSubAdapter<true, true>({ host, envelope: true });
+		});
+	});
+
+	it("T5: configs that are known at run time", () => {
+		interface ShopConfig extends RabbitMQAdapterConfig {
+			team: string;
+		}
+		interface ShopRedisConfig extends RedisPubSubAdapterConfig {
+			team: string;
+		}
+		interface ShopTopicConfig extends RabbitMQTopicConfig {
+			team: string;
+		}
+		interface ShopEnvelopeConfig extends RedisPubSubSettings<true, false> {
+			host: string;
+			envelope: true;
+		}
+		class Shop extends RabbitMQAdapter {
+			constructor(config: ShopConfig) {
+				super({ prefetch: 5, ...config });
+			}
+		}
+		const exchange: string | undefined = isOther ? "events" : undefined;
+		const fromEnvironment = new RabbitMQAdapter({ url, exchange });
+		const create = (config: Partial<RabbitMQAdapterConfig> = {}) => new RabbitMQAdapter({ url, ...config });
+		const createRedis = (config: Partial<RedisPubSubAdapterConfig> = {}) => new RedisPubSubAdapter({ host, ...config });
+		const createShop = (config: ShopTopicConfig) => new RabbitMQAdapter(config);
+		const createEnvelope = (config: ShopEnvelopeConfig) => new RedisPubSubAdapter(config);
+		expectTypeOf(fromEnvironment).toEqualTypeOf<RabbitMQAdapter<"queue" | "topic">>();
+		expectTypeOf(create()).toEqualTypeOf<RabbitMQAdapter>();
+		expectTypeOf(createRedis()).toEqualTypeOf<RedisPubSubAdapter<boolean, boolean>>();
+		expectTypeOf(createShop).returns.toEqualTypeOf<RabbitMQAdapter<"topic">>();
+		expectTypeOf(createEnvelope).returns.toEqualTypeOf<RedisPubSubAdapter<true, false>>();
+		declareSteps((test) => {
+			create({ exchange: "events", exchangeType: "direct" });
+			createRedis({ usePatterns: true });
+			(config: ShopRedisConfig) => new RedisPubSubAdapter(config);
+			new Shop({ url, exchange: "events", team: "a" });
+			const pub = test.use(new Publisher<Topics>("pub", { adapter: fromEnvironment }));
+			pub.publish("users", null, { correlationId: "1" });
+			const sub = test.use(new Subscriber<Topics>("sub", { adapter: fromEnvironment }));
+			sub.onMessage("a.b").assert(({ payload, metadata }) => payload.n === 1 && metadata.redelivered);
+
+			// @ts-expect-error a pattern, and perhaps there is no exchange
+			sub.onMessage("a.*");
+			// @ts-expect-error a type without an exchange
+			new RabbitMQAdapter({ url, exchangeType: "topic" });
+			// @ts-expect-error a wrong name next to the exchange
+			new RabbitMQAdapter({ url, exchange, prefetc: 1 });
+			// @ts-expect-error a wrong type of the exchange
+			new RabbitMQAdapter({ url, exchange, exchangeType: "topics" });
+			// @ts-expect-error a topic exchange has a name
+			new RabbitMQAdapter<"topic">({ url, exchange });
+			// @ts-expect-error a wrong name
+			create({ exchang: "events" });
+			// @ts-expect-error a wrong name
+			createRedis({ envelop: true });
+			// @ts-expect-error a wrong value
+			new Shop({ url, exchange: 1, team: "a" });
+		});
+	});
+
+	it("T4: a variable of the type RabbitMQAdapter", () => {
+		let rabbit: RabbitMQAdapter = queues;
+		rabbit = isOther ? topic : rabbit;
+		let patterns: RabbitMQAdapter<"topic"> = topic;
+		patterns = isOther ? topic : patterns;
+		declareSteps((test) => {
+			const pub = test.use(new Publisher<Topics>("pub", { adapter: rabbit }));
+			pub.publish("users", null, { correlationId: "1", headers: { n: 1 } });
+			pub.publishBatch("a.b", [{ payload: { n: 1 }, priority: 1 }]);
+			const sub = test.use(new Subscriber<Topics>("sub", { adapter: rabbit }));
+			sub.onMessage("a.b").assert(({ metadata, headers, payload }) => {
+				expectTypeOf(metadata).toEqualTypeOf<RabbitMQMessageMetadata>();
+				expectTypeOf(headers).toEqualTypeOf<Record<string, string> | undefined>();
+				// It may be a fanout exchange
+				expectTypeOf(payload).toEqualTypeOf<Topics[keyof Topics]>();
+			});
+			test.use(new Subscriber<Topics>("sub", { adapter: patterns })).onMessage("a.*");
+
+			// @ts-expect-error an option of Kafka
+			pub.publish("users", null, { partition: 1 });
+			// @ts-expect-error a field of Kafka
+			sub.onMessage("a.b").assert(({ metadata }) => metadata.partition);
+			// @ts-expect-error a pattern needs RabbitMQAdapter<"topic">
+			sub.onMessage("a.*");
+			// @ts-expect-error without a type argument it has no patterns
+			const redisAdapter: RedisPubSubAdapter = new RedisPubSubAdapter({ host, usePatterns: true });
+			// @ts-expect-error without a type argument it has no envelope
+			const redisEnvelope: RedisPubSubAdapter = new RedisPubSubAdapter({ host, envelope: true });
+			return [redisAdapter, redisEnvelope];
+		});
+	});
+
 	it("T-21: the config decides about the type of the adapter", () => {
 		expectTypeOf(queues).toEqualTypeOf<RabbitMQAdapter<"queue">>();
 		expectTypeOf(topic).toEqualTypeOf<RabbitMQAdapter<"topic">>();
@@ -316,13 +458,19 @@ describe("Subclasses", () => {
 					super({ host, usePatterns: true });
 				}
 			}
-			class NoExchange extends RabbitMQAdapter {
+			class NoExchange extends RabbitMQAdapter<"fanout"> {
 				constructor() {
 					// @ts-expect-error a type without an exchange
 					super({ url, exchangeType: "fanout" });
 				}
 			}
-			return [Fanout, Patterns, NoExchange];
+			class NoEnvelope extends RedisPubSubAdapter<true> {
+				constructor() {
+					// @ts-expect-error T3: the type says that there is an envelope
+					super({ host });
+				}
+			}
+			return [Fanout, Patterns, NoExchange, NoEnvelope];
 		});
 	});
 
@@ -549,6 +697,31 @@ describe("Adapters chosen at run time", () => {
 			unknownSub.onMessage("users").assert(({ attempt }) => attempt);
 			// @ts-expect-error a pattern of an adapter that declares none
 			test.use(new Subscriber<Topics, MemoryAdapter>("sub", { adapter })).onMessage("a.*");
+		});
+	});
+
+	it("N9: an own adapter whose entries of a batch have no payload", () => {
+		interface Entry {
+			value: unknown;
+			delay?: number;
+		}
+		class ValueAdapter implements IMQAdapter<QueueMessage, { delay?: number }, Entry> {
+			readonly type = "value";
+			createPublisher(): Promise<IMQPublisherAdapter<{ delay?: number }, Entry>> {
+				throw new Error("types only");
+			}
+			createSubscriber(): Promise<IMQSubscriberAdapter<QueueMessage>> {
+				throw new Error("types only");
+			}
+			async dispose() {}
+		}
+		declareSteps((test) => {
+			const pub = test.use(new Publisher<Topics, ValueAdapter>("pub", { adapter: new ValueAdapter() }));
+			pub.publish("a.b", { n: 1 }, { delay: 1 });
+			// @ts-expect-error the payload is not checked
+			pub.publishBatch("a.b", [{ value: { n: "1" } }]);
+			// @ts-expect-error the adapter does not know a payload
+			pub.publishBatch("a.b", [{ payload: { n: 1 } }]);
 		});
 	});
 

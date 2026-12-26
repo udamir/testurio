@@ -5,12 +5,13 @@
 import type { IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter, QueueMessage } from "testurio";
 
 export type Delivers =
-	/** RabbitMQ, topic exchange: one message with all names that match. `*` is one word, `#` any number of them. */
+	/**
+	 * RabbitMQ, topic exchange: one message with all names that match. `*` is one word, `#` any number of them.
+	 * Redis delivers in the same way, with other patterns.
+	 */
 	| "topic"
 	/** RabbitMQ, fanout exchange: every message for every name */
 	| "fanout"
-	/** Redis: a message for each pattern that matches */
-	| "redis"
 	/** An adapter of 0.9: the handler gets two arguments, and a name matches only itself */
 	| "0.9"
 	/** An adapter of 0.9 around one with patterns: it passes on two arguments */
@@ -55,7 +56,6 @@ export class PatternQueue implements IMQAdapter<QueueMessage, undefined, { paylo
 		if (this.delivers === "0.9") return names.includes(topic) ? [undefined] : [];
 		const found = names.filter((name) => matches(name, topic));
 		if (this.delivers === "wrapper") return found.length > 0 ? [undefined] : [];
-		if (this.delivers === "redis") return found.map((name) => [name]);
 		return found.length > 0 ? [found] : [];
 	}
 

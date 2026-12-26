@@ -19,12 +19,8 @@ import { z } from "zod";
 import { modulesOf, ROOT_DIR } from "../docs/snippets";
 import { errorOf } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
+import { events, inBothOrders, NEITHER, ORDER, schemas, schemaTable, USER } from "../helpers/schema-table";
 import { type Delivers, PatternQueue } from "../mocks/patternQueue";
-
-const ORDER = { orderId: "1" };
-const USER = { name: "a" };
-const NEITHER = { id: 1 };
-const schemas = { order: z.object({ orderId: z.string() }), user: z.object({ name: z.string() }) };
 
 interface Case {
 	delivers: Delivers;
@@ -74,9 +70,9 @@ describe("Hooks and the names of a test case (T-05)", () => {
 	const orders = ["orders.*", "orders.created"];
 	const topic = ["orders.created"];
 
-	it.each(["topic", "redis"] as const)("H-01 on %s: a pattern, and a hook for the real topic", async (delivers) => {
+	it("H-01: a pattern, and a hook for the real topic", async () => {
 		const { got, topics, warnings } = await deliver({
-			delivers,
+			delivers: "topic",
 			subscribe: ["orders.*"],
 			hooks: ["orders.created"],
 			send: "orders.created",
@@ -84,15 +80,10 @@ describe("Hooks and the names of a test case (T-05)", () => {
 		expect({ got, topics, warnings }).toEqual({ got: ["orders.created"], topics: topic, warnings: [] });
 	});
 
-	it.each([
-		["topic", orders],
-		["topic", orders.toReversed()],
-		["redis", orders],
-		["redis", orders.toReversed()],
-	] as const)("H-02 on %s: subscribed to %j, each hook once", async (delivers, subscribe) => {
+	it.each([[orders], [orders.toReversed()]])("H-02: subscribed to %j, each hook once", async (subscribe) => {
 		const { got, topics } = await deliver({
-			delivers,
-			subscribe: [...subscribe],
+			delivers: "topic",
+			subscribe,
 			hooks: orders,
 			send: "orders.created",
 		});
@@ -122,20 +113,18 @@ describe("Hooks and the names of a test case (T-05)", () => {
 	});
 
 	const all = ["orders.*", "orders.created", "#"];
-	it.each(
-		(["topic", "redis"] as const).flatMap((delivers) => [
-			{ delivers, hooks: all },
-			{ delivers, hooks: all.toReversed() },
-			{ delivers, hooks: ["orders.created", "#", "orders.*"] },
-		])
-	)("H-05 on $delivers: subscribed by the hooks $hooks, each once", async ({ delivers, hooks }) => {
-		const { got, topics, warnings } = await deliver({ delivers, hooks, send: "orders.created" });
+	it.each([
+		[all],
+		[all.toReversed()],
+		[["orders.created", "#", "orders.*"]],
+	])("H-05: subscribed by the hooks %j, each once", async (hooks) => {
+		const { got, topics, warnings } = await deliver({ delivers: "topic", hooks, send: "orders.created" });
 		expect({ got: got.toSorted(), topics, warnings }).toEqual({ got: all.toSorted(), topics: topic, warnings: [] });
 	});
 
-	it.each(["topic", "redis"] as const)("H-06 on %s: unsubscribed from the topic", async (delivers) => {
+	it("H-06: unsubscribed from the topic", async () => {
 		const { got } = await deliver({
-			delivers,
+			delivers: "topic",
 			subscribe: orders,
 			unsubscribe: "orders.created",
 			hooks: orders,
@@ -158,137 +147,18 @@ describe("Hooks and the names of a test case (T-05)", () => {
 	});
 
 	it.each([
-		["two patterns: twice", ["orders.*", "#"], 2],
-		["also the topic: once", ["orders.*", "#", "orders.created"], 1],
-	])("H-09: Redis sends a message for %s", async (_, subscribe, times) => {
-		const { got } = await deliver({ delivers: "redis", subscribe, hooks: ["orders.created"], send: "orders.created" });
-		expect(got).toEqual(Array(times).fill("orders.created"));
+		[["orders.*", "#"]],
+		[["orders.*", "#", "orders.created"]],
+	])("H-09: subscribed to %j, a hook for the real topic once", async (subscribe) => {
+		const { got } = await deliver({ delivers: "topic", subscribe, hooks: ["orders.created"], send: "orders.created" });
+		expect(got).toEqual(["orders.created"]);
 	});
 });
 
 describe("Schemas of topics and patterns (T-04)", () => {
 	const all = ["orders.*", "#"];
-	const byTopic = { "orders.created": "order", "#": "user" } as const;
 	const byPattern = { "orders.*": "order", "#": "user" } as const;
-	const events = { created: "order", users: "user" } as const;
-	const REFUSED = "Auto-validation failed: subscribe";
-
-	interface Row extends Pick<Case, "delivers" | "schema" | "send" | "payload"> {
-		id: string;
-		hooks: string[];
-		/** Hooks that get the message without .validate(). None when the automatic check refuses it. */
-		passes: string[];
-		/** Hooks whose .validate() accepts it */
-		valid: string[];
-		/** What the test case fails with */
-		error?: string;
-		validateError?: string;
-	}
-	const rows: Row[] = [
-		{ id: "S-01", delivers: "topic", schema: byTopic, send: "orders.created", hooks: all, passes: all, valid: all },
-		{
-			id: "S-02",
-			delivers: "topic",
-			schema: byTopic,
-			send: "orders.created",
-			payload: USER,
-			hooks: all,
-			passes: [],
-			valid: [],
-			error: `${REFUSED} "orders.created" of Subscriber "sub" does not match its schema.\n  orderId:`,
-		},
-		{
-			id: "S-03",
-			delivers: "topic",
-			schema: byPattern,
-			send: "orders.created",
-			hooks: all,
-			passes: all,
-			valid: ["orders.*"],
-			validateError: 'message "orders.created" (schema of "#") of Subscriber "sub" does not match its schema.\n  name:',
-		},
-		{
-			id: "S-04",
-			delivers: "topic",
-			schema: byPattern,
-			send: "users",
-			payload: USER,
-			hooks: all,
-			passes: ["#"],
-			valid: ["#"],
-		},
-		{
-			id: "S-05",
-			delivers: "topic",
-			schema: byPattern,
-			send: "orders.created",
-			payload: NEITHER,
-			hooks: all,
-			passes: [],
-			valid: [],
-			error: `${REFUSED} "orders.created" of Subscriber "sub" does not match its schema.\n  schema of "`,
-		},
-		{
-			id: "S-06",
-			delivers: "fanout",
-			schema: events,
-			send: "",
-			payload: USER,
-			hooks: ["created", "users"],
-			passes: ["created", "users"],
-			valid: ["users"],
-			validateError: 'message (schema of "created") of Subscriber "sub" does not match its schema.\n  orderId:',
-		},
-		{
-			id: "S-07",
-			delivers: "fanout",
-			schema: events,
-			send: "users",
-			hooks: ["created", "users"],
-			passes: [],
-			valid: [],
-			error: `${REFUSED} "users" of Subscriber "sub" does not match its schema.\n  name:`,
-		},
-		{
-			id: "S-08",
-			delivers: "topic",
-			schema: { "orders.*": "order" },
-			send: "orders.created",
-			hooks: all,
-			passes: all,
-			valid: all,
-		},
-		{
-			id: "S-09",
-			delivers: "topic",
-			schema: { users: "user" },
-			send: "orders.created",
-			hooks: all,
-			passes: all,
-			valid: [],
-			validateError: 'No schema registered for message "orders.created" of Subscriber "sub"',
-		},
-	];
-
-	/** Redis sends a message once for each name, so a second schema cannot accept what the first one refuses */
-	const onRedis: Record<string, Partial<Row>> = {
-		"S-03": {
-			passes: ["orders.*"],
-			error: `${REFUSED} "orders.created" (schema of "#") of Subscriber "sub" does not match its schema.\n  name:`,
-			validateError: undefined,
-		},
-		"S-05": { error: `${REFUSED} "orders.created" (schema of "` },
-		"S-08": { valid: ["orders.*"], validateError: 'No schema registered for message "orders.created"' },
-	};
-	const redisRows = rows
-		.filter(({ delivers }) => delivers === "topic")
-		.map((row): Row => ({ ...row, delivers: "redis", ...onRedis[row.id] }));
-
-	/** Both orders of subscribe() */
-	const cases = [...rows, ...redisRows].flatMap((row) => [
-		{ ...row, order: "declared", subscribe: row.hooks },
-		{ ...row, order: "reversed", subscribe: row.hooks.toReversed() },
-	]);
+	const cases = inBothOrders(schemaTable("#"));
 
 	it.each(cases)("$id on $delivers, $order: the automatic check", async ({ passes, error = "", valid: _, ...row }) => {
 		const { got, error: text } = await deliver(row);
@@ -530,9 +400,8 @@ describe("Waits and what they tell (T-05)", () => {
 		expect(errorText(failure)).toContain('subscribe("orders.*"). The test case has subscribed only to "users".');
 	});
 
-	it("Redis: a wait knows a message that came first for another pattern", async () => {
+	it("a wait knows a message that a hook for another pattern got", async () => {
 		const { failure } = await waitFor({
-			delivers: "redis",
 			run: (test, sub, send) => {
 				test.use(sub).onMessage("#");
 				send("orders.created", ORDER);
@@ -634,18 +503,6 @@ describe("Waits and what they tell (T-05)", () => {
 		);
 	});
 
-	it("Redis: two waits with overlapping names may share a message, because it comes twice", async () => {
-		const { failure } = await waitFor({
-			delivers: "redis",
-			run: (test, sub, send) => {
-				send("orders.created", ORDER);
-				test.use(sub).waitMessage("orders.*").timeout(50);
-				test.use(sub).waitMessage("orders.created").timeout(50);
-			},
-		});
-		expect(failure).toBeUndefined();
-	});
-
 	it("two test cases with other patterns get their own messages only", async () => {
 		const adapter = new PatternQueue("topic");
 		const subscriber = new Subscriber("sub", { adapter });
@@ -720,6 +577,43 @@ describe("Adapters of users (T-06)", () => {
 			`handler() of the adapter of Subscriber "sub": argument "subscriptions" must be the names whose subscription "${topic}" came for, received undefined.\n  Fix: the adapter has to pass on all three arguments of the handler of onMessage(). The test case has subscribed to ${listed}.`
 		);
 		expect(adapter.answers).toEqual([false]);
+	});
+
+	it.each([
+		["a pattern", ["orders.*"], "orders.*"],
+		["the topic of the message", "orders.*", "orders.created"],
+	])("N1: such an adapter fails a wait for %s at once with the cause", async (_, subscribe, name) => {
+		const adapter = new PatternQueue("wrapper");
+		const subscriber = new Subscriber("sub", { adapter, autoSubscribe: false });
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [subscriber, probe] }).run(
+			testCase("t", (test) => {
+				test.use(subscriber).subscribe(subscribe);
+				test.use(probe).run("send", () => adapter.send("orders.created", ORDER));
+				test.use(subscriber).waitMessage(name).timeout(20_000);
+			})
+		);
+		const [{ duration, failure }] = result.testCases;
+		expect(failure).toMatchObject({ code: "ERR_INVALID_ARGUMENT", step: 3 });
+		expect(errorOf(result)).toContain('argument "subscriptions" must be the names');
+		expect(errorOf(result)).not.toContain("Arrived instead: nothing");
+		expect(duration).toBeLessThan(5000);
+	});
+
+	it("N1: a wait for another topic goes on, and its timeout lists the message", async () => {
+		const adapter = new PatternQueue("wrapper");
+		const subscriber = new Subscriber("sub", { adapter });
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [subscriber, probe] }).run(
+			testCase("t", (test) => {
+				test.use(subscriber).onMessage("orders.*");
+				test.use(probe).run("send", () => adapter.send("orders.created", ORDER));
+				test.use(subscriber).waitMessage("users").timeout(100);
+			})
+		);
+		expect(result.testCases[0].failure?.code).toBe("ERR_WAIT_TIMEOUT");
+		expect(errorOf(result)).toContain("orders.created");
+		expect(errorOf(result)).not.toContain("Arrived instead: nothing");
 	});
 
 	it.each([

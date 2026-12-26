@@ -9,3 +9,6 @@ export const REGISTRIES: Record<string, string[]> = {
 	"a type that is no literal, first": ["loose-type.ts", "loose-type-use.ts"],
 	"no adapters": ["none.ts"],
 };
+
+/** Compiled without `strict`. Only with the built packages, because their sources need it. */
+export const NOT_STRICT = ["not-strict.ts"];

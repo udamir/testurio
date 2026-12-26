@@ -6,7 +6,9 @@
 import { RabbitMQAdapter as RabbitMQAdapterClass } from "./rabbitmq.adapter.class";
 import type {
 	RabbitMQAdapterConfig,
+	RabbitMQConnectionConfig,
 	RabbitMQExchangeConfig,
+	RabbitMQExchangeType,
 	RabbitMQMode,
 	RabbitMQQueueConfig,
 	RabbitMQTopicConfig,
@@ -19,19 +21,39 @@ declare module "testurio" {
 		"rabbitmq direct": RabbitMQAdapter<"direct">;
 		"rabbitmq fanout": RabbitMQAdapter<"fanout">;
 		"rabbitmq headers": RabbitMQAdapter<"headers">;
+		/** The mode is known at run time, and in each of them a payload belongs to its topic */
+		"rabbitmq without fanout": RabbitMQAdapter<"queue" | "topic" | "direct">;
+		/** A variable of the type `RabbitMQAdapter`, which may be a fanout exchange */
+		rabbitmq: RabbitMQAdapter;
 	}
 }
+
+/** A type without an exchange always fails */
+type NeedsExchange<X, T> = [X] extends [undefined]
+	? [Extract<T, string>] extends [never]
+		? unknown
+		: { exchange: string }
+	: unknown;
 
 /**
  * The mode follows from the config. A type argument is only needed for `extends RabbitMQAdapter<"topic">`.
  *
- * The first three signatures have a second type parameter without a default, which keeps them away from
- * `extends`: the signatures for a base class must all return the same type.
+ * The fourth signature is for an exchange that is known at run time, for example from the environment. The first
+ * four are not for `extends`, because all signatures for a base class must return the same type: two type
+ * parameters without a default keep them away.
  */
 export interface RabbitMQAdapterConstructor {
 	new <M extends "queue", _ extends M>(config: RabbitMQQueueConfig): RabbitMQAdapter<"queue">;
 	new <M extends "topic", _ extends M>(config: RabbitMQTopicConfig): RabbitMQAdapter<"topic">;
-	new <M extends "direct" | "fanout" | "headers", _ extends M>(config: RabbitMQExchangeConfig<M>): RabbitMQAdapter<M>;
+	new <M extends RabbitMQExchangeType, _ extends M>(config: RabbitMQExchangeConfig<M>): RabbitMQAdapter<M>;
+	new <
+		_M,
+		_ extends _M,
+		X extends string | undefined = undefined,
+		T extends RabbitMQExchangeType | undefined = undefined,
+	>(
+		config: RabbitMQConnectionConfig & { exchange?: X; exchangeType?: T } & NeedsExchange<X, T>
+	): RabbitMQAdapter<"queue" | "topic" | NonNullable<T>>;
 	new <M extends RabbitMQMode = RabbitMQMode>(config: RabbitMQAdapterConfig<M>): RabbitMQAdapter<M>;
 }
 
