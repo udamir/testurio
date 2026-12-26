@@ -139,9 +139,38 @@ export const ERRORS = {
 	ERR_NOT_STARTED: {
 		type: "UsageError",
 		text: [
-			'{componentType} "{component}" is not started (state: {state}), {method}() needs a running component.',
-			"  Fix: list it in components of the scenario, or call use() inside the test case.",
+			'{componentType} "{component}" is not started (state: {state}), {method}() needs {needed|a running component}.',
+			"  Fix: {hint|list it in components of the scenario, or call use() inside the test case.}",
 		],
+	},
+	ERR_LATE_TEST: {
+		type: "UsageError",
+		text: [
+			'{method}("{name}") was called after its file was loaded, so it cannot run.',
+			"  Fix: call it directly in the file or in a describe(), and await what comes before it.",
+		],
+	},
+	ERR_TEST_OUTSIDE_SCENARIO: {
+		type: "UsageError",
+		text: [
+			'{method}("{name}") is outside of {suite}, where its scenarioTest() was called.',
+			"  Fix: move the test there, or call scenarioTest() in this describe().",
+		],
+	},
+	ERR_SCENARIO_SUITE: {
+		type: "UsageError",
+		text: [
+			'Scenario "{scenario}" is in the same describe() as scenario "{otherScenario}".',
+			"  Fix: give each its own describe().",
+		],
+	},
+	ERR_NESTED_DESCRIBE: {
+		type: "UsageError",
+		text: ['"{name}" is inside of test.describe("{outer}").', "  Fix: put it beside it."],
+	},
+	ERR_VITEST_VERSION: {
+		type: "UsageError",
+		text: ["@testurio/vitest needs Vitest 5.1 or later of version 5, found {found}.", "  Fix: pnpm add -D vitest@5"],
 	},
 	ERR_INTERNAL: {
 		type: "TesturioError",

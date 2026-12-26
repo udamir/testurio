@@ -9,7 +9,7 @@ import { addPlace } from "../errors/place";
 import { TesturioError } from "../errors/testurio-error";
 import { toError } from "../utils";
 import { describeError, plainMessage } from "./test-failure";
-import { withLimit } from "./time-limit";
+import { type Deadline, withLimit } from "./time-limit";
 
 /** Runs that use a component or an adapter, by the object */
 const usersOf = new WeakMap<object, Set<ComponentPool>>();
@@ -19,6 +19,8 @@ interface Entry {
 	/** Test cases that hold it */
 	users: number;
 	starting?: Promise<void>;
+	/** The start of the component itself, which may go on after `starting` */
+	work?: Promise<void>;
 	startFailed?: boolean;
 	stopping?: Promise<Error | undefined>;
 }
@@ -43,10 +45,16 @@ export class ComponentPool {
 		for (const component of components) this.entry(component);
 	}
 
-	/** Start components that stay until the end of the run. Those of a later group do not start after an error. */
-	async start(components: Iterable<Component>): Promise<Error[]> {
+	/**
+	 * Start components that stay until the end of the run. Those of a later group do not start after an error.
+	 *
+	 * @param deadline - Its end is an error of every component that has not started until then
+	 */
+	async start(components: Iterable<Component>, deadline: Deadline): Promise<Error[]> {
 		for (const group of startGroups(components)) {
-			const outcomes = await Promise.allSettled(group.map((component) => this.startOnce(this.entry(component))));
+			const outcomes = await Promise.allSettled(
+				group.map((component) => this.startOnce(this.entry(component), deadline))
+			);
 			const failed = outcomes.filter((outcome) => outcome.status === "rejected");
 			if (failed.length > 0) return failed.map(({ reason }) => toError(reason));
 		}
@@ -56,15 +64,18 @@ export class ComponentPool {
 	/** Components of one test case. Parallel test cases that use the same one share it. */
 	lease(): ComponentLease {
 		const held: Entry[] = [];
+		let isOver = false;
 		return {
 			start: async (components) => {
 				for (const group of startGroups(components)) {
+					if (isOver) return;
 					const outcomes = await Promise.allSettled(
 						group.map(async (component) => {
 							// Another test case may be stopping it
 							for (let entry = this.entries.get(component); entry?.stopping; entry = this.entries.get(component)) {
 								await entry.stopping;
 							}
+							if (isOver) return;
 							const entry = this.entry(component);
 							entry.users++;
 							held.push(entry);
@@ -76,6 +87,7 @@ export class ComponentPool {
 				}
 			},
 			end: async () => {
+				isOver = true;
 				const unused = held.filter((entry) => --entry.users === 0).map(({ component }) => component);
 				return this.stop(unused);
 			},
@@ -141,17 +153,20 @@ export class ComponentPool {
 
 	// ─── Start ───
 
-	private startOnce(entry: Entry): Promise<void> {
-		entry.starting ??= this.startOne(entry);
+	private startOnce(entry: Entry, deadline?: Deadline): Promise<void> {
+		entry.starting ??= this.startOne(entry, deadline);
 		return entry.starting;
 	}
 
-	private async startOne(entry: Entry): Promise<void> {
+	private async startOne(entry: Entry, deadline?: Deadline): Promise<void> {
 		const { component } = entry;
-		try {
+		entry.work = (async () => {
 			// Left by an earlier run
 			if (component.getState() === "error") await this.limited(() => component.stop()).catch(() => {});
 			await component.start();
+		})();
+		try {
+			await (deadline ? deadline.race(() => entry.work) : entry.work);
 		} catch (error) {
 			entry.startFailed = true;
 			throw this.startError(component, error);
@@ -201,15 +216,15 @@ export class ComponentPool {
 		return entry.stopping;
 	}
 
-	private async stopOne({ component, starting, startFailed }: Entry): Promise<Error | undefined> {
-		if (!starting) {
+	private async stopOne({ component, work, startFailed }: Entry): Promise<Error | undefined> {
+		if (!work) {
 			// Hooks of init() are there already
 			await this.limited(async () => component.clearHooks()).catch(() => {});
 			return undefined;
 		}
 		try {
 			await this.limited(async () => {
-				await starting.catch(() => {});
+				await work.catch(() => {});
 				await component.stop();
 			});
 		} catch (error) {

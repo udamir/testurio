@@ -16,7 +16,7 @@
 import { createError } from "../../errors/create-error";
 import { describeValue } from "../../errors/shorten";
 import { TesturioError, type TimeoutError } from "../../errors/testurio-error";
-import { Deadline } from "../../execution/time-limit";
+import { Deadline, patience } from "../../execution/time-limit";
 import { toError } from "../../utils";
 import { BaseComponent } from "../base/base.component";
 import type { ITestCaseContext } from "../base/base.types";
@@ -162,7 +162,7 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 		};
 
 		const deadline = new Deadline(
-			timeout,
+			patience(timeout),
 			() => this.timeoutError(timeout, description, retry && attempts),
 			context?.signal
 		);

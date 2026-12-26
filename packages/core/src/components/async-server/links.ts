@@ -44,8 +44,8 @@ export class Links {
 		});
 	}
 
-	/** Wait until `find` has a result, but not longer than `limit` ms. It is asked after every change. */
-	async wait<T>(find: () => T | undefined, limit: number): Promise<T | undefined> {
+	/** Wait until `find` has a result, but not longer than `limit` ms if it is set. It is asked after every change. */
+	async wait<T>(find: () => T | undefined, limit: number | undefined): Promise<T | undefined> {
 		let isOver = false;
 		const search = async () => {
 			for (let found = find(); !isOver; found = find()) {

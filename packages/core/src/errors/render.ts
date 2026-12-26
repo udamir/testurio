@@ -16,8 +16,11 @@ const MAX_FIELD_LENGTH = 2500;
 /** Fields whose name in the details is not the one in the template */
 const ALIASES: Record<string, string> = { elapsed: "elapsedMs", actual: "data" };
 
-/** A field with what makes no sense without it: quotes around it, a preposition and the space before it */
-const FIELD = /( (?:on|to|from|for|in|of))?( ?)("?)\{(\w+)\}\3/g;
+/**
+ * A field with what makes no sense without it: quotes around it, a preposition and the space before it.
+ * `{name|text}` has a text for the case that it is empty.
+ */
+const FIELD = /( (?:on|to|from|for|in|of))?( ?)("?)\{(\w+)(?:\|([^}]*))?\}\3/g;
 
 function fieldText(details: ErrorDetails, name: string): string {
 	if (name === "componentRef") return componentRef(details);
@@ -38,9 +41,9 @@ function renderLine(line: string, details: ErrorDetails): { text: string; isEmpt
 	let filled = 0;
 	const text = line
 		.replaceAll('{componentType} "{component}"', "{componentRef}")
-		.replace(FIELD, (_, preposition: string | undefined, space: string, quote: string, name: string) => {
+		.replace(FIELD, (_, preposition: string | undefined, space: string, quote: string, name: string, other = "") => {
 			fields++;
-			const value = fieldText(details, name);
+			const value = fieldText(details, name) || other;
 			if (value) filled++;
 			return value && `${preposition ?? ""}${space}${quote}${value}${quote}`;
 		});

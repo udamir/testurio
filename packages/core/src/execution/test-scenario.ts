@@ -13,6 +13,7 @@ import { checkConfig, checkDeclaration, checkReporter, checkTestCases, type Step
 import type { TestResult } from "./execution.types";
 import { currentPlace } from "./run-context";
 import { ScenarioRun } from "./scenario-run";
+import { createSession, type ScenarioSession, type SessionOptions } from "./scenario-session";
 import type { TestCase } from "./test-case";
 
 /**
@@ -101,28 +102,48 @@ export class TestScenario {
 	 * is called wrongly: with something that is no test case, or while the scenario is running.
 	 */
 	async run(...testCases: (TestCase | TestCase[])[]): Promise<TestResult> {
-		const { name } = this.config;
-		checkTestCases(name, testCases);
-		if (this.isRunning) {
-			const place = currentPlace(this);
-			const nested = place && ` and run() was called from inside its ${place}`;
-			throw createError("ERR_SCENARIO_RUNNING", { scenario: name, nested });
-		}
-
-		this.isRunning = true;
+		checkTestCases(this.config.name, testCases);
+		const run = this.begin(this.config);
 		try {
-			const run = new ScenarioRun({
-				scenario: this,
-				id: this.id,
-				config: this.config,
-				init: [...this.initHandlers],
-				stop: [...this.stopHandlers],
-				reporters: [...this.reporters],
-			});
 			return await run.run(testCases.map((group) => (Array.isArray(group) ? [...group] : [group])));
 		} finally {
 			this.isRunning = false;
 		}
+	}
+
+	/**
+	 * Start the scenario for a runner that runs the test cases itself. It counts as running until stop() has ended.
+	 * @internal
+	 */
+	session({ timeout, defaultTimeout, failOnWarnings }: SessionOptions = {}): ScenarioSession {
+		const { config } = this;
+		const run = this.begin({
+			...config,
+			timeout: timeout ?? config.timeout ?? defaultTimeout,
+			failOnWarnings: failOnWarnings || config.failOnWarnings,
+		});
+		return createSession(config.name, run, () => {
+			this.isRunning = false;
+		});
+	}
+
+	/** Marks the scenario as running */
+	private begin(config: TestScenarioConfig): ScenarioRun {
+		if (this.isRunning) {
+			const place = currentPlace(this);
+			const nested = place && ` and run() was called from inside its ${place}`;
+			throw createError("ERR_SCENARIO_RUNNING", { scenario: config.name, nested });
+		}
+		const run = new ScenarioRun({
+			scenario: this,
+			id: this.id,
+			config,
+			init: [...this.initHandlers],
+			stop: [...this.stopHandlers],
+			reporters: [...this.reporters],
+		});
+		this.isRunning = true;
+		return run;
 	}
 
 	private get owner(): string {

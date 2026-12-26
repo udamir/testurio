@@ -19,6 +19,7 @@ import { unusedHooks } from "./unused-hooks";
 export interface TestCaseRunOptions {
 	/** Default true */
 	failFast?: boolean;
+	/** Cancels the test case: its after() steps still run */
 	abortSignal?: AbortSignal;
 	/** Limit for the steps, and again for those of after() (ms). undefined or 0: no limit */
 	timeout?: number;
@@ -30,7 +31,7 @@ export interface TestCaseRunOptions {
 	onBeforeExecute?: () => void | Promise<void>;
 	/** Called when the steps have ended, to undo `onBeforeExecute`. Returned errors fail the test case. */
 	onAfterExecute?: () => Promise<Error[]>;
-	/** Limit for clearing the hooks of one component (ms). Default 5000, 0: no limit */
+	/** Limit for clearing the hooks of one component, and for the after() steps after a cancel (ms). Default 5000, 0: no limit */
 	stopTimeout?: number;
 	/** The TestScenario object */
 	scenario?: object;
@@ -83,6 +84,7 @@ export class TestCaseRun {
 			failFast: options.failFast,
 			abortSignal: options.abortSignal,
 			timeout: options.timeout,
+			stopTimeout: options.stopTimeout,
 			scenario: options.scenario,
 			common: options.common,
 			name,

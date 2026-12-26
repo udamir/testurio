@@ -56,6 +56,18 @@ export function checkOptions(owner: string, value: unknown, rules: OptionRules):
 	}
 }
 
+/** Whether two names have the same letters but for two: a letter swapped, missing, wrong or too many */
+export function isSimilar(a: string, b: string): boolean {
+	const rest = [...b.toLowerCase()];
+	let missing = 0;
+	for (const letter of a.toLowerCase()) {
+		const index = rest.indexOf(letter);
+		if (index < 0) missing++;
+		else rest.splice(index, 1);
+	}
+	return missing + rest.length <= 2;
+}
+
 export function isDuration(value: unknown): value is number {
 	return typeof value === "number" && value >= 0 && value <= MAX_DURATION;
 }

@@ -9,6 +9,7 @@
 
 import { setTimeout as sleep, setImmediate as yieldToLoop } from "node:timers/promises";
 import { RetryTimeoutError } from "../../errors/testurio-error";
+import { patience } from "../../execution/time-limit";
 import { toError } from "../../utils";
 import type { RetryOptions, RetryPolicy, RetryPredicate } from "./retry.types";
 
@@ -108,11 +109,13 @@ export async function runWithRetry<T>(
 	});
 	const onOuterAbort = () => controller.abort(outer?.reason);
 	outer?.addEventListener("abort", onOuterAbort, { once: true });
-	const timer = setTimeout(() => {
+	const onLimit = () => {
 		// A timer may fire a little early
 		const elapsed = Math.max(Math.round(performance.now() - start), policy.timeout);
 		controller.abort(new RetryTimeoutError(attempts, elapsed, lastResult, lastError, description));
-	}, policy.timeout);
+	};
+	const limit = patience(policy.timeout);
+	const timer = limit === undefined ? undefined : setTimeout(onLimit, limit);
 
 	try {
 		return await Promise.race([poll(), ended]);

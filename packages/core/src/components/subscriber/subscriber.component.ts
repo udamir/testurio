@@ -9,7 +9,7 @@ import type { Codec } from "../../codecs";
 import { defaultJsonCodec } from "../../codecs";
 import { checkBoolean, checkCodec, checkTopicSchemas, isObject } from "../../errors/checks";
 import { createError, createWarning, type TestWarning } from "../../errors/create-error";
-import { withLimit } from "../../execution/time-limit";
+import { patience, withLimit } from "../../execution/time-limit";
 import type { MQValidationOptions } from "../../protocols/base";
 import { toError } from "../../utils";
 import type { SchemaLike } from "../../validation";
@@ -203,7 +203,7 @@ export class Subscriber<
 			await this.watchChange(testCaseId, subscription, () => call(subscription));
 		};
 		try {
-			await withLimit(work(), timeout, () => createError("ERR_SUBSCRIBE", { ...place, reason }));
+			await withLimit(work(), patience(timeout), () => createError("ERR_SUBSCRIBE", { ...place, reason }));
 		} catch (cause) {
 			throw queueError("ERR_SUBSCRIBE", place, cause);
 		}

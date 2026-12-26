@@ -64,7 +64,9 @@ describe("names in the documentation", () => {
 		const page = readPage("docs-site/api/errors.md");
 		const missing = Object.entries({ ...ERRORS, ...WARNINGS }).filter(([code, { text }]) => {
 			const section = page.split(`### ${code}\n`)[1]?.split("\n### ")[0] ?? "";
-			return !section.includes(`\`\`\`text\n${text.join("\n")}\n\`\`\``);
+			// `{name|text}` has a text of its own for the usual case, and the page shows that one
+			const shown = text.join("\n").replaceAll(/\{\w+\|([^}]*)\}/g, "$1");
+			return !section.includes(`\`\`\`text\n${shown}\n\`\`\``);
 		});
 		expect(missing.map(([code]) => code)).toEqual([]);
 	});

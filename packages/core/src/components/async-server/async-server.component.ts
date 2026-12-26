@@ -21,7 +21,7 @@ import { createError, createWarning, type TestWarning } from "../../errors/creat
 import { addPlace } from "../../errors/place";
 import type { ErrorDetails } from "../../errors/render";
 import { TesturioError } from "../../errors/testurio-error";
-import { withLimit } from "../../execution/time-limit";
+import { patience, withLimit } from "../../execution/time-limit";
 import type {
 	Address,
 	AsyncValidationOptions,
@@ -466,7 +466,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		};
 		if (!find()) for (const connection of this._connections.values()) this.offer(connection, testCaseId);
 		// A client may just have connected again
-		const connection = (await this._links.wait(findOpen, find() ? RECEIVER_LIMIT : LINK_LIMIT)) ?? find();
+		const connection = (await this._links.wait(findOpen, find() ? RECEIVER_LIMIT : patience(LINK_LIMIT))) ?? find();
 		if (!connection) throw this._links.unknown(linkId, this.linksOf(testCaseId));
 		return connection;
 	}
@@ -916,7 +916,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		let route: ProxyRoute;
 		try {
 			const work = callUser(() => target(connection.context), place);
-			route = await withLimit(work, timeout, () => new Error(`it gave no address within ${timeout} ms`));
+			route = await withLimit(work, patience(timeout), () => new Error(`it gave no address within ${timeout} ms`));
 		} catch (error) {
 			const thrown = error instanceof TesturioError && error.code === "ERR_HANDLER_THREW" ? error.cause : error;
 			throw this.upstreamError("of targetAddress()", "connection", thrown);

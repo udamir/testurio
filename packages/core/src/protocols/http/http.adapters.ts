@@ -8,6 +8,7 @@
 import { checkTls } from "../../errors/checks";
 import { createError } from "../../errors/create-error";
 import { TesturioError } from "../../errors/testurio-error";
+import { patience } from "../../execution/time-limit";
 import { toError } from "../../utils";
 import type {
 	Address,
@@ -224,7 +225,7 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 		signal?.addEventListener("abort", abort);
 		if (signal?.aborted) abort();
 		if (this.isClosed) controller.abort(STOPPED);
-		const timer = limit > 0 ? setTimeout(() => controller.abort(TIMED_OUT), limit) : undefined;
+		const timer = patience(limit) ? setTimeout(() => controller.abort(TIMED_OUT), limit) : undefined;
 		let hasHeaders = false;
 		try {
 			const response = await this.client.send(request, controller.signal);

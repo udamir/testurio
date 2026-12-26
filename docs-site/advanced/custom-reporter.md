@@ -73,6 +73,18 @@ const payloadReporter: TestReporter = {
 };
 ```
 
+A reporter that reads payloads sets `needsPayloads: true`. With `scenario.run()` the payloads are always there, also without it. It is meant for test runners that report from another process and may leave them out.
+
+```typescript
+const responseReporter: TestReporter = {
+  name: 'responses',
+  needsPayloads: true,
+  onStepComplete({ metadata }) {
+    if (metadata?.response !== undefined) console.log(metadata.response);
+  },
+};
+```
+
 ## Publishing
 
 Name a package `testurio-reporter-*` and make `testurio` a peer dependency:

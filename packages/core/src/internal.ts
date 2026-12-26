@@ -49,10 +49,12 @@ export { ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./errors/cat
 export * from "./errors/checks";
 export * from "./errors/create-error";
 export { addPlace, type TestPlace } from "./errors/place";
-export { isSecretField, redactText, redactValue } from "./errors/redact";
+export { isSecretField, redactPair, redactText, redactValue, type ValuePair } from "./errors/redact";
 export { describeValue, shorten, shortList } from "./errors/shorten";
 export { DropMessageError } from "./errors/testurio-error";
 export type { StepExecutionResult, StepInfo, TestPhase } from "./execution/execution.types";
+export type { SessionRunOptions } from "./execution/scenario-run";
+export type { ScenarioSession, SessionOptions } from "./execution/scenario-session";
 export {
 	executeSteps,
 	type StepExecutionOptions,
@@ -60,8 +62,9 @@ export {
 	summarizeStepResults,
 	toTestStepResult,
 } from "./execution/step-executor";
+export { placeOf } from "./execution/test-case";
 export { type PendingComponent, TestCaseBuilder } from "./execution/test-case-builder";
-export { withLimit } from "./execution/time-limit";
+export { patience, withLimit } from "./execution/time-limit";
 export {
 	type AsyncClientMessageType,
 	type AsyncServerMessageType,
@@ -91,6 +94,7 @@ export type {
 } from "./protocols/http/http.types";
 export { NO_TLS, NOT_TRUSTED, ServerSockets, serverTls } from "./protocols/tls";
 export { AssertionCollector } from "./recording/assertion-collector";
+export { ReporterQueue } from "./recording/reporter-queue";
 export { createDeferred, type Deferred, generateId, toError } from "./utils";
 export type {
 	DefaultAsyncType,

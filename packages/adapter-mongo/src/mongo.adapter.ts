@@ -21,6 +21,7 @@ import {
 	connectionError,
 	createError,
 	invalidOption,
+	patience,
 	withLimit,
 } from "testurio/internal";
 import type { MongoAdapterConfig } from "./mongo.types.js";
@@ -287,7 +288,7 @@ async function connect({ client, sockets }: Connection, database: string | undef
 	const work = sockets.run(() => client.connect()).then(() => db.command({ ping: 1 }));
 	const limit = client.options.serverSelectionTimeoutMS;
 	// The error of the driver itself says more
-	await withLimit(work, limit && limit + 500, () => new Error(`no answer within ${limit} ms`));
+	await withLimit(work, patience(limit && limit + 500), () => new Error(`no answer within ${limit} ms`));
 	return db;
 }
 

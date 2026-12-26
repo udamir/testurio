@@ -16,7 +16,7 @@ import type {
 	RequestResult,
 	ServerProtocolConfig,
 } from "testurio";
-import { createError, formatAddress } from "testurio/internal";
+import { createError, formatAddress, patience } from "testurio/internal";
 import { createClientCredentials, targetNameOptions } from "./credentials";
 import { describeStatus, isErrorStatus, toAnswer, toRequest } from "./message-checks";
 import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
@@ -188,7 +188,7 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 		const limit = request.timeout ?? timeout ?? this.options.timeout;
 		signal?.throwIfAborted();
 
-		const deadline = limit ? Date.now() + limit : undefined;
+		const deadline = limit && patience(limit) ? Date.now() + limit : undefined;
 		const { response, hasAnswered } = await this.call(method, request, { deadline, signal });
 		const { code } = response;
 		const place = { operation, address: this.address };

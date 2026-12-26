@@ -11,6 +11,7 @@ import { createError } from "../../errors/create-error";
 import type { ErrorDetails } from "../../errors/render";
 import { describeValue } from "../../errors/shorten";
 import { UsageError } from "../../errors/testurio-error";
+import { patience } from "../../execution/time-limit";
 import { createDeferred, generateId } from "../../utils";
 import type { SchemaLike } from "../../validation";
 import { ArgumentCheck, describeComponent } from "./arguments";
@@ -595,7 +596,8 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let onAbort: (() => void) | undefined;
 		const ended = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(this.waitTimeout(hook, timeout, steps)), timeout);
+			const limit = patience(timeout);
+			if (limit !== undefined) timer = setTimeout(() => reject(this.waitTimeout(hook, timeout, steps)), limit);
 			onAbort = () => reject(signal?.reason);
 			signal?.addEventListener("abort", onAbort, { once: true });
 		});

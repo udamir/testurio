@@ -497,6 +497,12 @@ describe("AllureReporter", () => {
 	});
 
 	describe("payload capture", () => {
+		it("needsPayloads follows includePayloads", () => {
+			const needs = [undefined, false, true, "attachments", "both"] as const;
+			const values = needs.map((includePayloads) => new AllureReporter({ includePayloads }).needsPayloads);
+			expect(values).toEqual([false, false, true, true, true]);
+		});
+
 		it("should not include payloads when includePayloads is undefined", () => {
 			const reporter = new AllureReporter({ resultsDir: tempDir });
 			const result = runAndGetResult(

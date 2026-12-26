@@ -681,6 +681,65 @@ Subscriber "{component}": consumer group "{groupId}" was not joined within {time
 
 Class `ConsumerJoinTimeoutError`, thrown while the test runs.
 
+## Vitest
+
+Codes of the package `@testurio/vitest`, which is planned for version 0.10.
+
+### ERR_LATE_TEST
+
+`test()`, `test.describe()`, `scenarioTest()` or `scenarioTests()` of `@testurio/vitest` is called when the tests run already, for example inside of a test or in a promise that nobody awaits.
+
+```text
+{method}("{name}") was called after its file was loaded, so it cannot run.
+  Fix: call it directly in the file or in a describe(), and await what comes before it.
+```
+
+Class `UsageError`, thrown while the test runs.
+
+### ERR_TEST_OUTSIDE_SCENARIO
+
+`test()` or `test.describe()` stands in a `describe()` that does not hold the `scenarioTest()` call it comes from.
+
+```text
+{method}("{name}") is outside of {suite}, where its scenarioTest() was called.
+  Fix: move the test there, or call scenarioTest() in this describe().
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_SCENARIO_SUITE
+
+Two scenarios are declared in the same `describe()`, or both directly in one file.
+
+```text
+Scenario "{scenario}" is in the same describe() as scenario "{otherScenario}".
+  Fix: give each its own describe().
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_NESTED_DESCRIBE
+
+A `describe()` or `test.describe()` stands inside of a `test.describe()`.
+
+```text
+"{name}" is inside of test.describe("{outer}").
+  Fix: put it beside it.
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_VITEST_VERSION
+
+`@testurio/vitest` is used with a version of Vitest that it does not support.
+
+```text
+@testurio/vitest needs Vitest 5.1 or later of version 5, found {found}.
+  Fix: pnpm add -D vitest@5
+```
+
+Class `UsageError`, thrown when the package is loaded.
+
 ## Command line
 
 ### CLI_CONFIG
@@ -827,7 +886,7 @@ Reported while the test runs.
 
 ### WARN_REPORTER_FAILED
 
-A method of a reporter throws or rejects, or takes longer than 10 s.
+A method of a reporter throws or rejects, or takes longer than 10 s. The reporter `runner` is the test runner that drives the scenario.
 
 ```text
 Reporter "{reporter}" failed in {method}(): {reason}. The result of the run is not affected.

@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
+- **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
+
 ## [0.9.1] - 2026-12-26
 
 - **TypeScript 7:** `testurio generate` reads `testurio.config.ts` in projects with TypeScript 7 or without TypeScript; an enum in the config still needs TypeScript 5 or 6.
