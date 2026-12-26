@@ -12,6 +12,7 @@ export async function cutConnections(admin: Redis, name: string): Promise<void> 
 	const clients = String(await admin.client("LIST")).split("\n");
 	for (const client of clients.filter((line) => line.includes(` name=${name} `))) {
 		const [, id] = /^id=(\d+) /.exec(client) ?? [];
-		if (/ cmd=p?subscribe/.test(client)) await admin.client("KILL", "ID", id);
+		// The last command of a subscriber can be PING as well
+		if (/ p?sub=[1-9]/.test(client)) await admin.client("KILL", "ID", id);
 	}
 }

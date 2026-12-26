@@ -124,7 +124,8 @@ export interface RedisPubSubMessageMetadata {
 	channel: string;
 
 	/**
-	 * The pattern that matched (for pattern subscriptions)
+	 * With `usePatterns`, the name of the test case that matched this message. With several it is the one that was
+	 * subscribed first.
 	 */
 	pattern?: string;
 
