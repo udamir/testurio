@@ -90,6 +90,7 @@ describe("names in the documentation", () => {
 });
 
 function hasTarget(page: string, link: string): boolean {
+	if (link.endsWith(".png")) return existsSync(path.join(ROOT_DIR, "docs-site/public", link));
 	const [target, anchor] = link.split("#");
 	const base = target.startsWith("/") ? path.join("docs-site", target) : path.join(path.dirname(page), target);
 	const file =

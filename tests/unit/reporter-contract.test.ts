@@ -2,6 +2,7 @@
  * What reporters get, and what they cannot break.
  */
 
+import { stripVTControlCharacters } from "node:util";
 import {
 	CompositeReporter,
 	ConsoleReporter,
@@ -413,8 +414,7 @@ describe("results", () => {
 			.addReporter(new ConsoleReporter({ verbose }))
 			.run([testCase("a", () => {}), testCase("b", () => {})]);
 
-		const text = lines
-			.join("\n")
+		const text = stripVTControlCharacters(lines.join("\n"))
 			.replaceAll(/\d+ ?ms\)/g, "<n>ms)")
 			.replaceAll(/Duration: \d+/g, "Duration: <n>");
 		expect(

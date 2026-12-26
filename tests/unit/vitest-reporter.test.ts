@@ -14,14 +14,17 @@ describe("TesturioReporter", () => {
 		expect(TesturioReporter).toBe(Named);
 		expect(() => new TesturioReporter()).not.toThrow();
 		expect(() => new TesturioReporter({ verbose: true, reporters: [new SilentReporter()] })).not.toThrow();
+		for (const view of ["auto", "live", "plain"] as const) expect(() => new TesturioReporter({ view })).not.toThrow();
 	});
 
 	it.each([
-		[{ verbos: true }, /"verbos" for TesturioReporter: expected one of verbose, reporters/],
+		[{ verbos: true }, /"verbos" for TesturioReporter: expected one of verbose, reporters, view/],
 		[{ verbose: "yes" }, /"verbose".* true or false/s],
 		[{ reporters: new SilentReporter() }, /"reporters".* a list of reporters of testurio/s],
 		[{ reporters: [SilentReporter] }, /create the reporter with new/],
 		[{ reporters: ["junit"] }, /a reporter object with a name/],
+		[{ view: "on" }, /"view".* "auto", "live" or "plain", received "on"/s],
+		[{ view: true }, /"view".* "auto", "live" or "plain"/s],
 		["verbose", /an object/],
 	])("names a wrong option: %j", (options, text) => {
 		expect(() => create(options)).toThrow(UsageError);

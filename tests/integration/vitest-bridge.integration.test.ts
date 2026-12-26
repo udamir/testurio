@@ -28,14 +28,12 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 					const name = test.includes("Twice") ? "Order" : "Get user";
 					const status = attempt < tries.length ? "failed" : "passed";
 					expect(own.at(-1)).toBe(`${attempt} result ${status} ${name} payloads 3`);
-					const started = own.filter((line) => line.startsWith(`${attempt} start `));
-					const ended = own.filter((line) => line.startsWith(`${attempt} end `));
-					expect(started).toEqual(STEPS.map((step, index) => `${attempt} start ${index + 1} ${step}`));
-					expect(ended).toEqual(
-						STEPS.map((step, index) => `${attempt} end ${index + 1} ${step} ${index === 2 ? status : "passed"}`)
+					// The last step runs longer than the time between two messages
+					expect(own.slice(0, -1)).toEqual(
+						STEPS.map((step, index) => `${attempt} step ${index + 1} ${step} ${index === 2 ? "runs" : "passed"}`)
 					);
 				}
-				expect(artifacts).toHaveLength(tries.length * 7);
+				expect(artifacts).toHaveLength(tries.length * 4);
 			}
 		});
 
@@ -74,9 +72,8 @@ describe("Messages to the main process", { timeout: 60_000 }, () => {
 		const [{ steps }] = passed.of("onTestCaseComplete");
 		expect(steps).toEqual(Array.from({ length: 9 }, (_, index) => `${index + 1} passed`));
 		const artifacts = passed.of("artifacts").flatMap((test) => test.artifacts);
-		expect(artifacts.filter((line) => line.startsWith("1 start")).map((line) => line.split(" ")[2])).toEqual(
-			steps.map((_, index) => `${index + 1}`)
-		);
+		const sent = artifacts.filter((line) => line.startsWith("1 step ")).map((line) => line.split(" ")[2]);
+		expect(new Set(sent)).toEqual(new Set(steps.map((_, index) => `${index + 1}`)));
 
 		const failed = await runReported(["reports/hidden-steps", "-t", "Pay"], { env: { FAIL: "Order" } });
 		const [result] = failed.of("onTestCaseComplete");

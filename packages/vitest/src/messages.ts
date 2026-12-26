@@ -11,7 +11,7 @@ import type { TestArtifactBase } from "vitest";
 export interface TesturioSettings {
 	/** All test files that run in this project share one process, and no other project does the same */
 	oneProcess: boolean;
-	/** Send each step when it starts and when it ends */
+	/** Send the steps of a test while it runs */
 	steps: boolean;
 	/** Send the payloads with the steps of a result */
 	payloads: boolean;
@@ -28,6 +28,8 @@ export interface ErrorMessage {
 export interface ScenarioMeta {
 	/** Name of the scenario */
 	scenario: string;
+	/** The process that runs the file. Set on the describe() or file when the steps are sent */
+	pid?: number;
 	/** Set on the describe() or file when the scenario has stopped */
 	end?: ScenarioEnd;
 }
@@ -49,10 +51,10 @@ export type StepMessage = TestStepStart & Partial<Pick<TestStepResult, "status" 
 /** Of a running test. All steps of a try come before its result. */
 export interface StepArtifact extends TestArtifactBase {
 	type: "testurio:step";
-	phase: "start" | "end";
 	/** Number of the try, from 1 */
 	attempt: number;
-	step: StepMessage;
+	/** Those that have started or ended since the last message. A step without `status` runs */
+	steps: StepMessage[];
 }
 
 /** The end of a try */

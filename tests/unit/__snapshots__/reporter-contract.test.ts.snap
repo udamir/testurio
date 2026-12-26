@@ -65,8 +65,8 @@ exports[`results > T-RPT-07: ConsoleReporter tells what failed, verbose: true 1`
 ============================================================
 
   📋 fails
-    [32m✓[0m on (<n>ms)
-    [31m✗[0m wait (<n>ms)
+    ✓ on (<n>ms)
+    ✗ wait (<n>ms)
 💥 fails - BROKEN (<n>ms)
    Step 2 wait "pong" on "api"
    Error: Timeout after 20ms: Probe "api" waited for wait "pong".

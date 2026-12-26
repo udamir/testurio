@@ -2,9 +2,11 @@
  * Reporter Tests
  */
 
+import { WriteStream } from "node:tty";
+import { stripVTControlCharacters } from "node:util";
 import type { TestCaseResult, TestResult, TestStepResult } from "testurio";
 import { CompositeReporter, ConsoleReporter, JsonReporter, SilentReporter } from "testurio";
-import { beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 // Mock test result
 const createTestResult = (overrides?: Partial<TestResult>): TestResult => ({
@@ -100,6 +102,38 @@ describe("ConsoleReporter", () => {
 		verboseReporter.onStepComplete(createStepResult());
 
 		expect(stepSpy).toHaveBeenCalled();
+	});
+
+	describe("T-124: colours", () => {
+		const { stdout } = process;
+		const original = { isTTY: stdout.isTTY, getColorDepth: stdout.getColorDepth };
+
+		afterEach(() => {
+			vi.unstubAllEnvs();
+			Object.assign(stdout, original);
+		});
+
+		it.each([
+			["in a terminal", true, {}, true],
+			["in a pipe", false, {}, false],
+			["in a terminal with NO_COLOR", true, { NO_COLOR: "1" }, false],
+			["in a terminal without colours", true, { TERM: "dumb" }, false],
+			["in a pipe with FORCE_COLOR", false, { FORCE_COLOR: "1" }, true],
+		])("%s", (_, isTTY, env, hasColors) => {
+			for (const name of ["NO_COLOR", "FORCE_COLOR", "CI", "NODE_DISABLE_COLORS"]) vi.stubEnv(name, undefined);
+			for (const [name, value] of Object.entries({ TERM: "xterm-256color", ...env })) vi.stubEnv(name, value);
+			// A terminal knows its colours from the environment
+			Object.assign(stdout, { isTTY, getColorDepth: WriteStream.prototype.getColorDepth });
+
+			const colored = new ConsoleReporter({ verbose: true });
+			colored.onStepComplete(createStepResult());
+			colored.onStepComplete(createStepResult({ passed: false, status: "failed" }));
+
+			const lines = consoleSpy.mock.calls.map(([line]) => line);
+			expect(lines.map(stripVTControlCharacters)).toEqual(["    ✓ Wait 10ms (10ms)", "    ✗ Wait 10ms (10ms)"]);
+			const codes = ["    \u001b[32m✓\u001b[39m Wait 10ms (10ms)", "    \u001b[31m✗\u001b[39m Wait 10ms (10ms)"];
+			expect(lines).toEqual(hasColors ? codes : lines.map(stripVTControlCharacters));
+		});
 	});
 });
 
