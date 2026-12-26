@@ -28,10 +28,10 @@ export class RabbitClient {
 		await this.connection.close();
 	}
 
-	/** A queue of the system that ends with this connection */
+	/** A queue of the system. RabbitMQ 4.4 refuses one that is neither durable nor exclusive. */
 	async queue(options: Options.AssertQueue = {}): Promise<QueueName> {
 		const queue = uniq("queue");
-		await this.channel.assertQueue(queue, { durable: false, exclusive: false, ...options });
+		await this.channel.assertQueue(queue, { durable: true, exclusive: false, ...options });
 		return queue;
 	}
 

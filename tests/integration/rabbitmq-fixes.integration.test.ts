@@ -4,7 +4,7 @@
 
 import { RabbitMQAdapter, type RabbitMQConnectionConfig } from "@testurio/adapter-rabbitmq";
 import amqplib, { type ChannelModel } from "amqplib";
-import { Publisher, type QueueMessage, Subscriber, scenario, testCase } from "testurio";
+import { JsonCodec, Publisher, type QueueMessage, Subscriber, scenario, testCase } from "testurio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { RabbitMQConnection } from "../../packages/adapter-rabbitmq/src/rabbitmq.connection";
@@ -109,6 +109,18 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 			expect(result.warnings).toEqual([]);
 			expect(seen).toMatchObject([{ topic, payload: { id: 1 }, metadata: { exchange: "", routingKey: topic } }]);
 			expect(await messagesIn(topic)).toBeUndefined();
+		});
+
+		it("the queue is durable, because RabbitMQ 4.4 refuses one that is neither durable nor exclusive", async () => {
+			const topic = uniq("orders");
+			const adapter = new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl });
+			const subscriber = await adapter.createSubscriber(new JsonCodec());
+			await subscriber.subscribe(topic);
+			const channel = await broker.createChannel();
+			// The broker refuses other options than those of the queue
+			await channel.assertQueue(topic, { durable: true, autoDelete: true });
+			await channel.close();
+			await adapter.dispose();
 		});
 
 		it("T-MQ-20: an existing queue is used and stays", async () => {

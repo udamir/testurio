@@ -13,17 +13,25 @@ import {
 } from "../../errors/checks";
 import { isSecretField } from "../../errors/redact";
 
-/** A check for headers, with the types that their values can have */
+/** A check for headers, with the types that their values can have. undefined is a header that is not set. */
 export function headersOf(...types: ("string" | "number" | "boolean")[]): OptionCheck {
 	const names = types.map((type) => (type === "string" ? "text" : type));
 	const expected = `a ${new Intl.ListFormat("en", { type: "disjunction" }).format(names)}`;
 	return (owner, path, headers) => {
 		if (!isObject(headers)) throw invalidOption(owner, path, "an object of headers", headers);
 		for (const [name, value] of Object.entries(headers)) {
-			if (types.some((type) => typeof value === type) && !Number.isNaN(value)) continue;
+			if (value === undefined) continue;
+			if (types.some((type) => typeof value === type) && (typeof value !== "number" || Number.isFinite(value)))
+				continue;
 			throw invalidOption(owner, `${path}.${name}`, expected, isSecretField(headers, name) ? "***" : value);
 		}
 	};
+}
+
+/** The headers of a message without those that are not set */
+export function givenHeaders<V>(headers: Record<string, V | undefined> = {}): Record<string, V> {
+	const isGiven = (entry: [string, V | undefined]): entry is [string, V] => entry[1] !== undefined;
+	return Object.fromEntries(Object.entries(headers).filter(isGiven));
 }
 
 const checkPayload: OptionCheck = (owner, path, value) => {

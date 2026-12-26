@@ -6,7 +6,7 @@ import { RabbitMQPublisherAdapter } from "@testurio/adapter-rabbitmq";
 import { RedisPubSubAdapter, RedisPubSubPublisherAdapter } from "@testurio/adapter-redis";
 import type { ChannelModel } from "amqplib";
 import type { Redis } from "ioredis";
-import type { Message, Producer } from "kafkajs";
+import type { PartitionerArgs, PartitionMetadata, Producer, ProducerRecord } from "kafkajs";
 import {
 	type Codec,
 	type DefaultTopics,
@@ -21,6 +21,7 @@ import {
 } from "testurio";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { checkedPartitioner } from "../../packages/adapter-kafka/src/kafka.partitioner";
 import { KafkaPublisherAdapter } from "../../packages/adapter-kafka/src/kafka.publisher.adapter";
 import { errorOf } from "../helpers/clean-end";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
@@ -30,11 +31,14 @@ type LooseAdapter = IMQAdapter<QueueMessage, Record<string, unknown>, Record<str
 type LoosePublisher = Publisher<DefaultTopics, LooseAdapter>;
 type Create = (codec: Codec, sent: unknown[]) => Promise<IMQPublisherAdapter<never, never>>;
 
-async function createKafka(codec: Codec, sent: unknown[], partitions = [0, 1, 2]) {
-	const send = async ({ messages }: { messages: Message[] }) => {
-		const known = messages.filter(({ partition = 0 }) => partitions.includes(partition));
-		sent.push(...known);
-		return known.map(({ partition = 0 }) => ({ partition }));
+/** @param choose - A partitioner of the user */
+async function createKafka(codec: Codec, sent: unknown[], choose: (args: PartitionerArgs) => number = () => 0) {
+	const partitioner = checkedPartitioner(() => choose)();
+	const partitionMetadata = [0, 1, 2].map((partitionId) => ({ partitionId }) as PartitionMetadata);
+	const send = async ({ topic, messages }: ProducerRecord) => {
+		// The client asks for all partitions first
+		for (const message of messages) partitioner({ topic, partitionMetadata, message });
+		sent.push(...messages);
 	};
 	const producer = { connect: async () => {}, disconnect: async () => {}, send } as unknown as Producer;
 	const adapter = new KafkaPublisherAdapter(producer, codec, () => {});
@@ -43,21 +47,35 @@ async function createKafka(codec: Codec, sent: unknown[], partitions = [0, 1, 2]
 }
 
 /** @param unroutable - Routing keys that no queue is bound to */
-async function createRabbit(codec: Codec, sent: unknown[], unroutable: string[] = []) {
+async function createRabbit(codec: Codec, sent: unknown[], unroutable: string[] = [], channels: string[][] = []) {
+	const createConfirmChannel = async () => createChannel(sent, unroutable, channels);
+	const connection = { on: () => {}, createConfirmChannel } as unknown as ChannelModel;
+	const adapter = new RabbitMQPublisherAdapter(connection, codec);
+	await adapter.connect();
+	return adapter;
+}
+
+function createChannel(sent: unknown[], unroutable: string[], channels: string[][]) {
 	const handlers = new Map<string, (event: unknown) => void>();
-	const channel = {
+	const ids: string[] = [];
+	channels.push(ids);
+	return {
 		on: (event: string, handler: (event: unknown) => void) => handlers.set(event, handler),
 		close: async () => handlers.get("close")?.(undefined),
-		publish(_: string, routingKey: string, content: Buffer, properties: object, done: (error: null) => void) {
+		publish(
+			_: string,
+			routingKey: string,
+			content: Buffer,
+			properties: { messageId: string },
+			done: (error: null) => void
+		) {
+			ids.push(properties.messageId);
+			if (properties.messageId === "throw") throw new Error("the client failed");
 			sent.push({ routingKey, content: content.toString(), properties });
 			if (unroutable.includes(routingKey)) handlers.get("return")?.({ properties });
 			setImmediate(() => done(null));
 		},
 	};
-	const connection = { on: () => {}, createConfirmChannel: async () => channel } as unknown as ChannelModel;
-	const adapter = new RabbitMQPublisherAdapter(connection, codec);
-	await adapter.connect();
-	return adapter;
 }
 
 function createRedis(envelope: boolean): Create {
@@ -131,8 +149,12 @@ describe.each(ADAPTERS)("Options for %s", (name, create, known) => {
 			["expiration", "1000", "a whole number of milliseconds from 0 to 2147483647"],
 			["expiration", 1.5, "a whole number of milliseconds from 0 to 2147483647"],
 			["priority", 256, "a whole number from 0 to 255"],
-			["headers.n", Number.NaN, "a text, number, or boolean"]
+			["headers.n", Number.NaN, "a text, number, or boolean"],
+			["headers.n", Number.POSITIVE_INFINITY, "a text, number, or boolean"],
+			["headers.n", -1e300, "a number not below -2^63"]
 		);
+		// 128 letters of two bytes
+		for (const option of [...names, "appId"]) cases.push([option, "é".repeat(128), "a text of at most 255 bytes"]);
 	}
 	const optionsOf = (path: string, value: unknown) => {
 		const [option, header] = path.split(".");
@@ -195,6 +217,73 @@ describe.each(ADAPTERS)("Options for %s", (name, create, known) => {
 			expect(sent).toEqual([]);
 		}
 		expect((await run(create, (pub) => pub.publish("orders", null))).error).toBe("");
+	});
+});
+
+describe("Limits of AMQP", () => {
+	it("F1: the name of a header", async () => {
+		const headers = { ["é".repeat(128)]: 1 };
+		const { failure, error, sent } = await run(createRabbit, (pub) =>
+			pub.publishBatch("orders", [{ payload: 1 }, { payload: 2, headers }])
+		);
+		expect(failure?.code).toBe("ERR_INVALID_OPTION");
+		expect(error).toContain(
+			`Invalid option "messages[1].headers.${"é".repeat(20)}..." for publishBatch() of RabbitMQAdapter: expected a name of at most 255 bytes, received "éé`
+		);
+		expect(sent).toEqual([]);
+	});
+
+	it("F1: the topic, unless there is a routing key", async () => {
+		const topic = "t".repeat(256);
+		const alone = await run(createRabbit, (pub) => pub.publish(topic, 1));
+		const batch = await run(createRabbit, (pub) =>
+			pub.publishBatch(topic, [{ payload: 1, routingKey: "a" }, { payload: 2 }])
+		);
+		for (const { failure, error, sent } of [alone, batch]) {
+			expect(failure?.code).toBe("ERR_PUBLISH");
+			expect(error).toContain("failed: the name has 256 bytes, RabbitMQ allows 255.");
+			expect(sent).toEqual([]);
+		}
+		expect((await run(createRabbit, (pub) => pub.publish(topic, 1, { routingKey: "a" }))).sent).toHaveLength(1);
+	});
+
+	it("F1: what fits is sent", async () => {
+		const longest = `${"é".repeat(127)}x`;
+		const headers = { [longest]: "é".repeat(1000), min: -(2 ** 63), max: 1e300, half: 0.5 };
+		const options = { routingKey: longest, correlationId: longest, messageId: longest, headers };
+		const { error, sent } = await run(createRabbit, (pub) => pub.publish("orders", 1, options));
+		expect(error).toBe("");
+		expect(sent).toMatchObject([{ routingKey: longest, properties: { correlationId: longest, headers } }]);
+	});
+
+	it("F1: the next messages get a new channel when the client throws", async () => {
+		const channels: string[][] = [];
+		const create: Create = (codec, sent) => createRabbit(codec, sent, [], channels);
+		const { failure, error } = await run(create, (pub) =>
+			pub.publishBatch(
+				"orders",
+				[1, 2, 3].map((payload) => ({ payload, messageId: payload === 2 ? "throw" : `${payload}` }))
+			)
+		);
+		expect(failure?.code).toBe("ERR_PUBLISH");
+		expect(error).toContain("the client failed (entry 2 of 3)");
+		expect(channels).toEqual([["1", "throw"], ["3"]]);
+	});
+});
+
+describe("Headers that are not set", () => {
+	it.each(ADAPTERS.slice(0, 3))("L4: %s leaves out a header that is undefined", async (_, create) => {
+		const headers = { tenant: undefined, trace: "7" };
+		const { error, sent } = await run(create, (pub) => {
+			pub.publish("orders", 1, { headers });
+			pub.publishBatch("orders", [{ payload: 1, headers }]);
+		});
+		expect(error).toBe("");
+		expect(sent).toHaveLength(2);
+		for (const message of sent) {
+			const wire = typeof message === "string" ? JSON.parse(message) : message;
+			expect((wire.properties ?? wire).headers).toStrictEqual({ trace: "7" });
+		}
 	});
 });
 
@@ -262,6 +351,12 @@ describe("Secrets", () => {
 		expect(error).toContain('received "***"');
 		expect(error).not.toContain("s3cret");
 	});
+
+	it("a number that AMQP does not have", async () => {
+		const { error } = await run(createRabbit, (pub) => pub.publish("orders", 1, { headers: { password: -1e300 } }));
+		expect(error).toContain('"headers.password" for publish() of RabbitMQAdapter: expected a number not below -2^63');
+		expect(error).toContain('received "***"');
+	});
 });
 
 describe("What the brokers get", () => {
@@ -296,8 +391,20 @@ describe("What the brokers get", () => {
 		const { failure, error, sent } = await run(createKafka, (pub) => pub.publishBatch("orders", messages));
 		expect(failure?.code).toBe("ERR_PUBLISH");
 		expect(error).toContain(`Publisher "pub": publishing to "orders" failed: ${reason}`);
-		// The others are sent, as the client of Kafka does it
-		expect(sent).toHaveLength(messages.filter(({ partition = 0 }) => partition < 3).length);
+		expect(sent).toEqual([]);
+	});
+
+	it("F5: Kafka: a partition that does not exist, from an own partitioner", async () => {
+		const create: Create = (codec, sent) => createKafka(codec, sent, ({ message }) => (message.key ? 9 : 1));
+		const alone = await run(create, (pub) => pub.publish("orders", 1, { key: "a" }));
+		expect(alone.error).toContain('publishing to "orders" failed: the topic has no partition 9.');
+		const batch = await run(create, (pub) =>
+			pub.publishBatch("orders", [{ payload: 1 }, { payload: 2, key: "a" }, { payload: 3, partition: 7 }])
+		);
+		expect(batch.error).toContain("the topic has no partition 9 or 7 (entries 2 and 3 of 3).");
+		expect([alone.sent, batch.sent]).toEqual([[], []]);
+		// The option wins, so the partitioner is not asked
+		expect((await run(create, (pub) => pub.publish("orders", 1, { key: "a", partition: 2 }))).error).toBe("");
 	});
 
 	it("T-10: RabbitMQ: an own messageId finds a message that no queue got", async () => {

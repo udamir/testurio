@@ -276,6 +276,22 @@ describe("Options of an adapter", () => {
 		});
 	});
 
+	it("L4: a header that may be undefined, as other options", () => {
+		const tenant: string | undefined = Math.random() > 1 ? "a" : undefined;
+		declareSteps((test) => {
+			test.use(toKafka).publish("users", null, { headers: { tenant, trace: undefined } });
+			test.use(toRabbit).publishBatch("users", [{ payload: null, headers: { tenant, n: 1 } }]);
+			test.use(toEnvelope).publish("users", null, () => ({ key: tenant, headers: { tenant } }));
+
+			// @ts-expect-error null is no header
+			test.use(toKafka).publish("users", null, { headers: { tenant: null } });
+			// @ts-expect-error null is no header
+			test.use(toRabbit).publish("users", null, { headers: { tenant: null } });
+			// @ts-expect-error null is no header
+			test.use(toEnvelope).publish("users", null, { headers: { tenant: null } });
+		});
+	});
+
 	it("T-13: as a function", () => {
 		declareSteps((test) => {
 			const known = { key: "a" };

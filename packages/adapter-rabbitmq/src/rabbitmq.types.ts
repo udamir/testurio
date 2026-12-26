@@ -104,7 +104,7 @@ export interface RabbitMQPatterns {
  */
 export interface RabbitMQPublishOptions extends Omit<PublishOptions, "headers"> {
 	/** A number or a boolean keeps its type */
-	headers?: Record<string, string | number | boolean>;
+	headers?: Record<string, string | number | boolean | undefined>;
 
 	/**
 	 * Routing key, or name of the queue without an exchange

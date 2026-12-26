@@ -15,7 +15,7 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ in a report", { ti
 
 	beforeAll(async () => {
 		system = await RabbitClient.connect();
-		for (const queue of [`${QUEUE}-in`, `${QUEUE}-out`]) await system.channel.assertQueue(queue, { durable: false });
+		for (const queue of [`${QUEUE}-in`, `${QUEUE}-out`]) await system.channel.assertQueue(queue, { durable: true });
 		const headers = {
 			attempt: 2,
 			"x-testurio-key": "ORD-1",

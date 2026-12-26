@@ -5,6 +5,7 @@
 import { RedisAdapter, RedisPubSubAdapter, type RedisPubSubMessage } from "@testurio/adapter-redis";
 import { type HookMessage, Publisher, Subscriber, type SubscriberStepBuilder, scenario, testCase } from "testurio";
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { z } from "zod";
 import { getRedisConfig, isRedisAvailable } from "../containers";
 import { errorOf } from "../helpers/clean-end";
 import { Probe } from "../helpers/probe-component";
@@ -18,18 +19,23 @@ interface Case {
 	subscribe?: string[];
 	/** Channels of the messages */
 	send?: string[];
+	schema?: Record<string, z.ZodType>;
 	steps?: (sub: SubscriberStepBuilder, prefix: string) => void;
 }
 
 describe.skipIf(!isRedisAvailable())("Topics of Redis Pub/Sub", () => {
 	/** Publishes to a test case with a hook for each name. Returns what the hooks got. */
-	async function deliver({ hooks, subscribe, send = ["orders.created"], steps }: Case) {
+	async function deliver({ hooks, subscribe, send = ["orders.created"], schema = {}, steps }: Case) {
 		const { host, port } = getRedisConfig();
 		const adapter = new RedisPubSubAdapter({ host, port, usePatterns: true });
 		const publisher = new Publisher("pub", { adapter });
-		const subscriber = new Subscriber("sub", { adapter, autoSubscribe: !subscribe });
 		const probe = new Probe("p");
 		const prefix = uniq("t");
+		const subscriber = new Subscriber("sub", {
+			adapter,
+			autoSubscribe: !subscribe,
+			schema: Object.fromEntries(Object.entries(schema).map(([name, value]) => [`${prefix}.${name}`, value])),
+		});
 		const got: { hook: string; message: RedisPubSubMessage }[] = [];
 		let isDone = false;
 		const result = await scenario({ name: "s", components: [publisher, subscriber, probe] }).run(
@@ -100,6 +106,18 @@ describe.skipIf(!isRedisAvailable())("Topics of Redis Pub/Sub", () => {
 			},
 		});
 		expect(error).toBe("");
+	});
+
+	it("T-04: each copy of a message is checked by the schema of its own pattern, unless the channel has one", async () => {
+		const [number, text] = [z.object({ n: z.number() }), z.object({ n: z.string() })];
+		const hooks = ["*", "orders.*"];
+		const byPattern = await deliver({ hooks, schema: { "*": number, "orders.*": text } });
+		expect(byPattern.byHook).toEqual(["*"]);
+		expect(byPattern.error).toMatch(
+			/\.orders\.created" \(schema of "t-[^"]+\.orders\.\*"\) of Subscriber "sub" does not match/
+		);
+		const byChannel = await deliver({ hooks, schema: { "orders.*": text, "orders.created": number } });
+		expect(byChannel).toMatchObject({ byHook: hooks, error: "" });
 	});
 
 	it("T-20: the channels of a pattern are those that its type says", async () => {

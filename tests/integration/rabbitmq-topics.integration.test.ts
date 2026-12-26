@@ -143,6 +143,13 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 		expect(got.map(({ topic }) => topic).toSorted()).toEqual(topics);
 	});
 
+	it("L1: an empty routing key has no words, so * does not cover it", async () => {
+		const hooks = ["*", "#", "*.#", "#.*"];
+		const { byHook, error } = await deliver({ exchangeType: "topic", hooks, subscribe: hooks, send: ["", "a"] });
+		expect(error).toBe("");
+		expect(byHook).toEqual(["#.*: a", "#: ", "#: a", "*.#: a", "*: a"]);
+	});
+
 	it("T-20: the topics of a pattern are those that its type says", async () => {
 		interface Shop {
 			"shop.eu.orders.created": 1;

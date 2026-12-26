@@ -138,7 +138,8 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQM
 			const consumers = await this.countConsumers(topic);
 			if (consumers) throw refuse(taken);
 			if (consumers === undefined) {
-				await channel.assertQueue(topic, { durable: false, autoDelete: true, ...this.queueOptions });
+				// RabbitMQ 4.4 refuses one that is neither durable nor exclusive
+				await channel.assertQueue(topic, { durable: true, autoDelete: true, ...this.queueOptions });
 			}
 			await this.consume(channel, topic);
 		} catch (error) {
@@ -218,7 +219,8 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQM
 
 	private async handle(channel: Channel, msg: ConsumeMessage, queue: string | undefined): Promise<void> {
 		const isAccepted = await this.deliver(msg, queue);
-		if (this.autoAck) return;
+		// Nobody has seen the message: the broker gives it to the next consumer
+		if (this.autoAck || isAccepted === undefined) return;
 		try {
 			if (isAccepted) channel.ack(msg);
 			else channel.nack(msg, false, false);
@@ -227,8 +229,11 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQM
 		}
 	}
 
-	/** Tells whether the message could be read and its hooks have run without an error */
-	private async deliver(msg: ConsumeMessage, queue: string | undefined): Promise<boolean> {
+	/**
+	 * Tells whether the message could be read and its hooks have run without an error. undefined when the
+	 * subscriber was closed before the message was decoded.
+	 */
+	private async deliver(msg: ConsumeMessage, queue: string | undefined): Promise<boolean | undefined> {
 		if (!this.messageHandler) return true;
 
 		try {
@@ -244,6 +249,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQM
 			// R1 (task 034): pass the CONCRETE routing key (via `keyForCodec`) as
 			// the codec dispatch key — NEVER a subscription pattern or AMQP wildcard.
 			const decodedPayload = await this.codec.decode(msg.content, this.keyForCodec(msg));
+			if (this.isClosing) return undefined;
 
 			const { routingKey } = msg.fields;
 			const timestamp: number | undefined = msg.properties.timestamp;
@@ -287,6 +293,7 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQM
 
 			return (await this.messageHandler(topic, queueMessage, subscriptions)) !== false;
 		} catch (error) {
+			if (this.isClosing) return undefined;
 			this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
 			return false;
 		}
@@ -319,7 +326,8 @@ export class RabbitMQSubscriberAdapter implements IMQSubscriberAdapter<RabbitMQM
 		}
 
 		const patternParts = pattern.split(".");
-		const routingParts = routingKey.split(".");
+		// For the broker an empty key has no words
+		const routingParts = routingKey === "" ? [] : routingKey.split(".");
 
 		return this.matchParts(patternParts, 0, routingParts, 0);
 	}

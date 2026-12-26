@@ -205,7 +205,12 @@ describe.skipIf(!isKafkaAvailable())("Messages of Kafka", () => {
 		});
 		expect(batch.testCases[0].failure?.code).toBe("ERR_PUBLISH");
 		expect(errorOf(batch)).toContain("the topic has no partition 7 (entry 2 of 2).");
-		// The client has sent the other one
-		expect(await read(topic)).toMatchObject([{ partition: 0, value: '"there"' }]);
+
+		// A partitioner for the topic of the system, which has more partitions
+		const ofPartitioner = await publish((pub) => pub.publish(topic, "a"), {
+			producerOptions: { createPartitioner: () => () => 9 },
+		});
+		expect(errorOf(ofPartitioner)).toContain("failed: the topic has no partition 9.");
+		expect(await read(topic)).toEqual([]);
 	});
 });

@@ -12,7 +12,9 @@ export type Delivers =
 	/** Redis: a message for each pattern that matches */
 	| "redis"
 	/** An adapter of 0.9: the handler gets two arguments, and a name matches only itself */
-	| "0.9";
+	| "0.9"
+	/** An adapter of 0.9 around one with patterns: it passes on two arguments */
+	| "wrapper";
 
 type Handler = Parameters<IMQSubscriberAdapter<QueueMessage>["onMessage"]>[0];
 
@@ -52,6 +54,7 @@ export class PatternQueue implements IMQAdapter<QueueMessage, undefined, { paylo
 		if (this.delivers === "fanout") return names.length > 0 ? ["all"] : [];
 		if (this.delivers === "0.9") return names.includes(topic) ? [undefined] : [];
 		const found = names.filter((name) => matches(name, topic));
+		if (this.delivers === "wrapper") return found.length > 0 ? [undefined] : [];
 		if (this.delivers === "redis") return found.map((name) => [name]);
 		return found.length > 0 ? [found] : [];
 	}

@@ -84,11 +84,16 @@ interface Delivery {
 	message: unknown;
 }
 
+const listNames = (names: Iterable<string>) => Array.from(names, (name) => `"${name}"`).join(", ");
+
 interface HookParams {
 	topics: string[];
 	matcher?: (message: unknown) => boolean;
 	timeout?: number;
 }
+
+/** Wildcards of the brokers. Only for messages to the user: whether a name covers a topic, the broker decides. */
+const isPattern = (name: string) => /[*#?[]/.test(name);
 
 /**
  * Names of a message for hooks and schemas.
@@ -289,6 +294,10 @@ export class Subscriber<
 		subscriptions?: readonly string[] | "all"
 	): Promise<boolean> {
 		if (subscription.closed) return false;
+		if (!subscriptions && !subscription.named.has(topic) && [...subscription.named].some(isPattern)) {
+			this.trackUnhandledError(this.missingSubscriptions(topic, subscription), testCaseId);
+			return false;
+		}
 		const payload = isObject(message) && "payload" in message ? message.payload : message;
 		const delivery = { type: topic, ...namesOf(topic, subscription, subscriptions), payload, message };
 		const { names } = delivery;
@@ -314,6 +323,18 @@ export class Subscriber<
 			this.trackUnhandledError(toError(error), testCaseId);
 			return false;
 		}
+	}
+
+	/** An adapter written for 0.9 around one with patterns passes on two arguments. No hook would get the message. */
+	private missingSubscriptions(topic: string, { named }: TestCaseSubscription): Error {
+		return createError("ERR_INVALID_ARGUMENT", {
+			method: "handler",
+			owner: `the adapter of Subscriber "${this.name}"`,
+			argument: "subscriptions",
+			expected: `the names whose subscription "${topic}" came for`,
+			received: "undefined",
+			hint: `the adapter has to pass on all three arguments of the handler of onMessage(). The test case has subscribed to ${listNames(named)}.`,
+		});
 	}
 
 	/** An invalid message fails the wait that it was for. Without one it still fails the test case. */
@@ -528,9 +549,12 @@ export class Subscriber<
 		const held = this.opened.get(testCaseId)?.topics ?? new Set();
 		const missing = (params as HookParams).topics.filter((topic) => !held.has(topic));
 		if (missing.length === 0) return undefined;
-		const [call, list] = [missing, [...held]].map((topics) => topics.map((topic) => `"${topic}"`).join(", "));
-		const known = held.size > 0 ? `subscribed only to ${list}` : "subscribed to nothing";
-		return `subscribe(${missing.length > 1 ? `[${call}]` : call}). The test case has ${known}.`;
+		const names = listNames(missing);
+		const call = `subscribe(${missing.length > 1 ? `[${names}]` : names})`;
+		if (held.size === 0) return `${call}. The test case has subscribed to nothing.`;
+		const known = `The test case has subscribed only to ${listNames(held)}`;
+		if (missing.some(isPattern)) return `${call}. ${known}.`;
+		return `check that the other side sends it. ${known}; if that does not cover ${names}, ${call}.`;
 	}
 
 	private noteUnexpected(testCaseId: string, topic: string): void {

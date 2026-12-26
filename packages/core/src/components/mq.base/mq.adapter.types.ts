@@ -205,10 +205,12 @@ export interface IMQSubscriberAdapter<TMessage = unknown, P = unknown> {
 	 * - `subscriptions`: the names given to `subscribe()` that the message belongs to, or `"all"` when every
 	 *   name gets every message. An adapter with patterns passes all of them, a pattern as it was subscribed.
 	 *   Empty for a message that still arrives after `unsubscribe()`. Without it: the topic.
+	 *   An adapter around another one has to pass on what it gets.
 	 *
 	 * An adapter that acknowledges messages waits for the promise of the handler, others ignore it. It
 	 * resolves when the hooks have run, with `false` when the message is invalid or a hook failed, and
-	 * it never rejects.
+	 * it never rejects. It does not settle a message that was not decoded before `close()`: the broker gives
+	 * that one to the next consumer.
 	 * A wait step does not hold it up, because it may run only after later messages have arrived.
 	 *
 	 * @param handler - Function receiving (topic, message, subscriptions)

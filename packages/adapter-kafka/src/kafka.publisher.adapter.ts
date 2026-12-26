@@ -12,10 +12,12 @@ import {
 	checkText,
 	createError,
 	describeEntries,
+	givenHeaders,
 	headersOf,
 	type OptionRules,
 	wholeNumber,
 } from "testurio/internal";
+import { MissingPartitionError } from "./kafka.partitioner";
 import type { KafkaBatchMessage, KafkaPublishOptions } from "./kafka.types";
 import { untilReady } from "./util";
 
@@ -80,29 +82,27 @@ export class KafkaPublisherAdapter implements IMQPublisherAdapter<KafkaPublishOp
 	private async encode(topic: string, message: KafkaBatchMessage): Promise<Message> {
 		const { payload, key = null, headers, partition, timestamp = Date.now() } = message;
 		const value = payload === null ? null : toKafkaValue(await this.codec.encode(payload, topic));
-		return { key, value, headers, partition, timestamp: String(timestamp) };
+		return { key, value, headers: givenHeaders(headers), partition, timestamp: String(timestamp) };
 	}
 
 	/** The first message creates its topic, and the broker may need longer for that than the client tries */
 	private async send(topic: string, messages: Message[], isBatch = false): Promise<void> {
-		const written = await untilReady(() => this.producer.send({ topic, messages }));
-		// The client drops a message for a partition that does not exist. It only names the ones that it has written to.
-		const partitions = new Set(written.map(({ partition }) => partition));
-		const lost = [...messages.entries()].filter(
-			([, { partition }]) => partition !== undefined && !partitions.has(partition)
-		);
-		if (lost.length === 0) return;
-		const missing = [...new Set(lost.map(([, { partition }]) => partition))];
-		throw createError("ERR_PUBLISH", {
-			topic,
-			reason: `the topic has no partition ${new Intl.ListFormat("en", { type: "disjunction" }).format(missing.map(String))}`,
-			entries: isBatch
-				? describeEntries(
-						lost.map(([index]) => index),
-						messages.length
-					)
-				: undefined,
-		});
+		try {
+			await untilReady(() => this.producer.send({ topic, messages }));
+		} catch (cause) {
+			if (!(cause instanceof MissingPartitionError)) throw cause;
+			const { refused, known } = cause;
+			const wrong = [...messages.entries()].filter(
+				([, message]) => message === refused || (message.partition !== undefined && !known.has(message.partition))
+			);
+			const missing = new Set(wrong.map(([, { partition = cause.partition }]) => String(partition)));
+			const indexes = wrong.map(([index]) => index);
+			throw createError("ERR_PUBLISH", {
+				topic,
+				reason: `the topic has no partition ${new Intl.ListFormat("en", { type: "disjunction" }).format(missing)}`,
+				entries: isBatch ? describeEntries(indexes, messages.length) : undefined,
+			});
+		}
 	}
 
 	private checkOpen(topic: string): void {

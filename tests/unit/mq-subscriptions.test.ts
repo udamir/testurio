@@ -270,20 +270,34 @@ describe("Schemas of topics and patterns (T-04)", () => {
 		},
 	];
 
+	/** Redis sends a message once for each name, so a second schema cannot accept what the first one refuses */
+	const onRedis: Record<string, Partial<Row>> = {
+		"S-03": {
+			passes: ["orders.*"],
+			error: `${REFUSED} "orders.created" (schema of "#") of Subscriber "sub" does not match its schema.\n  name:`,
+			validateError: undefined,
+		},
+		"S-05": { error: `${REFUSED} "orders.created" (schema of "` },
+		"S-08": { valid: ["orders.*"], validateError: 'No schema registered for message "orders.created"' },
+	};
+	const redisRows = rows
+		.filter(({ delivers }) => delivers === "topic")
+		.map((row): Row => ({ ...row, delivers: "redis", ...onRedis[row.id] }));
+
 	/** Both orders of subscribe() */
-	const cases = rows.flatMap((row) => [
+	const cases = [...rows, ...redisRows].flatMap((row) => [
 		{ ...row, order: "declared", subscribe: row.hooks },
 		{ ...row, order: "reversed", subscribe: row.hooks.toReversed() },
 	]);
 
-	it.each(cases)("$id, $order: the automatic check", async ({ passes, error = "", valid: _, ...row }) => {
+	it.each(cases)("$id on $delivers, $order: the automatic check", async ({ passes, error = "", valid: _, ...row }) => {
 		const { got, error: text } = await deliver(row);
 		expect(got.toSorted()).toEqual(passes.toSorted());
 		expect(text).toContain(error);
 		expect(text === "").toBe(error === "");
 	});
 
-	it.each(cases)("$id, $order: validate() in the hooks", async ({
+	it.each(cases)("$id on $delivers, $order: validate() in the hooks", async ({
 		valid,
 		error = "",
 		validateError = error,
@@ -465,6 +479,33 @@ describe("Waits and what they tell (T-05)", () => {
 		});
 		expect(errorText(failure)).toMatch(/^Timeout after 50ms: Subscriber "sub" waited for message "orders\.\*"\.\n/);
 		expect(errorText(failure)).toContain(`\n  Arrived instead: ${arrived}\n  Fix: ${fix}`);
+	});
+
+	it.each<[subscribe: string[], send: string[], arrived: string, fix: string]>([
+		[
+			["orders.*"],
+			[],
+			"nothing",
+			'subscribed only to "orders.*"; if that does not cover "orders.created", subscribe("orders.created").',
+		],
+		[
+			["orders.*", "users"],
+			["orders.shipped"],
+			'"orders.shipped" (1)',
+			'subscribed only to "orders.*", "users"; if that does not cover "orders.created", subscribe("orders.created").',
+		],
+	])("F4: a wait for a topic that %j may cover, and %j is sent", async (names, topics, arrived, fix) => {
+		const { failure } = await waitFor({
+			autoSubscribe: false,
+			run: (test, sub, send) => {
+				test.use(sub).subscribe(names);
+				for (const topic of topics) send(topic, ORDER);
+				test.use(sub).waitMessage("orders.created").timeout(20);
+			},
+		});
+		expect(errorText(failure)).toContain(
+			`\n  Arrived instead: ${arrived}\n  Fix: check that the other side sends it. The test case has ${fix}`
+		);
 	});
 
 	it("a wait for a name that is subscribed is not told to subscribe", async () => {
@@ -658,6 +699,50 @@ describe("Adapters of users (T-06)", () => {
 
 	it("an adapter that passes two arguments to the handler works as in 0.9", async () => {
 		expect(await exchange(new PatternQueue("0.9"))).toEqual({ hook: expected, wait: expected });
+	});
+
+	it.each<[subscribe: string[], topic: string, names: string]>([
+		[["orders.*"], "orders.created", '"orders.*"'],
+		[["users", "orders.#"], "orders.created", '"users", "orders.#"'],
+	])("F3: an adapter around another one that keeps the names of %j for itself fails the test", async (...row) => {
+		const [names, topic, listed] = row;
+		const adapter = new PatternQueue("wrapper");
+		const subscriber = new Subscriber("sub", { adapter });
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [subscriber, probe] }).run(
+			testCase("t", (test) => {
+				for (const name of names) test.use(subscriber).onMessage(name);
+				test.use(probe).run("send", () => adapter.send(topic, ORDER));
+			})
+		);
+		expect(result.passed).toBe(false);
+		expect(errorOf(result)).toContain(
+			`handler() of the adapter of Subscriber "sub": argument "subscriptions" must be the names whose subscription "${topic}" came for, received undefined.\n  Fix: the adapter has to pass on all three arguments of the handler of onMessage(). The test case has subscribed to ${listed}.`
+		);
+		expect(adapter.answers).toEqual([false]);
+	});
+
+	it.each([
+		[["orders.created"], "orders.created"],
+		[["orders.*", "orders.created"], "orders.created"],
+	])("F3: with two arguments the exact names of %j work", async (names, topic) => {
+		const adapter = new PatternQueue("wrapper");
+		const subscriber = new Subscriber("sub", { adapter });
+		const probe = new Probe("p");
+		const seen: string[] = [];
+		const result = await scenario({ name: "s", components: [subscriber, probe] }).run(
+			testCase("t", (test) => {
+				for (const name of names) {
+					test
+						.use(subscriber)
+						.onMessage(name)
+						.assert(() => seen.push(name));
+				}
+				test.use(probe).run("send", () => adapter.send(topic, ORDER));
+			})
+		);
+		expect(result.passed, errorOf(result)).toBe(true);
+		expect(seen).toEqual(["orders.created"]);
 	});
 
 	it("the adapter of the documentation sends the payload of an entry, not the entry", async () => {

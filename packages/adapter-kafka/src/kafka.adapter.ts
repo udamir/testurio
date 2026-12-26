@@ -15,6 +15,7 @@ import {
 import { createError } from "testurio/internal";
 import { ConsumerGroup } from "./kafka.group";
 import { checkKafkaConfig } from "./kafka.options";
+import { checkedPartitioner } from "./kafka.partitioner";
 import { KafkaPublisherAdapter } from "./kafka.publisher.adapter";
 import { KafkaSubscriberAdapter } from "./kafka.subscriber.adapter";
 import { TopicCreation } from "./kafka.topics";
@@ -92,11 +93,7 @@ export class KafkaAdapter
 		const { createPartitioner = Partitioners.DefaultPartitioner, ...options } = this.config.producerOptions ?? {};
 		const producer = this.createClient().producer({
 			...options,
-			createPartitioner: () => {
-				const choose = createPartitioner();
-				// The option `partition` of a message wins, also over a partitioner of the user that does not look at it
-				return (args) => args.message.partition ?? choose(args);
-			},
+			createPartitioner: checkedPartitioner(createPartitioner),
 		});
 		const publisher = new KafkaPublisherAdapter(producer, codec, () => this.publishers.delete(publisher));
 		await publisher.connect();

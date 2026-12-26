@@ -10,6 +10,7 @@ import {
 } from "@testurio/adapter-rabbitmq";
 import type { ConsumeMessage } from "amqplib";
 import {
+	type Codec,
 	type DefaultTopics,
 	Publisher,
 	type PublisherStepBuilder,
@@ -126,6 +127,79 @@ describe.skipIf(!isRabbitMQAvailable())("Messages of RabbitMQ", () => {
 			expect(errorOf(result)).toContain("is not 1");
 			expect(left).toEqual({ queue: [], dead: [] });
 		});
+	});
+
+	describe("F2: a message that is still decoded when the test case ends", () => {
+		it.each([
+			["reads it", (wire: string) => JSON.parse(wire)],
+			[
+				"cannot read it",
+				() => {
+					throw new Error("no such schema");
+				},
+			],
+		])("goes to the next consumer when the codec %s", async (_, read) => {
+			const { queue, dead } = await system.queueWithDeadLetters();
+			const decoding = Promise.withResolvers<void>();
+			const ended = Promise.withResolvers<void>();
+			const codec: Codec = {
+				name: "registry",
+				wireFormat: "text",
+				encode: (data) => JSON.stringify(data),
+				decode: async (wire) => {
+					decoding.resolve();
+					await ended.promise;
+					return read(String(wire));
+				},
+			};
+			const subscriber = new Subscriber<Topics>("sub", { adapter: createAdapter({ autoAck: false }), codec });
+			const probe = new Probe("p");
+			const seen: unknown[] = [];
+			system.channel.sendToQueue(queue, Buffer.from('{"n":1}'));
+			const running = scenario({ name: "s", components: [subscriber, probe] }).run(
+				testCase("t", (test) => {
+					test
+						.use(subscriber)
+						.onMessage(queue)
+						.assert((message) => seen.push(message));
+					test.use(probe).run("wait for the codec", () => decoding.promise);
+				})
+			);
+			await decoding.promise;
+			setTimeout(ended.resolve, 200);
+			const result = await running;
+			expect(errorOf(result)).toBe("");
+			expect(seen).toEqual([]);
+			await expect.poll(() => system.count(queue)).toBe(1);
+			expect((await system.take(queue)).fields.redelivered).toBe(true);
+			expect(await system.drain(dead)).toEqual([]);
+		});
+	});
+
+	it("F1: a wrong option sends nothing, and the next messages arrive", async () => {
+		const queue = await system.queue();
+		const publisher = new Publisher("pub", { adapter: createAdapter() });
+		const long = "x".repeat(300);
+		const wrong: [string, RabbitMQPublishOptions][] = [
+			["correlationId", { correlationId: long }],
+			["headers.n", { headers: { n: Number.POSITIVE_INFINITY } }],
+			["headers.n", { headers: { n: -1e300 } }],
+			["routingKey", { routingKey: long }],
+		];
+		const result = await scenario({ name: "s", components: [publisher] }).run(
+			...wrong.map(([path, options]) =>
+				testCase(path, (test) => {
+					test.use(publisher).publishBatch(queue, [{ payload: 1 }, { payload: 2, ...options }, { payload: 3 }]);
+				})
+			),
+			testCase("long queue", (test) => test.use(publisher).publish(long, 1)),
+			testCase("right", (test) => {
+				test.use(publisher).publish(queue, "right", { correlationId: "x".repeat(255), headers: { n: 1e300 } });
+			})
+		);
+		const errors = result.testCases.map(({ failure }) => failure?.code);
+		expect(errors).toEqual([...wrong.map(() => "ERR_INVALID_OPTION"), "ERR_PUBLISH", undefined]);
+		expect(await system.drain(queue)).toEqual(["right"]);
 	});
 
 	/** Runs the steps of a Publisher and a Subscriber of one adapter */

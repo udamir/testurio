@@ -109,6 +109,6 @@ export interface QueueMessage<TMetadata = unknown, TPayload = unknown> {
 export interface PublishOptions {
 	/** Message key (for partitioning) */
 	key?: string;
-	/** Message headers */
-	headers?: Record<string, string>;
+	/** Message headers. One that is undefined is not set. */
+	headers?: Record<string, string | undefined>;
 }

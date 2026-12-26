@@ -12,6 +12,7 @@ import {
 	checkText,
 	createError,
 	describeEntries,
+	givenHeaders,
 	headersOf,
 	invalidOption,
 	type OptionCheck,
@@ -114,7 +115,9 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter<PublishO
 
 	private async encode(topic: string, payload: unknown, options?: PublishOptions): Promise<string | Buffer> {
 		const { key, headers } = options ?? {};
-		const message = this.envelope ? { payload, key, headers, timestamp: Date.now() } : payload;
+		const message = this.envelope
+			? { payload, key, headers: headers && givenHeaders(headers), timestamp: Date.now() }
+			: payload;
 		const encoded = await this.codec.encode(message, topic);
 		// Bytes of a binary codec go out as they are
 		return typeof encoded === "string" ? encoded : Buffer.from(encoded);
