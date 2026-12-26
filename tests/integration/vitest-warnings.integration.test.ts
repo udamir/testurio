@@ -40,7 +40,9 @@ describe("Warnings", { timeout: 60_000 }, () => {
 		const run = await runVitest([FILE, "-t", "^Hook of init"], { reporter });
 
 		expect(run.exitCode).toBe(0);
-		expect(run.output).toContain(`${place}Server "init server": onRequest("work") was never called.`);
+		// T-130: in the lines of the reporter all of the text is below its first line
+		const next = `\n${place.endsWith("↳ ") ? " ".repeat(9) : "  "}Arrived instead: `;
+		expect(run.output).toContain(`${place}Server "init server": onRequest("work") was never called.${next}`);
 	});
 
 	it.each([

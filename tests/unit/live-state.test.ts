@@ -77,6 +77,50 @@ describe("LiveState", () => {
 		]);
 	});
 
+	describe("T-127: progress", () => {
+		const collected = (...ids: string[]) => {
+			const state = new LiveState();
+			for (const id of ids) state.testCollected(id);
+			return state;
+		};
+
+		it("counts what has a result, whatever it is", () => {
+			const state = collected("a", "b", "c", "d");
+			expect(state.progress).toEqual({ done: 0, total: 4, failed: 0 });
+			state.testStarted("a", { title: "a" }, 1);
+			expect(state.progress.done).toBe(0);
+			state.testEnded("a", "passed");
+			state.testEnded("b", "failed");
+			// By its own code or by a flow
+			state.testEnded("c", "skipped");
+			expect(state.progress).toEqual({ done: 3, total: 4, failed: 1 });
+		});
+
+		it("each test once: tries, a second result after Ctrl+C, a file that is collected again", () => {
+			const state = collected("a", "b", "a");
+			state.stepsChanged("a", 2, [step(1)]);
+			state.testEnded("a", "failed");
+			state.testEnded("a", "failed");
+			state.testCollected("a");
+			expect(state.progress).toEqual({ done: 1, total: 2, failed: 1 });
+		});
+
+		it("never more than the total: tests that were left out have results too", () => {
+			const state = collected("a");
+			state.testEnded("skipped", "skipped");
+			state.testEnded("a", "passed");
+			expect(state.progress).toEqual({ done: 1, total: 1, failed: 0 });
+		});
+
+		it("a test without a result is not done", () => {
+			const state = collected("a");
+			state.testStarted("a", { title: "a" }, 1);
+			state.testEnded("a");
+			expect(state.tests.size).toBe(0);
+			expect(state.progress).toEqual({ done: 0, total: 1, failed: 0 });
+		});
+	});
+
 	it("keeps hooks and files by their id", () => {
 		const state = new LiveState();
 		const action = "starting components";

@@ -17,15 +17,20 @@ type StepTuple = [text: string, status: StepLine["status"], time: number];
 
 interface TestOptions {
 	title?: string;
+	file?: string;
+	project?: string;
 	time?: number;
 	attempt?: number;
 	repeats?: boolean;
 	steps?: StepTuple[];
 }
 
-function add(state: LiveState, { title = "Orders > Pay", time = 3100, attempt = 1, repeats, steps = [] }: TestOptions) {
+function add(
+	state: LiveState,
+	{ title = "Orders > Pay", file, project, time = 3100, attempt = 1, repeats, steps = [] }: TestOptions
+) {
 	const id = `test ${state.tests.size}`;
-	state.testStarted(id, { title, repeats }, NOW - time);
+	state.testStarted(id, { title, file, project, repeats }, NOW - time);
 	state.stepsChanged(
 		id,
 		attempt,
@@ -46,6 +51,13 @@ function add(state: LiveState, { title = "Orders > Pay", time = 3100, attempt = 
 function stateOf(...tests: TestOptions[]): LiveState {
 	const state = new LiveState();
 	for (const test of tests) add(state, test);
+	return state;
+}
+
+/** Tests that do not run: collected, and some of them ended */
+function collect(state: LiveState, { done, total, failed = 0 }: { done: number; total: number; failed?: number }) {
+	for (let index = 0; index < total; index++) state.testCollected(`other ${index}`);
+	for (let index = 0; index < done; index++) state.testEnded(`other ${index}`, index < failed ? "failed" : "passed");
 	return state;
 }
 
@@ -242,6 +254,134 @@ describe("renderLive", () => {
 		expect(render(state, { rows: 4 })).toEqual([]);
 		state.fileQueued("one", "tests/orders.test.ts");
 		expect(render(state, { rows: 4 })).toEqual([" ⠋ 1 loading"]);
+	});
+
+	describe("T-127: progress", () => {
+		const many = (count: number) => stateOf(...Array.from({ length: count }, () => ({ steps: passed(2) })));
+
+		it("the last line, below `+n more` and inside of the window", () => {
+			const state = collect(many(3), { done: 12, total: 40, failed: 1 });
+			expect(render(state, { rows: 9 })).toEqual([
+				" ⠋ Orders > Pay  3.1s",
+				"     ✓ 1 Step 1  12ms",
+				"     ✓ 2 Step 2  12ms",
+				" +2 more",
+				" 12 of 40 done, 1 failed",
+			]);
+			for (let rows = 5; rows < 20; rows++) {
+				const lines = render(state, { rows });
+				expect(lines.length, `${rows} rows`).toBeLessThanOrEqual(rows - 2);
+				expect(lines[0], `${rows} rows`).toBe(" ⠋ Orders > Pay  3.1s");
+				expect(lines.at(-1)).toBe(" 12 of 40 done, 1 failed");
+			}
+			expect(render(state, { rows: 5 })).toEqual([" ⠋ Orders > Pay  3.1s", " +2 more", " 12 of 40 done, 1 failed"]);
+		});
+
+		it("also between two files and while files load, not before the first test is known", () => {
+			const state = new LiveState();
+			state.fileQueued("one", "tests/orders.test.ts");
+			expect(render(state)).toEqual([" ⠋ tests/orders.test.ts"]);
+			collect(state, { done: 2, total: 2 });
+			expect(render(state)).toEqual([" ⠋ tests/orders.test.ts", " 2 of 2 done"]);
+			state.fileLoaded("one");
+			expect(render(state)).toEqual([" 2 of 2 done"]);
+			expect(render(state, { rows: 4 })).toEqual([" 2 of 2 done"]);
+		});
+
+		it("dimmed, only the failed part is red", () => {
+			const state = collect(new LiveState(), { done: 1, total: 2 });
+			expect(render(state, { color: true })).toEqual(["\u001b[2m 1 of 2 done\u001b[22m"]);
+			state.testEnded("other 1", "failed");
+			expect(render(state, { color: true })).toEqual(["\u001b[2m 2 of 2 done, \u001b[22m\u001b[31m1 failed\u001b[39m"]);
+		});
+
+		it.each([
+			[4, 80, " ⠋ 4 running, 12 of 40 done  3.1s"],
+			[4, 34, " ⠋ 4 running, 12 of 40 done  3.1s"],
+			[4, 33, " ⠋ 4 running  3.1s"],
+			[24, 20, " ⠋ 4 running  3.1s"],
+		])("%i rows and %i columns: beside the number of those that run", (rows, columns, line) => {
+			expect(render(collect(many(4), { done: 12, total: 40, failed: 1 }), { rows, columns })).toEqual([line]);
+		});
+	});
+
+	describe("T-128: equal names", () => {
+		const [A, B] = ["tests/a.test.ts", "tests/b.test.ts"];
+
+		it("have their file before them, and their project when the file is the same too", () => {
+			const get = { title: "Users > Get user" };
+			const state = stateOf({ ...get, file: A }, { ...get, file: B }, { title: "Users > Log in", file: A });
+			expect(render(state)).toEqual([
+				` ⠋ ${A} > Users > Get user  3.1s`,
+				` ⠋ ${B} > Users > Get user  3.1s`,
+				" ⠋ Users > Log in  3.1s",
+			]);
+			add(state, { ...get, file: B, project: "node" });
+			expect(render(state)).toEqual([
+				` ⠋ ${A} > Users > Get user  3.1s`,
+				` ⠋ ${B} > Users > Get user  3.1s`,
+				" ⠋ Users > Log in  3.1s",
+				` ⠋ |node| ${B} > Users > Get user  3.1s`,
+			]);
+			state.testEnded("test 1");
+			state.testEnded("test 3");
+			expect(render(state)[0]).toBe(" ⠋ Users > Get user  3.1s");
+		});
+
+		it("also names that are equal without their secrets", () => {
+			const state = stateOf({ title: "password=one", file: A }, { title: "password=two", file: B });
+			expect(render(state)).toEqual([` ⠋ ${A} > password=***  3.1s`, ` ⠋ ${B} > password=***  3.1s`]);
+		});
+
+		it.each([
+			["the file", ["tests/users/a.test.ts", "tests/users/b.test.ts"]],
+			["a folder", ["packages/one/tests/users.test.ts", "packages/two/tests/users.test.ts"]],
+			["the end of a word", ["tests/a-long-name-of-a-file-1.test.ts", "tests/a-long-name-of-a-file-2.test.ts"]],
+			[
+				"two of three have more in common",
+				["tests/shop-of-books/a.test.ts", "tests/shop-of-books/b.test.ts", "c.test.ts"],
+			],
+			["wide characters", ["tests/注文の支払いとキャンセル一.test.ts", "tests/注文の支払いとキャンセル二.test.ts"]],
+			["emoji of two parts", ["tests/👩.test.ts", "tests/👨.test.ts"]],
+			["the start", ["a/tests/users.test.ts", "b/tests/users.test.ts"]],
+		])("differ also when they are cut: %s", (_, files) => {
+			const title = "Users of the shop > Get a user by the number of the last order";
+			const state = stateOf(...files.map((file) => ({ title, file })), { title, file: `${files[0]}x`, attempt: 2 });
+			for (let columns = 30; columns < 130; columns++) {
+				const lines = render(state, { columns });
+				expect(new Set(lines.map((line) => line.replace(" (retry x1)", ""))).size, lines.join("\n")).toBe(
+					files.length + 1
+				);
+				for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(columns - 1);
+				for (const line of lines) expect(line).toMatch(/r {2}3\.1s$|\(retry x1\) {2}3\.1s$/);
+			}
+		});
+
+		it("start at the word that differs", () => {
+			const title = "Users > Get a user by the number of the last order";
+			const state = stateOf(...["a", "b"].map((name) => ({ title, file: `tests/orders/${name}.test.ts` })));
+			expect(render(state, { columns: 50 })).toEqual([
+				" ⠋ …a.test.ts > Users >…r of the last order  3.1s",
+				" ⠋ …b.test.ts > Users >…r of the last order  3.1s",
+			]);
+		});
+
+		it("different long names with the same end", () => {
+			const end = "of the shop with a voucher and two addresses of the family";
+			const state = stateOf({ title: `Orders > Pay an order ${end}` }, { title: `Orders > Cancel an order ${end}` });
+			const lines = render(state, { columns: 45 });
+			expect(lines[0]).toContain("…Pay an order");
+			expect(lines[1]).toContain("…Cancel an order");
+		});
+	});
+
+	it("T-128: a name that is the start and the end of another one", () => {
+		const title = "Orders of the shop > Pay an order with a voucher";
+		const lines = render(stateOf({ title }, { title: `${title} > ${title}` }), { columns: 45 });
+		expect(lines).toEqual([
+			" ⠋ Orders of the sho…er with a voucher  3.1s",
+			" ⠋ …voucher > Orders…er with a voucher  3.1s",
+		]);
 	});
 
 	it("T-106: each status has a sign of its own, and codes only with colours", () => {

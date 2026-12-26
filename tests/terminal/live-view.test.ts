@@ -36,6 +36,9 @@ function lastPart(screen: string[]): string[] {
 
 const count = (text: string, part: string) => text.split(part).length - 1;
 
+/** The live part is there to its last line: the bytes of one drawing may arrive in pieces */
+const isWhole = (screen: string) => / done(, \d+ failed)?$/.test(screen.trimEnd());
+
 /** The terminal is as before */
 function expectClean(run: TerminalRun, exitCode: number): void {
 	const text = run.text();
@@ -52,12 +55,15 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 
 	it("T-110, T-126: a slow test case with its steps, one line at the end", async () => {
 		const run = start(["live/slow"]);
-		const lines = lastPart(await run.until("half a second", (screen) => /Pay an order {2}0\.[5-9]s/.test(screen)));
+		const lines = lastPart(
+			await run.until("half a second", (screen) => /Pay an order {2}0\.[5-9]s/.test(screen) && isWhole(screen))
+		);
 		expect(lines).toEqual([
 			expect.stringMatching(/^ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Orders > Pay an order {2}0\.\ds$/),
 			expect.stringMatching(/^ {5}✓ 1 Request work {2}\d+ms$/),
 			expect.stringMatching(/^ {5}✓ 2 Handle request work {2}\d+ms$/),
 			expect.stringMatching(/^ {5}→ 3 Handle response for work {2}0\.\ds$/),
+			" 1 of 2 done",
 		]);
 		await run.until("a second", (screen) => /Pay an order {2}1\.\ds/.test(screen));
 
@@ -86,8 +92,9 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 
 	it("T-104: names that are long, wide, or have codes and secrets", async () => {
 		const run = start(["live/names"], { rows: 24, columns: 45, env: { PAUSE: "600" } });
-		const lines = lastPart(await run.until("all names", (screen) => count(screen, "→ 3") === 4));
+		const lines = lastPart(await run.until("all names", (screen) => count(screen, "→ 3") === 4 && isWhole(screen)));
 		// One line of the window for each, with its time
+		expect(lines.pop()).toBe(" 0 of 4 done");
 		expect(lines).toHaveLength(16);
 		for (const line of lines) expect(line).toMatch(/ {2}[\d.]+m?s$/);
 		expect(lines.join("\n")).toContain("password=***");
@@ -103,21 +110,32 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		);
 		expect(retry[0]).toMatch(/^ \S Retry > Second try \(retry x1\) {2}/);
 		expect(
-			lastPart(await run.until("a test without steps", (screen) => /\S Ordinary > without steps/.test(screen)))
-		).toHaveLength(1);
+			lastPart(
+				await run.until(
+					"a test without steps",
+					(screen) => /\S Ordinary > without steps/.test(screen) && isWhole(screen)
+				)
+			)
+		).toEqual([expect.stringMatching(/^ \S Ordinary > without steps {2}/), " 7 of 8 done, 3 failed"]);
 
 		await run.end();
 		expectClean(run, 1);
 		const text = withoutTimes(run.text());
 		expect(text).toContain(" ✓ live/states.test.ts > Orders > Pay an order <time>\n");
 		expect(text).toMatch(
-			/ × live\/states\.test\.ts > Orders > Check an order <time> \(retry x1\)\n {3}→ [\s\S]*?\n {5}✓ 1 Request work\n/
+			/ × live\/states\.test\.ts > Orders > Check an order <time> \(retry x1\)\n( {3}→ Assertion failed: check is done\n){2} {5}✓ 1 Request work\n/
+		);
+		// T-129: in the colour of Vitest, with the whole text at the end
+		expect(run.output).toContain("\u001b[31m   → Assertion failed: check is done\u001b[39m");
+		expect(text.split("Failed Tests")[1]).toMatch(
+			/Assertion failed: check is done\n[\s\S]*?At: test case "Check an order"/
 		);
 		expect(text).toMatch(/\n {5}✗ 3 Handle response for work\n {5}↓ 4 Request work\n/);
 		expect(text).toMatch(/\n {5}! 3 Handle response for work\n/);
 		expect(text).toMatch(/↓ \S+ > Orders > Checkout > Buy (<time> )?\["Log in" failed\]\n/);
 		expect(text).toContain("✓ live/states.test.ts > Retry > Second try <time> (retry x1)");
-		expect(text).toMatch(/was never called/);
+		// T-130
+		expect(text).toMatch(/\n {5}↳ Server "orders server": .* was never called\.\n {9}\S/);
 		expect(text).toMatch(/Warnings {2}1$/m);
 		// Neither the file, which is loaded, nor a hook of the user
 		const running = run.screens
@@ -125,6 +143,53 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 			.map(({ screen }) => screen);
 		expect(running.length).toBeGreaterThan(10);
 		expect(running.flat().filter((line) => /^ \S (live\Wstates.test.ts$|Ordinary {2}st)/.test(line))).toEqual([]);
+	});
+
+	/** Of all pictures: the numbers of the last line of the live part */
+	function progressOf(run: TerminalRun): number[][] {
+		return run.screens.flatMap(({ screen }) => {
+			const [, ...numbers] = / (\d+) of (\d+) done(?:, (\d+) failed)?$/.exec(lastPart(screen).at(-1) ?? "") ?? [];
+			return numbers.length > 0 ? [numbers.map((text) => Number(text ?? 0))] : [];
+		});
+	}
+
+	it.each<[string, string[], number[]]>([
+		["tries, `skip`, a flow, ordinary tests", ["live/states", "--retry=1"], [8, 8, 3]],
+		["a filter", ["live/states", "live/slow", "-t", "Checkout|Find"], [3, 3, 1]],
+		["files one after another", ["live/slow", "live/parallel-2", "--no-file-parallelism"], [4, 4, 0]],
+		["a file that does not load", ["live/slow", "misuse/no-list", "--no-file-parallelism"], [2, 2, 0]],
+		["`bail`: the others do not run", ["live/states", "--bail=1"], [2, 8, 1]],
+	])("T-127: how many are done: %s", async (_, args, last) => {
+		const run = await start(args, { env: { PAUSE: "300" } }).end();
+		const all = progressOf(run);
+		expect(all.at(-1)).toEqual(last);
+		all.forEach(([done, total, failed], index) => {
+			expect(done).toBeLessThanOrEqual(total);
+			expect(failed).toBeLessThanOrEqual(done);
+			expect(done).toBeGreaterThanOrEqual(all[index - 1]?.[0] ?? 0);
+		});
+		expect(run.text()).not.toMatch(/\d+ of \d+ done/);
+	});
+
+	it("T-128: equal names have their file, until only one of them runs", async () => {
+		const run = start(["live/equal-names"], { env: { PAUSE: "1000" } });
+		const lines = lastPart(await run.until("both", (screen) => count(screen, "→ 3") === 2 && isWhole(screen)));
+		const names = [0, 4].map((index) => lines[index].slice(3).replace(/ {2}[\d.]+s$/, ""));
+		expect(names.sort()).toEqual(
+			[1, 2].map((number) => `live/equal-names-${number}.test.ts > Users of the shop > Get user`)
+		);
+		await run.end();
+		expectClean(run, 0);
+	});
+
+	it("T-128: the same file in two projects", async () => {
+		const run = start(["live/equal-names"], { config: "live/projects.config.ts", columns: 60 });
+		const lines = lastPart(await run.until("both", (screen) => count(screen, "→ 3") === 2 && isWhole(screen)));
+		expect([lines[0].slice(3, 9), lines[4].slice(3, 9)].sort()).toEqual(["|one| ", "|two| "]);
+		for (const index of [0, 4]) expect(lines[index]).toMatch(/Get user {2}[\d.]+s$/);
+		expect(lines.at(-1)).toBe(" 0 of 2 done");
+		await run.end();
+		expectClean(run, 0);
 	});
 
 	it("T-113: components that start and stop slowly or not at all", async () => {
@@ -190,10 +255,12 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 	});
 
 	it("T-115, T-122: Ctrl+C in watch mode: the stop is visible, the second one ends at once", async () => {
-		const run = start(["live/components"], { watch: true, env: { PAUSE: "20000", STOP: "20000" } });
+		const run = start(["live/components"], { watch: true, columns: 120, env: { PAUSE: "20000", STOP: "20000" } });
 		await run.until("a running step", (screen) => screen.includes("→ 3"));
 		run.type("\u0003");
 		const lines = await run.until("a stop", (screen) => screen.includes("Slow  stopping components"));
+		// T-130: also the lines of the reason why a test was skipped
+		expect(lines.join("\n")).toMatch(/\[The test run was aborted by the user\.\n {5}At: /);
 		expect(lines.join("\n")).toMatch(/Cancelling test run[\s\S]*↓ [\s\S]*\n\n \S Slow {2}stopping components/);
 		run.type("\u0003");
 		await run.end();
@@ -268,7 +335,12 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 	it("T-117: a window with 4 rows has one line", async () => {
 		const run = start(["live/slow"], { env: { PAUSE: "2500" } });
 		await run.until("a running step", (screen) => screen.includes("→ 3"));
-		await resize(run, 80, 4, (screen) => /^ \S 1 running {2}\d\.\ds$/m.test(screen) && !screen.includes("→"));
+		await resize(
+			run,
+			80,
+			4,
+			(screen) => /^ \S 1 running, 1 of 2 done {2}\d\.\ds$/m.test(screen) && !screen.includes("→")
+		);
 		await resize(run, 80, 24, (screen) => count(screen, "→ 3") === 1);
 
 		await run.end();

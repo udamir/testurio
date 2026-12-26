@@ -144,7 +144,7 @@ export default defineConfig({
      ✗ 3 Handle response for login
 ```
 
-With `verbose: true` it prints the steps of all tests and what they have sent and received. Without this reporter the warnings are texts on stderr.
+Below a failed test stands the first line of its error; "Failed Tests" at the end has the whole text. With `verbose: true` it prints the steps of all tests and what they have sent and received. Without this reporter the warnings are texts on stderr.
 
 ### Live View
 
@@ -153,6 +153,8 @@ In a terminal the reporter shows the test cases that run now, with their steps a
 ![Two finished test cases above two that run, each with its steps and times](/live-view.png)
 
 - The one that has run longest is at the top. What does not fit into the window is counted, for example `+3 more`.
+- The last line tells how many tests are done: `12 of 40 done, 1 failed`. The total grows while files load. Tests that a filter or `skip` leaves out do not count.
+- Test cases with equal names have their file before them while they run at the same time.
 - Components that start or stop have a line too: `Users  starting components  2.3s`.
 - Tests without `scenarioTest()` have their name and time, but no steps.
 

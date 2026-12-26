@@ -2,10 +2,10 @@
  * The lines of the live part. A function of the state: it knows neither Vitest nor a terminal.
  */
 
-import { stripVTControlCharacters, styleText } from "node:util";
+import { styleText } from "node:util";
 import cliTruncate from "cli-truncate";
-import { redactText } from "testurio/internal";
-import type { LiveState, RunningHook, RunningTest, StepLine } from "./state";
+import { cutName, namesOf, oneLine } from "./names";
+import type { LiveState, Progress, RunningHook, RunningTest, StepLine } from "./state";
 import { STEP_SIGNS, type Style } from "./step-line";
 import { hasRoom } from "./view";
 
@@ -32,18 +32,22 @@ const MIN_NAME = 8;
  */
 export function renderLive(state: LiveState, options: RenderOptions): string[] {
 	const { rows, columns } = options;
-	const page = new Page(options);
 	const running = [...state.tests.values(), ...state.hooks.values()].sort((one, two) => one.since - two.since);
+	const names = namesOf(running);
+	const page = new Page(options, names);
+	const progress = page.progress(state.progress);
 	if (!hasRoom({ rows, columns })) {
 		const count = running.length || state.files.size;
-		if (count === 0) return [];
-		return [page.head("", `${count} ${running.length ? "running" : "loading"}`, running[0]?.since)];
+		if (count === 0) return progress;
+		return [page.count(`${count} ${running.length ? "running" : "loading"}`, state.progress, running[0]?.since)];
 	}
-	if (running.length === 0) {
-		const names = [...state.files.values()];
-		return firstOf(names.length, (index) => ({ lines: [page.head(names[index])] }), rows - 2, page);
+	const height = rows - 2 - progress.length;
+	if (running.length > 0) {
+		const entry = (index: number) => entryOf(running[index], names[index], page);
+		return [...firstOf(running.length, entry, height, page), ...progress];
 	}
-	return firstOf(running.length, (index) => entryOf(running[index], page), rows - 2, page);
+	const files = [...state.files.values()];
+	return [...firstOf(files.length, (index) => ({ lines: [page.head(files[index])] }), height, page), ...progress];
 }
 
 interface Entry {
@@ -52,10 +56,10 @@ interface Entry {
 	short?: string[];
 }
 
-function entryOf(one: RunningTest | RunningHook, page: Page): Entry {
-	if (!("steps" in one)) return { lines: [page.head(one.title, `  ${one.action}`, one.since)] };
-	const { title, since, steps } = one;
-	const head = page.head(title, triesOf(one), since);
+function entryOf(one: RunningTest | RunningHook, name: string, page: Page): Entry {
+	if (!("steps" in one)) return { lines: [page.head(name, `  ${one.action}`, one.since)] };
+	const { since, steps } = one;
+	const head = page.head(name, triesOf(one), since);
 	return { lines: [head, ...stepLines(steps, MAX_STEPS, page)], short: [head, ...stepLines(steps, 1, page)] };
 }
 
@@ -68,7 +72,7 @@ function firstOf(count: number, entry: (index: number) => Entry, height: number,
 	if (total <= height) return entries.flatMap(({ lines }) => lines);
 	const room = count > 1 ? height - 1 : height;
 	const [{ lines, short = lines }, ...others] = entries;
-	const shown = lines.length <= room ? [...lines] : short;
+	const shown = lines.length <= room ? [...lines] : short.slice(0, room);
 	let left = count - 1;
 	for (const { lines } of others) {
 		if (shown.length + lines.length > room) break;
@@ -97,7 +101,11 @@ function stepLines(steps: RunningTest["steps"], limit: number, page: Page): stri
 class Page {
 	private readonly width: number;
 
-	constructor(readonly options: RenderOptions) {
+	constructor(
+		readonly options: RenderOptions,
+		/** Of all that run */
+		private readonly names: readonly string[]
+	) {
 		this.width = options.columns - 1;
 	}
 
@@ -110,11 +118,27 @@ class Page {
 		const text =
 			free < MIN_NAME && state
 				? cliTruncate(state.trim(), room)
-				: `${cliTruncate(oneLine(name), free, { position: "start" })}${state}`;
+				: `${cutName(oneLine(name), free, this.names)}${state}`;
 		return cliTruncate(
 			` ${this.style("cyan", FRAMES[frame % FRAMES.length])} ${text}${this.style("dim", time)}`,
 			this.width
 		);
+	}
+
+	/** How many run or load, and how many are done when there is room for both */
+	count(text: string, progress: Progress, since?: number): string {
+		const done = doneOf(progress);
+		const line = this.head("", `${text}, ${done}`, since);
+		return progress.total > 0 && line.includes(done) ? line : this.head("", text, since);
+	}
+
+	/** The last line. None before the first test is collected */
+	progress(progress: Progress): string[] {
+		const { total, failed } = progress;
+		if (total === 0) return [];
+		const done = ` ${doneOf(progress)}`;
+		if (failed === 0) return [this.style("dim", done)];
+		return [cliTruncate(this.style("dim", `${done}, `) + this.style("red", `${failed} failed`), this.width)];
 	}
 
 	step(number: number, { text, status, since, duration }: StepLine): string {
@@ -137,9 +161,8 @@ class Page {
 	}
 }
 
-/** Names come from the user: no code of a terminal, no line break and no secret passes */
-function oneLine(text: string): string {
-	return redactText(stripVTControlCharacters(text).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " "));
+function doneOf({ done, total }: Progress): string {
+	return `${done} of ${total} done`;
 }
 
 /** 3.1s. Never below 0: the clock of the computer may change */

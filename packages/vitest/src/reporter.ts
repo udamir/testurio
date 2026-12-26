@@ -16,7 +16,7 @@
  * ```
  */
 
-import { styleText } from "node:util";
+import { stripVTControlCharacters, styleText } from "node:util";
 import type { TestReporter, TestStepResult } from "testurio";
 import {
 	checkBoolean,
@@ -189,6 +189,16 @@ export class TesturioReporter extends VerboseReporter {
 		this.bridge.testEnded(test);
 	}
 
+	/** `VerboseReporter` prints the texts of errors and warnings with all their lines, and has no option for it */
+	override log(...messages: unknown[]): void {
+		super.log(...messages.map((one) => (typeof one === "string" ? shortened(one) : one)));
+	}
+
+	/** Also why a test was skipped */
+	protected override getTestCaseSuffix(test: TestCase): string {
+		return belowFirst(super.getTestCaseSuffix(test), 3);
+	}
+
 	/** Left out by `-t` */
 	private isFilteredOut(test: TestCase): boolean {
 		const pattern = this.ctx.getGlobalTestNamePattern();
@@ -297,6 +307,23 @@ export default TesturioReporter;
 function warningsOf(test: TestCase): Set<string> {
 	const results = test.artifacts().flatMap((artifact) => (artifact.type === "testurio:result" ? artifact.result : []));
 	return new Set(results.flatMap(({ warnings, error }) => hiddenWarnings(warnings, error)));
+}
+
+/** The first line of an error, because "Failed Tests" has the whole one, and all lines of a warning */
+function shortened(text: string): string {
+	const plain = stripVTControlCharacters(text);
+	if (plain.startsWith("     ↳ ")) return belowFirst(text, 7);
+	const sign = "   → ";
+	if (!plain.startsWith(sign) || !plain.includes("\n")) return text;
+	const [line] = plain.slice(sign.length).trimStart().split(/\r?\n/);
+	// In the colour that Vitest has chosen
+	const [color] = text.split(sign);
+	return `${color}${sign}${line}${color && text.slice(text.lastIndexOf("\u001b"))}`;
+}
+
+/** Moves all lines but the first one to the right */
+function belowFirst(text: string, columns: number): string {
+	return text.replaceAll(/\n(?=.)/g, `\n${" ".repeat(columns)}`);
 }
 
 function stepLine(step: TestStepResult): string {

@@ -33,8 +33,9 @@ export class LiveView {
 		this.state.fileQueued(id, relativeModuleId);
 	}
 
-	fileLoaded({ id }: TestModule): void {
+	fileLoaded({ id, children }: TestModule): void {
 		this.state.fileLoaded(id);
+		for (const test of children.allTests()) if (!isLeftOut(test)) this.state.testCollected(test.id);
 	}
 
 	/** Also when its process has ended early */
@@ -57,15 +58,23 @@ export class LiveView {
 		this.state.hookEnded(entity.id);
 	}
 
-	testStarted({ id, fullName, options }: TestCase): void {
-		this.state.testStarted(id, { title: fullName, repeats: Boolean(options.repeats) }, Date.now());
+	testStarted({ id, fullName, module, project, options }: TestCase): void {
+		const named = { title: fullName, file: module.relativeModuleId, project: project.name };
+		this.state.testStarted(id, { ...named, repeats: Boolean(options.repeats) }, Date.now());
 	}
 
 	stepsChanged({ id }: TestCase, { attempt, steps }: StepArtifact): void {
 		this.state.stepsChanged(id, attempt, steps);
 	}
 
-	testEnded({ id }: TestCase): void {
-		this.state.testEnded(id);
+	testEnded(test: TestCase): void {
+		const { state } = test.result();
+		// With `bail` Vitest tells also the end of tests that it has not run
+		this.state.testEnded(test.id, state === "pending" ? undefined : state);
 	}
+}
+
+/** By `skip`, `todo`, `only` or a filter */
+function isLeftOut({ options: { mode } }: TestCase): boolean {
+	return mode === "skip" || mode === "todo";
 }

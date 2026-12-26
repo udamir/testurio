@@ -22,13 +22,15 @@ function linesOf(output: string): string {
 describe("Output", { timeout: 60_000 }, () => {
 	it("T-52: lines, steps of a failed test, warnings and the summary", async () => {
 		const { output, exitCode } = await runVitest([FILE, "--retry=1"], { reporter });
+		// Only the summary has the whole text, once for equal errors
 		const place = `${FILE}:${lineOf(FILE, ".toBe(label)")}:55`;
-		const error = `   → Assertion failed
+		const error = `Assertion failed
 
   Expected: toBe "two"
   Received: "one"
   At: test case "Log in", step 3/3 onResponse("work"), Client "users client", ${place}`;
 
+		expect(output.replaceAll("reports\\", "reports/").split(error)).toHaveLength(2);
 		expect(exitCode).toBe(1);
 		expect(linesOf(output)).toContain("stdout | reports/output.test.ts > Users > Prints\na line of the test");
 		// Vitest writes the output of a test at any time before its result
@@ -41,11 +43,11 @@ describe("Output", { timeout: 60_000 }, () => {
 
    ❯ ${FILE}:${lineOf(FILE, 'test("Warns"')}:2 warning
      ↳ Server "users server": onRequest("work") was never called.
-  Arrived instead: "POST /work" (1)
+         Arrived instead: "POST /work" (1)
 
  × ${FILE} > Users > Checkout > Log in 1ms (retry x1)
-${error}
-${error}
+   → Assertion failed
+   → Assertion failed
      ✓ 1 Request work
      ✓ 2 Handle request work
      ✗ 3 Handle response for work
@@ -57,6 +59,29 @@ ${error}
 			/ Test Files {2}1 failed \(1\)\n {6}Tests {2}1 failed \| 5 passed \| 2 skipped \(8\)\n.*\n.*\n\n {3}Warnings {2}1\n/
 		);
 		expect(output).not.toContain("\u001b");
+	});
+
+	it("T-129: the first line of each error below its test, all of them in the summary", async () => {
+		const { output } = await runVitest(["reports/error-texts"], { reporter });
+		expect(
+			linesOf(output)
+				.split("\n")
+				.filter((line) => line.startsWith(" "))
+				.map((line) => line.replace(/ +$/, ""))
+		).toEqual([
+			"   → first",
+			" × reports/error-texts.test.ts > empty lines 1ms",
+			"   → first",
+			" × reports/error-texts.test.ts > colours 1ms",
+			"   → first",
+			" × reports/error-texts.test.ts > colours in one line 1ms",
+			"   → \u001b[1mfirst\u001b[22m",
+			" × reports/error-texts.test.ts > no text 1ms",
+			"   →",
+			" × reports/error-texts.test.ts > no error 1ms",
+			"   → undefined",
+		]);
+		expect(output.split("⎯ Failed Tests")[1].match(/second/g)?.length).toBeGreaterThanOrEqual(3);
 	});
 
 	it("T-52: `verbose` shows all steps and one line for each payload", async () => {
@@ -121,6 +146,6 @@ ${error}
 			'↓ live/states.test.ts > Orders > Checkout > Buy ["Log in" failed]',
 			"↓ live/states.test.ts > Orders > Not ready",
 		]);
-		expect(output).toMatch(/Tests {2}1 failed \| 8 skipped \(9\)/);
+		expect(output).toMatch(/Tests {2}1 failed \| 9 skipped \(10\)/);
 	});
 });
