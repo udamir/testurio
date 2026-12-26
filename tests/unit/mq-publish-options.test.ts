@@ -6,7 +6,7 @@ import { RabbitMQPublisherAdapter } from "@testurio/adapter-rabbitmq";
 import { RedisPubSubAdapter, RedisPubSubPublisherAdapter } from "@testurio/adapter-redis";
 import type { ChannelModel } from "amqplib";
 import type { Redis } from "ioredis";
-import type { PartitionerArgs, PartitionMetadata, Producer, ProducerRecord } from "kafkajs";
+import type { PartitionerArgs } from "kafkajs";
 import {
 	type Codec,
 	type DefaultTopics,
@@ -21,9 +21,8 @@ import {
 } from "testurio";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { checkedPartitioner } from "../../packages/adapter-kafka/src/kafka.partitioner";
-import { KafkaPublisherAdapter } from "../../packages/adapter-kafka/src/kafka.publisher.adapter";
 import { errorOf } from "../helpers/clean-end";
+import { FakeKafkaProducer } from "../mocks/fakeKafkaProducer";
 import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
 /** Takes everything, like the compiler of a project in JavaScript */
@@ -35,31 +34,8 @@ type Create = (codec: Codec, sent: unknown[]) => Promise<IMQPublisherAdapter<nev
  * @param choose - A partitioner of the user
  * @param added - Partitions that the client does not know until it asks again
  */
-async function createKafka(
-	codec: Codec,
-	sent: unknown[],
-	choose: (args: PartitionerArgs) => number = () => 0,
-	added: number[] = []
-) {
-	const partitioner = checkedPartitioner(() => choose)();
-	const partitionMetadata = [0, 1, 2].map((partitionId) => ({ partitionId }) as PartitionMetadata);
-	const send = async ({ topic, messages }: ProducerRecord) => {
-		// The client asks for all partitions first, and once more after an answer that its metadata is old
-		const askAll = () => messages.map((message) => partitioner({ topic, partitionMetadata, message }));
-		try {
-			askAll();
-		} catch (error) {
-			if (!(error instanceof Error && "type" in error)) throw error;
-			expect(error.type).toBe("UNKNOWN_TOPIC_OR_PARTITION");
-			partitionMetadata.push(...added.splice(0).map((partitionId) => ({ partitionId }) as PartitionMetadata));
-			askAll();
-		}
-		sent.push(...messages);
-	};
-	const producer = { connect: async () => {}, disconnect: async () => {}, send } as unknown as Producer;
-	const adapter = new KafkaPublisherAdapter(producer, codec, () => {});
-	await adapter.connect();
-	return adapter;
+function createKafka(codec: Codec, sent: unknown[], choose?: (args: PartitionerArgs) => number, added?: number[]) {
+	return new FakeKafkaProducer({ choose, added, sent }).createPublisher(codec);
 }
 
 /** @param unroutable - Routing keys that no queue is bound to */
@@ -434,6 +410,22 @@ describe("What the brokers get", () => {
 		expect([byOption.sent, byPartitioner.sent]).toMatchObject([[{ value: "1" }], [{ value: "1" }]]);
 		const missing = await run(create(), (pub) => pub.publish("orders", 1, { partition: 4 }));
 		expect(missing.error).toContain('publishing to "orders" failed: the topic has no partition 4.');
+	});
+
+	it("F5: Kafka: a partitioner that is wrong for another message each time", async () => {
+		let next = 50;
+		const create: Create = (codec, sent) => createKafka(codec, sent, () => next++);
+		const start = performance.now();
+		const { failure, error, sent } = await run(create, (pub) =>
+			pub.publishBatch(
+				"orders",
+				Array.from({ length: 20 }, (_, payload) => ({ payload }))
+			)
+		);
+		expect(failure?.code).toBe("ERR_PUBLISH");
+		expect(error).toContain('publishing to "orders" failed: the topic has no partition 51 (entry 1 of 20).');
+		expect(performance.now() - start).toBeLessThan(1000);
+		expect(sent).toEqual([]);
 	});
 
 	it("T-10: RabbitMQ: an own messageId finds a message that no queue got", async () => {

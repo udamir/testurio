@@ -226,6 +226,37 @@ describe.skipIf(!isKafkaAvailable())("Messages of Kafka", () => {
 		]);
 	});
 
+	it.each<[string, Partial<KafkaAdapterConfig>]>([
+		["with the defaults", {}],
+		["without repeated calls of the client", { producerOptions: { retry: { retries: 0 } } }],
+	])("F2: a batch for old and new partitions is written once, %s", async (_, config) => {
+		const topic = await createTopic();
+		const publisher = new Publisher("pub", { adapter: createAdapter(config) });
+		const system = new Probe("system");
+		const admin = new Kafka({ brokers: getKafkaConfig().brokers, logLevel: logLevel.NOTHING }).admin();
+		await admin.connect();
+		ends.push(async () => {
+			// The broker of the tests has room for few partitions
+			await admin.deleteTopics({ topics: [topic] });
+			await admin.disconnect();
+		});
+		const entries = Array.from({ length: 12 }, (_, i) => ({ payload: i, partition: i % 6 }));
+		const result = await scenario({ name: "s", components: [publisher, system] }).run(
+			testCase("t", (test) => {
+				test.use(publisher).publish(topic, "before", { partition: 0 });
+				test
+					.use(system)
+					.run("adds partitions", () => admin.createPartitions({ topicPartitions: [{ topic, count: 6 }] }));
+				test.use(publisher).publishBatch(topic, entries);
+			})
+		);
+		expect(result.passed, errorOf(result)).toBe(true);
+		const values = (await read(topic)).map(({ partition, value }) => `${partition} ${value}`);
+		expect(values.sort()).toEqual(
+			['0 "before"', ...entries.map((entry) => `${entry.partition} ${entry.payload}`)].sort()
+		);
+	});
+
 	it("T-16: a partition that does not exist fails the step, also in a batch", async () => {
 		const topic = await createTopic();
 		const alone = await publish((pub) => pub.publish(topic, "a", { partition: 7 }));

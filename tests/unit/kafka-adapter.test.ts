@@ -2,19 +2,18 @@
  * The Kafka adapter without a broker.
  */
 
-import type { Producer } from "kafkajs";
 import { TimeoutError } from "testurio";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KafkaAdapter } from "../../packages/adapter-kafka/src";
 import { ConsumerJoinTimeoutError } from "../../packages/adapter-kafka/src/kafka.errors";
 import { ConsumerGroup } from "../../packages/adapter-kafka/src/kafka.group";
-import { KafkaPublisherAdapter } from "../../packages/adapter-kafka/src/kafka.publisher.adapter";
 import {
 	KafkaSubscriberAdapter,
 	type KafkaSubscriberAdapterOptions,
 } from "../../packages/adapter-kafka/src/kafka.subscriber.adapter";
 import { defaultJsonCodec } from "../../packages/core/src/codecs/json.codec";
 import { type FakeBroker, FakeConsumer, fakeKafka } from "../mocks/fakeKafka";
+import { FakeKafkaProducer } from "../mocks/fakeKafkaProducer";
 
 const kafkajs = vi.hoisted(() => ({ admin: {} as Record<string, unknown>, admins: 0 }));
 
@@ -203,16 +202,73 @@ describe("A broker that does not know a new topic yet", () => {
 	});
 
 	it("is asked again for a message, but not after an error that leaves open whether it was written", async () => {
-		const send = vi.fn().mockRejectedValueOnce(notReady("UNKNOWN_TOPIC_OR_PARTITION")).mockResolvedValue([]);
-		const producer = { connect: async () => {}, send } as unknown as Producer;
-		const publisher = new KafkaPublisherAdapter(producer, defaultJsonCodec, () => {});
-		await publisher.connect();
+		const answers: Error[] = [notReady("UNKNOWN_TOPIC_OR_PARTITION")];
+		const kafka = new FakeKafkaProducer({ answer: () => answers.shift() });
+		const publisher = await kafka.createPublisher();
 		await publisher.publish("a", 1);
-		expect(send).toHaveBeenCalledTimes(2);
+		expect(kafka.sent).toMatchObject([{ value: "1", partition: 0 }]);
+		expect(kafka.requests).toBe(2);
 
-		send.mockRejectedValue(notReady("REQUEST_TIMED_OUT"));
+		answers.push(notReady("REQUEST_TIMED_OUT"));
 		await expect(publisher.publish("a", 2)).rejects.toThrow("The broker says no");
-		expect(send).toHaveBeenCalledTimes(3);
+		expect(kafka.requests).toBe(3);
+	});
+
+	it("F2: gets only the entries of a batch again that it has refused", async () => {
+		const refusals = new Map([
+			[1, 3],
+			[2, 1],
+		]);
+		const answer = (partition: number) => {
+			const left = refusals.get(partition) ?? 0;
+			refusals.set(partition, left - 1);
+			return left > 0 ? notReady("NOT_LEADER_FOR_PARTITION") : undefined;
+		};
+		const kafka = new FakeKafkaProducer({ answer });
+		const publisher = await kafka.createPublisher();
+		await publisher.publishBatch(
+			"a",
+			[0, 1, 2, 0, 1, 2].map((partition, payload) => ({ payload, partition }))
+		);
+		const written = Map.groupBy(kafka.sent, ({ partition }) => partition);
+		expect([0, 1, 2].map((partition) => written.get(partition)?.map(({ value }) => value))).toEqual([
+			["0", "3"],
+			["1", "4"],
+			["2", "5"],
+		]);
+	});
+
+	it("F2: asks an own partitioner once for each entry, and sends to the partition of its answer", async () => {
+		let next = 0;
+		const kafka = new FakeKafkaProducer({ choose: () => next++ % 3 });
+		const publisher = await kafka.createPublisher();
+		await publisher.publishBatch(
+			"a",
+			[0, 1, 2, 3, 4].map((payload) => ({ payload }))
+		);
+		expect(kafka.sent.map(({ partition, value }) => `${partition} ${value}`)).toEqual([
+			"0 0",
+			"0 3",
+			"1 1",
+			"1 4",
+			"2 2",
+		]);
+		expect(next).toBe(5);
+	});
+
+	it("F2: names the entries of a batch that were not written", async () => {
+		const answer = (partition: number) => (partition === 1 ? new Error("The message is too large") : undefined);
+		const kafka = new FakeKafkaProducer({ answer });
+		const publisher = await kafka.createPublisher();
+		const batch = [0, 1, 2, 1].map((partition, payload) => ({ payload, partition }));
+		await expect(publisher.publishBatch("a", batch)).rejects.toMatchObject({
+			code: "ERR_PUBLISH",
+			message: expect.stringContaining('"a" failed: The message is too large (entries 2 and 4 of 4)'),
+			cause: { message: "The message is too large" },
+		});
+		expect(kafka.sent.map(({ value }) => value)).toEqual(["0", "2"]);
+		// All of them: the error of the broker is enough
+		await expect(publisher.publishBatch("a", [batch[1]])).rejects.toThrow(/^The message is too large$/);
 	});
 });
 

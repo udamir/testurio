@@ -23,6 +23,8 @@ interface OpenMessage {
 	readonly channel: string;
 	readonly content: Buffer;
 	readonly names: Set<string>;
+	/** Number of the last subscription before it */
+	readonly begin: number;
 	/** Whether the subscriptions were the same from the first copy to the last */
 	isSettled: boolean;
 }
@@ -34,8 +36,9 @@ const RETRY_DELAY = 10;
 const mayMatch = (name: string, channel: string) => name === channel || /[*?[\\]/.test(name);
 
 export class PatternCopies {
-	/** All that Redis may know: from the call of subscribe() to the answer to unsubscribe() */
-	private readonly names = new Set<string>();
+	/** All that Redis may know, from the call of subscribe() to the answer to unsubscribe(), with their numbers */
+	private readonly names = new Map<string, number>();
+	private subscriptions = 0;
 	/** By channel, as long as the subscriptions stay the same */
 	private readonly copiesOf = new Map<string, number>();
 	/** Subscriptions that change at the moment */
@@ -49,7 +52,7 @@ export class PatternCopies {
 	) {}
 
 	async subscribe(name: string): Promise<void> {
-		this.names.add(name);
+		this.names.set(name, this.names.get(name) ?? ++this.subscriptions);
 		await this.change(() => this.connection.psubscribe(name));
 	}
 
@@ -73,9 +76,9 @@ export class PatternCopies {
 
 	add(name: string, channel: string, content: Buffer): void {
 		let { open } = this;
-		if (!open || open.channel !== channel || open.names.has(name) || !open.content.equals(content)) {
+		if (!open || !this.isCopy(open, name, channel, content)) {
 			void this.finish();
-			open = { channel, content, names: new Set(), isSettled: this.changes === 0 };
+			open = { channel, content, names: new Set(), begin: this.subscriptions, isSettled: this.changes === 0 };
 			this.open = open;
 			void this.askForRest(open);
 		}
@@ -83,10 +86,16 @@ export class PatternCopies {
 		if (this.isComplete(open)) void this.finish();
 	}
 
+	/** An equal message may be another one: when the name is there already, or was subscribed after the first copy */
+	private isCopy(open: OpenMessage, name: string, channel: string, content: Buffer): boolean {
+		if (open.channel !== channel || open.names.has(name) || !open.content.equals(content)) return false;
+		return (this.names.get(name) ?? 0) <= open.begin;
+	}
+
 	private isComplete({ channel, names, isSettled }: OpenMessage): boolean {
 		const copies = isSettled ? this.copiesOf.get(channel) : undefined;
 		if (copies !== undefined) return names.size === copies;
-		return [...this.names].every((name) => names.has(name) || !mayMatch(name, channel));
+		return [...this.names.keys()].every((name) => names.has(name) || !mayMatch(name, channel));
 	}
 
 	/** The answer to `PING` comes behind the last copy */
@@ -110,7 +119,7 @@ export class PatternCopies {
 		if (!open) return;
 		this.open = undefined;
 		if (open.isSettled) this.copiesOf.set(open.channel, open.names.size);
-		const matching = [...this.names].filter((name) => open.names.has(name));
+		const matching = [...this.names.keys()].filter((name) => open.names.has(name));
 		// A name that was unsubscribed in the meantime comes last
 		await this.deliver(open.channel, open.content, [...new Set([...matching, ...open.names])]);
 	}

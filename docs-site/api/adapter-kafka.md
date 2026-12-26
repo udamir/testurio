@@ -91,6 +91,8 @@ const withOptions = testCase('publishes with options', (test) => {
 });
 ```
 
+A batch is sent for each partition on its own. When the broker refuses one of them, the messages for the others are written, and the error names the entries that are not.
+
 The payload `null` is sent as a tombstone, a message without a value. The codec does not see it. Allow it in the type of the topic, `{ name: string } | null`, and in its schema, `schema.nullable()`. See the [example](/examples/message-queues#deleted-records-on-kafka).
 
 `publish()` fails with `ERR_PUBLISH` when the broker refuses the message.

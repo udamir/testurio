@@ -17,9 +17,9 @@ import {
 	type OptionRules,
 	wholeNumber,
 } from "testurio/internal";
-import { MissingPartitionError } from "./kafka.partitioner";
+import { MissingPartitionError, type PartitionPlanner } from "./kafka.partitioner";
 import type { KafkaBatchMessage, KafkaPublishOptions } from "./kafka.types";
-import { untilReady } from "./util";
+import { textOf, untilReady } from "./util";
 
 const ADAPTER = "KafkaAdapter";
 const RULES: OptionRules = {
@@ -49,6 +49,8 @@ export class KafkaPublisherAdapter implements IMQPublisherAdapter<KafkaPublishOp
 
 	constructor(
 		private readonly producer: Producer,
+		/** The one whose partitioner the producer has */
+		private readonly planner: PartitionPlanner,
 		private readonly codec: Codec,
 		private readonly onClose: () => void
 	) {}
@@ -85,10 +87,31 @@ export class KafkaPublisherAdapter implements IMQPublisherAdapter<KafkaPublishOp
 		return { key, value, headers: givenHeaders(headers), partition, timestamp: String(timestamp) };
 	}
 
-	/** The first message creates its topic, and the broker may need longer for that than the client tries */
+	/**
+	 * Each partition on its own: the broker writes all messages of a partition or none, so what it has refused can be
+	 * repeated without writing a message twice.
+	 */
 	private async send(topic: string, messages: Message[], isBatch = false): Promise<void> {
+		const partitions = await this.plan(topic, messages, isBatch);
+		const parts = [...Map.groupBy(messages, (message) => partitions.get(message)).entries()];
+		const outcomes = await Promise.allSettled(
+			// The first message creates its topic, and the broker may need longer for that than the client tries
+			parts.map(([partition, part]) =>
+				untilReady(() => this.producer.send({ topic, messages: part.map((message) => ({ ...message, partition })) }))
+			)
+		);
+		const failed = new Set(parts.flatMap(([, part], index) => (outcomes[index].status === "rejected" ? part : [])));
+		if (failed.size === 0) return;
+		const cause = outcomes.find((outcome) => outcome.status === "rejected")?.reason;
+		if (failed.size === messages.length) throw cause;
+		const indexes = [...messages.keys()].filter((index) => failed.has(messages[index]));
+		const entries = describeEntries(indexes, messages.length);
+		throw createError("ERR_PUBLISH", { topic, reason: textOf(cause), entries }, { cause });
+	}
+
+	private async plan(topic: string, messages: Message[], isBatch: boolean): Promise<ReadonlyMap<Message, number>> {
 		try {
-			await untilReady(() => this.producer.send({ topic, messages }));
+			return await this.planner.plan(this.producer, topic, messages);
 		} catch (cause) {
 			if (!(cause instanceof MissingPartitionError)) throw cause;
 			const { refused, known } = cause;

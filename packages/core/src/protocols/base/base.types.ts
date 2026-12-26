@@ -361,17 +361,14 @@ export interface InvalidPart {
  */
 export type StatusFields<A> = A extends { readonly $statusFields: infer F } ? F : unknown;
 
+/** Whether the compiler treats A and B as one type, `{}` and `unknown` as two */
+type IsSame<A, B> = (<X>() => X extends A ? 1 : 2) extends <X>() => X extends B ? 1 : 2 ? true : false;
+
 /**
- * Whether T is unknown or any. `unknown extends T` alone is also true for a type that has only optional fields, when
- * the compiler runs without `strictNullChecks`.
+ * Whether T is unknown or any. `unknown extends T` is also true for `{}` and for a type that has only optional
+ * fields, when the compiler runs without `strictNullChecks`.
  */
-export type IsUnknown<T> = unknown extends T
-	? 0 extends 1 & T
-		? true
-		: [keyof T] extends [never]
-			? true
-			: false
-	: false;
+export type IsUnknown<T> = 0 extends 1 & T ? true : IsSame<T, unknown>;
 
 /** A response with the fields of its protocol. One of which nothing is known stays so. */
 export type WithStatus<A, TResponse> = IsUnknown<TResponse> extends true ? TResponse : TResponse & StatusFields<A>;

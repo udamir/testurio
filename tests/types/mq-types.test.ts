@@ -409,6 +409,97 @@ describe("Options that are not written at the call", () => {
 		});
 	});
 
+	it("F1: rows of a table with other options each", () => {
+		const isKeyed = orderId === "7";
+		const either = isKeyed ? { key: "a" } : { partition: 1 };
+		const presets = { keyed: { key: "a" }, second: { partition: 1 } };
+		const preset: keyof typeof presets = isKeyed ? "keyed" : "second";
+		const named: { key: string } | { partition: number } = either;
+		declareSteps((test) => {
+			const pub = test.use(toKafka);
+			for (const options of [{ key: "a" }, { partition: 1 }, { headers: { a: "b" } }, {}, undefined]) {
+				pub.publish("users", null, options);
+				pub.publish("users", null, () => options);
+			}
+			for (const options of [{ key: "a" }, () => ({ partition: 1 })]) pub.publish("users", null, options);
+			it.for([{ options: { key: "a" } }, { options: { partition: 1 } }])("$options", ({ options }) => {
+				pub.publish("users", null, options);
+			});
+			pub.publish("users", null, either);
+			pub.publish("users", null, named);
+			pub.publish("users", null, presets[preset]);
+			pub.publish("users", null, () => {
+				if (isKeyed) return { key: "a" };
+				return { partition: 1 };
+			});
+			for (const options of [{ messageId: "a" }, { priority: 1 }]) test.use(toRabbit).publish("users", null, options);
+			for (const options of [{ key: "a" }, { headers: { a: "b" } }])
+				test.use(toEnvelope).publish("users", null, options);
+
+			for (const options of [{ key: "a" }, { Key: "a" }]) {
+				// @ts-expect-error a wrong name in one row
+				pub.publish("users", null, options);
+				// @ts-expect-error a wrong name in one row
+				pub.publish("users", null, () => options);
+			}
+			// @ts-expect-error a wrong value in one row
+			for (const options of [{ key: "a" }, { partition: "1" }]) pub.publish("users", null, options);
+			// @ts-expect-error a wrong name in the function of one row
+			for (const options of [{ key: "a" }, () => ({ Partition: 1 })]) pub.publish("users", null, options);
+			// @ts-expect-error Redis has no keys
+			for (const options of [{ key: "a" }, {}]) test.use(toRedis).publish("users", null, options);
+			// @ts-expect-error a list is no object of options
+			for (const options of [{ key: "a" }, ["a"]]) pub.publish("users", null, options);
+			// @ts-expect-error a function gets no argument
+			pub.publish("users", null, (key: string) => ({ key }));
+			// @ts-expect-error a wrong name in one of the presets
+			pub.publish("users", null, { ...presets, third: { Key: "a" } }[isKeyed ? preset : "third"]);
+		});
+	});
+
+	it("F1: rows of a table with other batches each", () => {
+		const either = orderId === "7" ? [{ payload: order, key: "a" }] : [{ payload: order, partition: 1 }];
+		const fixed = [
+			{ payload: order, key: "a" },
+			{ payload: order, partition: 1 },
+		] as const;
+		declareSteps((test) => {
+			const pub = test.use(toKafka);
+			pub.publishBatch("orders.created", either);
+			pub.publishBatch("orders.created", () => either);
+			pub.publishBatch("orders.created", fixed);
+			for (const batch of [[{ payload: order, key: "a" }], [{ payload: order, headers: { a: "b" } }]]) {
+				pub.publishBatch("orders.created", batch);
+				pub.publishBatch("orders.created", () => batch);
+			}
+			for (const batch of [[{ payload: order, key: "a" }], [{ payload: order, Key: "a" }]]) {
+				// @ts-expect-error a wrong name in one row
+				pub.publishBatch("orders.created", batch);
+				// @ts-expect-error a wrong name in one row
+				pub.publishBatch("orders.created", () => batch);
+			}
+			// @ts-expect-error a wrong value in one row
+			for (const batch of [[{ payload: order, partition: "1" }], either]) pub.publishBatch("orders.created", batch);
+			// @ts-expect-error a wrong payload in one row
+			for (const batch of [[{ payload: { orderId: 1 } }], either]) pub.publishBatch("orders.created", batch);
+		});
+	});
+
+	it("F1: parameters and configs from a table", () => {
+		const url = "amqp://localhost";
+		const host = "localhost";
+		declareSteps((test) => {
+			for (const parameters of [{ fromBeginning: true }, {}, undefined]) {
+				test.use(fromKafka).subscribe("users", parameters);
+			}
+			for (const config of [{ url }, { url, exchange: "e" }, { url, prefetch: 1 }]) new RabbitMQAdapter(config);
+			for (const config of [{ host }, { host, envelope: true }, { host, usePatterns: true }]) {
+				new RedisPubSubAdapter(config);
+			}
+			for (const rest of [{}, { testMode: true }]) new KafkaAdapter({ brokers: ["localhost:9092"], ...rest });
+		});
+	});
+
 	it("N3: a list that nobody may change", () => {
 		const constant = [{ payload: { orderId: "7" }, key: "a" }, { payload: { orderId: "8" } }] as const;
 		const wrongPayload = [{ payload: { orderId: 7 }, key: "a" }] as const;

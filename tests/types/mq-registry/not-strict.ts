@@ -16,6 +16,8 @@ interface Topics {
 /** Every field is optional, as in types from a .proto file */
 interface Service {
 	getUser: { request: { id?: string }; response: { name?: string } };
+	/** Messages without fields */
+	ping: { request: Record<never, never>; response: Record<never, never> };
 }
 const url = "amqp://localhost";
 const host = "localhost";
@@ -39,9 +41,22 @@ export function publish(test: TestCaseBuilder, isKeyed: boolean): void {
 	test.use(new Publisher<Topics>("pub", { adapter: fanout })).publish("users", user, { priority: 1 });
 	const envelope = new RedisPubSubAdapter({ host, envelope: true });
 	test.use(new Publisher<Topics>("pub", { adapter: envelope })).publish("users", user, { key: "1" });
+	for (const options of [{ key: "1" }, { partition: 1 }, {}]) {
+		toKafka.publish("users", user, options);
+		toKafka.publish("users", user, () => options);
+	}
+	for (const batch of [[{ payload: user, key: "1" }], [{ payload: user, partition: 1 }]]) {
+		toKafka.publishBatch("users", batch);
+	}
 
 	// @ts-expect-error a wrong name
 	toKafka.publish("users", user, { Key: "1" });
+	// @ts-expect-error a wrong name in one row
+	for (const options of [{ key: "1" }, { Key: "1" }]) toKafka.publish("users", user, options);
+	for (const batch of [[{ payload: user, key: "1" }], [{ payload: user, Key: "1" }]]) {
+		// @ts-expect-error a wrong name in one row
+		toKafka.publishBatch("users", batch);
+	}
 	// @ts-expect-error a wrong name in a function
 	toKafka.publish("users", user, () => ({ key: "1", Partition: 1 }));
 	// @ts-expect-error a wrong name in a batch
@@ -87,6 +102,9 @@ export function call(test: TestCaseBuilder, client: Client<GrpcUnaryProtocol<Ser
 	const steps = test.use(client);
 	steps.request("getUser", { id: "1", timeout: 500 });
 	steps.onResponse("getUser").assert((response) => response.name === "Ann" && response.code === 0);
+	steps.onResponse("ping").assert((response) => response.code === 0);
+	// @ts-expect-error a field that an empty message does not have
+	steps.onResponse("ping").assert((response) => response.name === "Ann");
 	// @ts-expect-error a wrong name
 	steps.request("getUser", { ids: "1" });
 	// @ts-expect-error a wrong name
