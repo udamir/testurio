@@ -5,6 +5,7 @@
  * Supports dynamic topic subscription via subscribe()/unsubscribe().
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Redis } from "ioredis";
 import { type Codec, CodecError, type IMQSubscriberAdapter } from "testurio";
 import { createError, isObject } from "testurio/internal";
@@ -14,6 +15,9 @@ import type { RedisEnvelopeMessage, RedisPubSubMessage, RedisPubSubMessageMetada
 
 /** What a message of `envelope: true` holds */
 type Envelope = Omit<RedisEnvelopeMessage, "topic" | "metadata">;
+
+/** How long the report of a lost connection waits for the codec of the last message (ms) */
+const LAST_MESSAGE_LIMIT = 100;
 
 const isText = (value: unknown) => typeof value === "string";
 
@@ -98,9 +102,10 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMes
 		});
 	}
 
-	/** The loss ends all waits, so a message whose copies were still arriving comes before it */
+	/** The loss ends all waits, so a message whose copies were still arriving comes before it, if its codec is fast */
 	private async handleLoss(): Promise<void> {
-		await this.copies?.disconnected();
+		if (this.copies)
+			await Promise.race([this.copies.disconnected(), sleep(LAST_MESSAGE_LIMIT, undefined, { ref: false })]);
 		if (!this.isClosed) this.disconnectHandler?.();
 	}
 

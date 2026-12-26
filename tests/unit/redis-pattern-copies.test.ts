@@ -224,6 +224,38 @@ describe("PatternCopies", () => {
 		expect(got).toEqual(["orders.created 1: orders.*", "orders.created 2: orders.* *"]);
 	});
 
+	it("F3: a copy for a name that was subscribed after the message began is another message", async () => {
+		const { arrive, copies, got } = await subscribed("orders.*", "users.*", "*");
+		await arrive(["orders.*"]);
+		await copies.unsubscribe("orders.*");
+		await copies.subscribe("?rders.created");
+		// Equal, and the answer to PING is not there yet
+		await arrive(["?rders.created"]);
+		expect(got).toEqual(["orders.created 1: orders.*"]);
+	});
+
+	it("F3: also when the name was unsubscribed and subscribed again meanwhile", async () => {
+		const { arrive, copies, got, redis } = await subscribed("orders.*", "users.*", "*");
+		redis.isFast = false;
+		const ended = copies.unsubscribe("orders.*");
+		await arrive(["*"]);
+		redis.changes.shift()?.resolve(1);
+		await ended;
+		redis.isFast = true;
+		await copies.subscribe("orders.*");
+		await arrive(["orders.*"]);
+		expect(got).toEqual(["orders.created 1: *"]);
+	});
+
+	it("F3: a second subscribe() for the same name does not part a message", async () => {
+		const { arrive, copies, got } = await subscribed("orders.*", "users.*", "*");
+		await arrive(["orders.*"]);
+		await copies.subscribe("*");
+		await arrive(["*"]);
+		await arrive(["users.*", "2", "users.created"]);
+		expect(got).toEqual(["orders.created 1: orders.* *"]);
+	});
+
 	it("does not count a message that began before subscribe()", async () => {
 		const { arrive, answer, got, copies } = await subscribed("orders.*", "users.*");
 		await arrive(["orders.*"]);

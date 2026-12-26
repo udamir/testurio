@@ -152,11 +152,18 @@ export type BatchOf<A, P> =
 			: AdapterTypeNeeded
 		: never;
 
-/** The same for a variable, which has the fields F. TypeScript looks for further ones only in a literal. */
-export type OnlyFields<F extends PropertyKey, W> = { [X in F]?: X extends keyof W ? unknown : never };
+/** The type of a field that the adapter does not have. Its name is a part of the error. */
+export interface NoSuchField {
+	readonly "the adapter has no such field": never;
+}
 
-/** No further fields: TypeScript does not look for them in the result of a function */
-export type Exact<V, W> = { [F in keyof V]: F extends keyof W ? V[F] : never };
+/**
+ * W without further fields. TypeScript looks for those only in a literal, so F has the fields of what is given, of
+ * all members when it is a union.
+ */
+export type OnlyFields<F extends PropertyKey, W> = W & {
+	[X in F]?: X extends keyof W ? unknown : NoSuchField;
+};
 
 // =============================================================================
 // Topics and messages

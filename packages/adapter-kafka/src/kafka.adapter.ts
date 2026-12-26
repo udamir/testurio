@@ -15,7 +15,7 @@ import {
 import { createError } from "testurio/internal";
 import { ConsumerGroup } from "./kafka.group";
 import { checkKafkaConfig } from "./kafka.options";
-import { checkedPartitioner } from "./kafka.partitioner";
+import { PartitionPlanner } from "./kafka.partitioner";
 import { KafkaPublisherAdapter } from "./kafka.publisher.adapter";
 import { KafkaSubscriberAdapter } from "./kafka.subscriber.adapter";
 import { TopicCreation } from "./kafka.topics";
@@ -91,11 +91,9 @@ export class KafkaAdapter
 	): Promise<IMQPublisherAdapter<KafkaPublishOptions, KafkaBatchMessage>> {
 		await this.checkBroker("ERR_COMPONENT_START");
 		const { createPartitioner = Partitioners.DefaultPartitioner, ...options } = this.config.producerOptions ?? {};
-		const producer = this.createClient().producer({
-			...options,
-			createPartitioner: checkedPartitioner(createPartitioner),
-		});
-		const publisher = new KafkaPublisherAdapter(producer, codec, () => this.publishers.delete(publisher));
+		const planner = new PartitionPlanner(createPartitioner);
+		const producer = this.createClient().producer({ ...options, createPartitioner: planner.createPartitioner });
+		const publisher = new KafkaPublisherAdapter(producer, planner, codec, () => this.publishers.delete(publisher));
 		await publisher.connect();
 		this.publishers.add(publisher);
 		return publisher;

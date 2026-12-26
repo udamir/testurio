@@ -59,6 +59,15 @@ export class FakeRedis extends EventEmitter {
 		this.emit("end");
 	}
 
+	async psubscribe(): Promise<number> {
+		return 1;
+	}
+
+	/** The server does not answer */
+	ping(): Promise<never> {
+		return new Promise(() => {});
+	}
+
 	async publish(): Promise<number> {
 		return 1;
 	}

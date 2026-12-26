@@ -79,7 +79,7 @@ const announced = testCase('order is announced', (test) => {
 
 - Redis keeps no messages: one that is published while nobody is subscribed is lost, and the test case has the warning `WARN_NO_RECEIVER`.
 - `publish()` fails with `ERR_PUBLISH` after 10 s without an answer. `commandTimeout` in `redisOptions` replaces this limit.
-- Every hook that fits gets a message once, also when several patterns fit. See [Patterns](/guide/components#patterns).
+- Every hook that fits gets a message once, also when several patterns fit. See [Patterns](/guide/components#patterns). This holds for Redis and Valkey, which send the copies of a message directly behind each other; while the server is blocked, the first message of a channel can wait for it.
 - For Redis Streams and lists use a `DataSource`, see the [example](/examples/message-queues#redis-streams).
 
 A wrong or unknown option throws `ERR_INVALID_OPTION`.

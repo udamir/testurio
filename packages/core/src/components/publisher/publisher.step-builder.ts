@@ -10,7 +10,6 @@ import { BaseStepBuilder } from "../base/step-builder";
 import type {
 	BatchOf,
 	DefaultTopics,
-	Exact,
 	IMQAdapter,
 	OnlyFields,
 	OptionsOf,
@@ -48,10 +47,10 @@ export class PublisherStepBuilder<
 	 * @param options - Adapter-specific publish options, or a function that returns them, or undefined, when an earlier
 	 *   step has to end before they are known. It is called after the one of the payload.
 	 */
-	publish<K extends PublishName<T, A>, O extends OptionsOf<A>, R extends OptionsOf<A> | undefined>(
+	publish<K extends PublishName<T, A>, F extends PropertyKey = never>(
 		topic: K,
 		payload: ValueOrFactory<Payload<T, K>>,
-		options?: (O & Exact<O, OptionsOf<A>>) | (() => R & Exact<R, OptionsOf<A>>)
+		options?: OnlyFields<F, OptionsOf<A>> | (() => OnlyFields<F, OptionsOf<A>> | undefined)
 	): void {
 		this.argumentsOf("publish").name("topic", topic);
 		this.registerStep({
@@ -73,11 +72,11 @@ export class PublisherStepBuilder<
 	 * @param topic - Topic name
 	 * @param messages - Entries `{ payload, ... }` with the options of the adapter, or a function that returns them
 	 */
-	publishBatch<K extends PublishName<T, A>, E extends BatchOf<A, Payload<T, K>>, F extends PropertyKey>(
+	publishBatch<K extends PublishName<T, A>, F extends PropertyKey = never>(
 		topic: K,
 		messages:
-			| readonly (BatchOf<A, Payload<T, K>> & OnlyFields<F, BatchOf<A, Payload<T, K>>>)[]
-			| (() => readonly (E & Exact<E, BatchOf<A, Payload<T, K>>>)[])
+			| readonly OnlyFields<F, BatchOf<A, Payload<T, K>>>[]
+			| (() => readonly OnlyFields<F, BatchOf<A, Payload<T, K>>>[])
 	): void {
 		const check = this.argumentsOf("publishBatch");
 		check.name("topic", topic);
