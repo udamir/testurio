@@ -21,7 +21,7 @@ export const VITEST_ERRORS = {
 	ERR_NESTED_DESCRIBE: ['"{name}" is inside of test.describe("{outer}").', "  Fix: put it beside it."],
 	ERR_VITEST_VERSION: [
 		"@testurio/vitest needs Vitest 5.1.1 or later of version 5, found {found}.",
-		"  Fix: pnpm add -D vitest@5",
+		"  Fix: install vitest@5",
 	],
 	ERR_KEPT_ISOLATED: [
 		'{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.',

@@ -93,7 +93,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 		terminal.press(CTRL_C);
 
 		expect(await terminal.ended()).toBe(130);
-		expect(terminal.output).not.toContain("No test matches");
+		expect(terminal.output).not.toContain("No test has run");
 	});
 
 	it("T-73: the same signal once more by the process that has started the command, as npm does it", async () => {
@@ -140,6 +140,8 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 
 			expect(await timeToEnd(terminal)).toBeLessThan(1000);
 			expect(terminal.exitCode).toBe(130);
+			// Vitest has read the first press as a key, so this one is the second
+			expect(terminal.output).not.toContain("Press Ctrl+C again");
 			await expectNoProcess(terminal);
 		});
 
@@ -255,6 +257,79 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 			const count = (word: string) => terminal.events.filter((event) => event.startsWith(`${word} `)).length;
 			expect(count("stop")).toBe(count("start"));
 		});
+	});
+
+	/** Threads get no signal at all */
+	describe.each<[string, string[], NodeJS.Signals | undefined]>([
+		["Ctrl+C, threads", ["--", "--pool", "threads"], undefined],
+		...(isWindows
+			? []
+			: [
+					["SIGTERM only to the main process", [], "SIGTERM"] satisfies [string, string[], NodeJS.Signals],
+					["SIGTERM, threads", ["--", "--pool", "threads"], "SIGTERM"] satisfies [string, string[], NodeJS.Signals],
+				]),
+	])("One signal is enough: %s", (_, args, signal) => {
+		it.each([
+			["load", []],
+			["starting proxy", ["stop own", "dispose"]],
+			["init", CLEANUP],
+			["step", CLEANUP],
+			["cleanup", CLEANUP.slice(1)],
+			["stopping proxy", []],
+		])("%s", async (place, events) => {
+			const terminal = openRun([FILE, ...args], { HANGS: place });
+			await terminal.untilEvent(place);
+			if (signal) process.kill(terminal.pid, signal);
+			else terminal.press(CTRL_C);
+
+			expect(await timeToEnd(terminal)).toBeLessThan(10_000);
+			expect(terminal.exitCode).toBe(signal ? 143 : 130);
+			expect(eventsAfter(terminal, place)).toEqual(events);
+			await expectNoProcess(terminal);
+		});
+
+		it("a later file never ends to load: the kept component stops", async () => {
+			const terminal = openRun(["interrupt/later-load", ...args], {});
+			await terminal.untilEvent("load");
+			if (signal) process.kill(terminal.pid, signal);
+			else terminal.press(CTRL_C);
+
+			expect(await timeToEnd(terminal)).toBeLessThan(10_000);
+			expect(terminal.exitCode).toBe(signal ? 143 : 130);
+			expect(terminal.events.filter((event) => /^(start|stop) /.test(event))).toEqual(["start kept", "stop kept"]);
+			await expectNoProcess(terminal);
+		});
+	});
+
+	it("T-73: the handlers of the user run too, whenever they were added", async () => {
+		const terminal = openRun([FILE, "--", "--config", "interrupt/handlers.config.ts"], { HANGS: "step" });
+		await terminal.untilEvent("step");
+		terminal.press(CTRL_C);
+
+		expect(await terminal.ended()).toBe(130);
+		const events = eventsAfter(terminal, "step");
+		expect(events.filter((event) => !event.startsWith("handler"))).toEqual(CLEANUP);
+		expect(events.filter((event) => event.startsWith("handler")).sort()).toEqual(
+			["config", "configResolved", "configureServer", "configureVitest", "onInit"].map((place) => `handler ${place}`)
+		);
+	});
+
+	it.runIf(!isWindows)("T-74: SIGTERM while Vite has a server, which would end the process", async () => {
+		const terminal = openRun([FILE, "--", "--api.port", `${await getPort()}`], { HANGS: "step" });
+		await terminal.untilEvent("step");
+		process.kill(terminal.pid, "SIGTERM");
+
+		expect(await terminal.ended()).toBe(143);
+		expect(eventsAfter(terminal, "step")).toEqual(CLEANUP);
+	});
+
+	it("One signal is enough: a file never ends to load in watch mode", async () => {
+		const terminal = openRun(["interrupt/later-load", "--watch"]);
+		await terminal.untilEvent("load");
+		terminal.press(CTRL_C);
+		expect(await terminal.ended()).toBe(130);
+		expect(eventsAfter(terminal, "load")).toEqual(["stop kept"]);
+		await expectNoProcess(terminal);
 	});
 
 	describe("the teardown of globalSetup never ends", () => {

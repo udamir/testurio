@@ -16,7 +16,7 @@ With [`@testurio/vitest`](/guide/test-runner):
 - A component with `lifetime: 'run'` needs one process: one project for the files that use it, and one environment, see [Several Test Files](/guide/kept-components#several-test-files).
 - The reporters of [`TesturioReporter`](/api/vitest#testurioreporter) get the results of testurio only. Ordinary tests in Allure need [a run of their own](/api/reporter-allure#ordinary-tests-of-vitest).
 - With the reporter `blob` the payloads of all test files stay in memory until the end of the run, because Vitest writes them into its file then.
-- Ctrl+C in `testurio run` ends test files that call `scenario.run()` themselves at once, without `after()` and `stop()`.
+- Ctrl+C in `testurio run` ends ordinary tests of Vitest at once, without `afterAll()`, and test files that call `scenario.run()` themselves without `after()` and `stop()`.
 - With `testurio run --watch` a changed `testurio.config.ts` counts after a new start.
 - `expect.requireAssertions` in the config of Vitest counts only its own `expect()`. A test without one fails, also when all checks of testurio have passed.
 - `toMatchSnapshot()` of Vitest does not work in test cases that run at the same time.

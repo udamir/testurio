@@ -108,6 +108,20 @@ export function commandSettings(): CommandSettings | undefined {
 	return vitest.inject("testurioCommand");
 }
 
+/**
+ * Calls back when the user stops the run. A signal does not reach a thread, and maybe only the main process.
+ *
+ * @returns Ends it
+ */
+export function onUserCancel(callback: () => void): (() => void) | undefined {
+	const state: unknown = Reflect.get(globalThis, "__vitest_worker__");
+	if (!isObject(state) || typeof state.onCancel !== "function") return undefined;
+	// Another reason is a failed test with --bail
+	return state.onCancel((reason: unknown) => {
+		if (reason === "keyboard-input") callback();
+	});
+}
+
 /** Whether nobody else shows a warning on the terminal */
 export function printsWarnings(): boolean {
 	return !reporterSettings() || commandSettings()?.printsWarnings === true;

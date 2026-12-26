@@ -67,7 +67,10 @@ it("T-72, T-99: changed files, a key, a changed config, Ctrl+C", { timeout: 120_
 	change("vitest.config.ts", `${readFileSync(path.join(folder, "vitest.config.ts"), "utf8")}\n`);
 	await untilRuns(7);
 	// Only the handler of the command, also after the restart of Vitest
-	expect(nextEvents()).toEqual(["handlers 1", "start kept", "a 4", "b 1", "stop kept"]);
+	const [handlers, start, ...rest] = nextEvents();
+	expect([handlers, start, rest.pop()]).toEqual(["handlers 1", "start kept", "stop kept"]);
+	// Vitest starts with the file that took longer the last time
+	expect(rest.sort()).toEqual(["a 4", "b 1"]);
 
 	terminal.press(CTRL_C);
 	expect(await terminal.ended()).toBe(130);

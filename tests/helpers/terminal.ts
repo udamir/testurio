@@ -39,7 +39,7 @@ export class Terminal {
 			this.exitCode = signal ? 1000 + signal : exitCode;
 		});
 		onTestFinished(() => {
-			if (this.exitCode === undefined) this.pty.kill();
+			if (this.exitCode === undefined) this.pty.kill(process.platform === "win32" ? undefined : "SIGKILL");
 			rmSync(this.records, { force: true });
 		});
 	}

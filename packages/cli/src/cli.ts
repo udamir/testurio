@@ -40,7 +40,15 @@ export function createCli(): Command {
 
 	// Its options may have the names of ours, and it reads what stands behind `--` itself
 	program.enablePositionalOptions();
-	program.addCommand(new RunCommand(program, (run) => runCommand(createLogger(), run)));
+	program.addCommand(
+		new RunCommand(program, async (run) => {
+			let mustExit = true;
+			await runCommand(createLogger(), async () => {
+				({ mustExit } = await run());
+			});
+			if (mustExit) await exitNow();
+		})
+	);
 
 	return program;
 }
@@ -53,6 +61,13 @@ async function runCommand(logger: Logger, run: () => Promise<void>): Promise<voi
 		reportError(logger, error);
 		process.exitCode = 1;
 	}
+}
+
+/** The config of the user may keep the process alive. What is printed arrives first. */
+async function exitNow(): Promise<void> {
+	const streams = [process.stdout, process.stderr];
+	await Promise.all(streams.map((stream) => new Promise<void>((resolve) => stream.write("", () => resolve()))));
+	process.exit();
 }
 
 function reportError(logger: Logger, error: unknown): void {

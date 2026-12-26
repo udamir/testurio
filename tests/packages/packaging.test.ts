@@ -203,7 +203,7 @@ describe("Packed packages", () => {
 		const output = isReal ? await runTests(dir) : await load().catch(({ stderr }) => String(stderr));
 
 		expect(output).toContain(`@testurio/vitest needs Vitest 5.1.1 or later of version 5, found ${version}.`);
-		expect(output).toContain("Fix: pnpm add -D vitest@5");
+		expect(output).toContain("Fix: install vitest@5");
 	});
 
 	it("T-PKG-02: a package without its dist fails", { timeout: 180_000 }, async () => {

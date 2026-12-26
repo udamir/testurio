@@ -746,7 +746,7 @@ Class `UsageError`, thrown when the test is defined.
 
 ```text
 @testurio/vitest needs Vitest 5.1.1 or later of version 5, found {found}.
-  Fix: pnpm add -D vitest@5
+  Fix: install vitest@5
 ```
 
 Class `UsageError`, thrown when the package is loaded.
@@ -865,7 +865,7 @@ Class `CliError`, exit code `1`.
 
 ### CLI_RUN
 
-`testurio run` cannot start the tests, or no test has run: a package is missing, a flag or an option of Vitest is wrong, or `-t` matches nothing.
+`testurio run` cannot start the tests, or no test has run: a package is missing, a flag or an option of Vitest is wrong, or a filter leaves no test.
 
 ```text
 testurio run needs @testurio/vitest and vitest.
@@ -873,7 +873,8 @@ testurio run needs @testurio/vitest and vitest.
 ```
 
 ```text
-No test matches -t "{pattern}". Fix: names are joined with " > ", as in the output. --pass-with-no-tests accepts an empty run.
+No test has run: all of them are skipped, or a filter leaves them out.
+  Fix: check the filter. -t "Users > Get user" is a name as in the output. --pass-with-no-tests accepts this run.
 ```
 
 Class `CliError`, exit code `1`.

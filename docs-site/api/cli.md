@@ -21,7 +21,7 @@ With inputs no config file is read.
 
 ### `testurio run [files...]`
 
-Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). It needs `@testurio/vitest` and `vitest`. `files` are parts of file names, also `users.test.ts:12` for the test at this line.
+Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). It needs `@testurio/vitest` and `vitest`. `files` are parts of file names. `tests/users.test.ts:12`, with the whole path, is the test at this line.
 
 | Option | Description |
 |---|---|
@@ -35,18 +35,18 @@ Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). 
 | `--watch` | Run again when a file changes |
 | `--coverage` | Collect coverage |
 | `--reporter <name>` | One more reporter of Vitest: `junit`, `json`, `html`, `blob`. Can be repeated. `default`, `dot` and others that print replace the output |
-| `--output-file <path>` | File for the reporter. For several: `-- --outputFile.junit=<path>` |
+| `--output-file <path>` | File for one `--reporter` of `junit`, `json` or `blob`. For several: `-- --outputFile.junit=<path>` |
 | `--fail-on-warnings` | Warnings fail their test |
-| `--pass-with-no-tests` | A run without tests is no error |
+| `--pass-with-no-tests` | A run in which no test runs is no error |
 | `--verbose` | Print the steps of all tests and what they have sent and received |
 | `--env-file <path>` | Read environment variables. Can be repeated: the last file wins, but not over variables that are set |
 | `-c, --config <path>` | Config file |
-| `-- <options>` | All other options of Vitest |
+| `-- <options>` | All other options of Vitest. Some of them, such as `--typecheck.only`, have no effect here |
 
 | Exit code | Result |
 |---|---|
-| `0` | All tests have passed or are skipped |
-| `1` | A test, a start, a `stop` or the stop of a component failed, an error outside of tests, a wrong option, no test file, `-t` without a match, `.only` in CI |
+| `0` | All tests that ran have passed |
+| `1` | A test, a start, a `stop` or the stop of a component failed or did not end, an error outside of tests, a wrong option, no test has run, `.only` in CI |
 | `130`, `143` | Ctrl+C, SIGTERM |
 
 ### `testurio init`
@@ -121,7 +121,7 @@ export default defineConfig({
 | `timeout` | None | Limit for one test case in ms, `0`: none |
 | `failOnWarnings` | `false` | Warnings fail their test |
 | `verbose` | `false` | Print the steps of all tests and what they have sent and received |
-| `reporters` | `[]` | [Reporters of testurio](/guide/reporting), in a config in TypeScript or JavaScript |
+| `reporters` | `[]` | [Reporters of testurio](/guide/reporting), in a config in TypeScript or JavaScript. Not one that [`TesturioReporter`](/guide/test-runner#reports) in `vitest.config.ts` has too |
 
 Only `testurio run` reads them, not `vitest` and not an editor. Options of Vitest, such as `retry` or `projects`, belong into `vitest.config.ts`.
 
@@ -130,7 +130,7 @@ The first one that is set counts:
 | Setting | Order |
 |---|---|
 | Time limit | `--timeout`, `timeout` of the scenario, `run.timeout` |
-| Parallel files | `--parallel`, `--no-parallel`, `run.parallel`, `fileParallelism` in `vitest.config.ts` |
+| Parallel files | `--parallel`, `--no-parallel`, `run.parallel`, `fileParallelism` in `vitest.config.ts`. `maxWorkers` there does not switch them on |
 | Others | Flag, `testurio.config.ts`, `vitest.config.ts`. `failOnWarnings` and `verbose` are on when one place switches them on |
 
 ## Errors

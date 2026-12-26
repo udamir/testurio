@@ -3,6 +3,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { isObject } from "testurio/internal";
 import { parseAst, type TestProject, type TestSpecification } from "vitest/node";
 
@@ -91,29 +92,62 @@ export async function shareProcesses(
 	return modules;
 }
 
-/** The first module of these files, or of what they import, with `lifetime: "run"`. Vite keeps what it reads here. */
+/** The first module of these files, or of what they import, with `lifetime: "run"` */
 async function findKeptModule(project: TestProject, files: readonly string[]): Promise<string | undefined> {
 	const { ssr } = project.vite.environments;
+	const compile = async (id: string): Promise<Module> => {
+		const code = (await ssr.transformRequest(id))?.code;
+		const imported = ssr.moduleGraph.getModuleById(id)?.importedModules ?? [];
+		return { isKept: code !== undefined && hasKeptComponent(code), imports: [...imported].map((module) => module.id) };
+	};
+	const read = async (id: string): Promise<Module> => {
+		// Other files, and those with import.meta.glob(), import something only when they are compiled
+		const text = /\.[cm]?[jt]sx?$/.test(id) ? await readFile(id, "utf8") : undefined;
+		if (text === undefined || text.includes("import.meta.glob")) return compile(id);
+		if (mayHaveKeptComponent(text)) return { isKept: true, imports: [] };
+		const names = new Set([...text.matchAll(IMPORT)].map((match) => match[2]));
+		const found = await Promise.all([...names].map((name) => ssr.pluginContainer.resolveId(name, id)));
+		return { isKept: false, imports: found.map((module) => module?.id) };
+	};
+	// Vite needs ten times longer to compile the files than this to read them, and most projects have no such component
+	if ((await findModule(files, read)) === undefined) return undefined;
+	return findModule(files, compile);
+}
+
+interface Module {
+	isKept: boolean;
+	imports: ReadonlyArray<string | null | undefined>;
+}
+
+async function findModule(
+	files: readonly string[],
+	load: (id: string) => Promise<Module>
+): Promise<string | undefined> {
 	const seen = new Set<string>();
+	// Vitest shows the error of a file that cannot be loaded
+	const nothing = (): Module => ({ isKept: false, imports: [] });
 	for (let modules = files; modules.length > 0; ) {
-		const next: string[] = [];
-		for (const id of modules) {
-			if (seen.has(id) || id.includes("/node_modules/")) continue;
-			seen.add(id);
-			// Vitest shows the error when it loads the file
-			const code = (await ssr.transformRequest(id).catch(() => null))?.code;
-			if (code && hasKeptComponent(code)) return id;
-			const imported = ssr.moduleGraph.getModuleById(id)?.importedModules ?? [];
-			for (const module of imported) if (module.id) next.push(module.id);
-		}
-		modules = next;
+		const next = [...new Set(modules)].filter((id) => !seen.has(id) && !id.includes("/node_modules/"));
+		for (const id of next) seen.add(id);
+		const found = await Promise.all(next.map((id) => load(id).catch(nothing)));
+		const kept = found.findIndex(({ isKept }) => isKept);
+		if (kept >= 0) return next[kept];
+		// Not those that a plugin makes up, and not those of Node
+		modules = found.flatMap(({ imports }) => imports.flatMap((id) => (id && isAbsolute(id) ? id : [])));
 	}
 	return undefined;
 }
 
+/** What a file may import: also a type, or a text that only looks like an import */
+const IMPORT = /\b(?:from|import|require)\s*\(?\s*(?:\/\*.*?\*\/\s*)*(["'`])([^"'`\n]+)\1/g;
+
+function mayHaveKeptComponent(code: string): boolean {
+	return code.includes("lifetime") && /["'`]run["'`]/.test(code);
+}
+
 /** Whether an object has the property `lifetime` with "run" somewhere in its value. Not in a comment or text. */
 function hasKeptComponent(code: string): boolean {
-	if (!code.includes("lifetime") || !/["'`]run["'`]/.test(code)) return false;
+	if (!mayHaveKeptComponent(code)) return false;
 	return someNode(parseAst(code), (node) => {
 		if (node.type !== "Property" || !isObject(node.key)) return false;
 		return (node.key.name ?? node.key.value) === "lifetime" && someNode(node.value, isRun);

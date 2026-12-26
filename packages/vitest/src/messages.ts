@@ -26,8 +26,10 @@ export interface CommandSettings {
 	failOnWarnings: boolean;
 	/** The chosen reporter of Vitest does not show the warnings of tests that pass */
 	printsWarnings: boolean;
-	/** For errors after the end of the run, of which Vitest may not hear any more. One JSON text for each line */
-	lateErrorsFile?: string;
+	/** For kept-log.ts */
+	keptLog: string;
+	/** In watch mode nobody reads the errors of the log */
+	printsKeptErrors: boolean;
 }
 
 /** An error as plain values */

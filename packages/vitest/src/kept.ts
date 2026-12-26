@@ -3,10 +3,11 @@
  * process for all files.
  */
 
-import { appendFileSync } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { stopKept } from "testurio";
-import type { Component } from "testurio/internal";
+import { type Component, toError } from "testurio/internal";
 import { vitestError } from "./errors";
+import { writeKeptEvent } from "./kept-log";
 import { setNeedsCleanup } from "./stop-signals";
 import { commandSettings, reporterSettings, test, workerSettings } from "./vitest-api";
 
@@ -14,17 +15,8 @@ import { commandSettings, reporterSettings, test, workerSettings } from "./vites
 const withKept = test
 	// biome-ignore lint/correctness/noEmptyPattern: Vitest reads the names of the fixtures from the source text
 	.extend("keptOfRun", { scope: "worker" }, ({}, { onCleanup }) => {
-		const file = commandSettings()?.lateErrorsFile;
 		setNeedsCleanup(true);
-		onCleanup(async () => {
-			// Not thrown: the run is over, and whether Vitest still sees an error depends on the load of the computer
-			for (const { message } of await stopKept("run")) {
-				// The command reads the file when all processes have ended. Plain Vitest has no exit code for this.
-				if (file) appendFileSync(file, `${JSON.stringify(message)}\n`);
-				else process.stderr.write(`${message}\n`);
-			}
-			setNeedsCleanup(false);
-		});
+		onCleanup(stopKeptOfRun);
 		return true;
 	})
 	// biome-ignore lint/correctness/noEmptyPattern: as above
@@ -38,19 +30,51 @@ export function beforeTests(start: () => Promise<void>): void {
 	withKept.beforeAll(({ keptOfRun: _run, keptOfFile: _file }) => start(), 0);
 }
 
+/**
+ * Never rejects: the run is over, and whether Vitest still sees an error depends on the load of the computer. Plain
+ * Vitest has no exit code for this.
+ */
+export async function stopKeptOfRun(): Promise<void> {
+	const command = commandSettings();
+	const errors: string[] = [];
+	const onError = (error: unknown) => {
+		const { message, stack = message } = toError(error);
+		errors.push(`An error that nobody has caught, while components with lifetime "run" stopped:\n${stack}`);
+	};
+	if (command) for (const event of UNCAUGHT) process.on(event, onError);
+	errors.push(...(await stopKept("run")).map(({ message }) => message));
+	// Node reports a rejection only after the code that has caused it
+	await nextTurn();
+	for (const event of UNCAUGHT) process.off(event, onError);
+	if (!command || command.printsKeptErrors) for (const text of errors) process.stderr.write(`${text}\n`);
+	writeKeptEvent(command?.keptLog, { type: "stopped", errors });
+	setNeedsCleanup(false);
+}
+
 /** Vitest shows each of them */
 export function throwAll(errors: readonly unknown[]): void {
 	if (errors.length > 1) throw new AggregateError(errors);
 	if (errors.length === 1) throw errors[0];
 }
 
+const UNCAUGHT = ["uncaughtException", "unhandledRejection"] as const;
+
 const ADD_LINES = 'add these lines to "test" in vitest.config.ts';
+
+/** Before the start of a component that runs until the end of all files. The error keeps it from starting. */
+export function checkKept(component: Component): Error | undefined {
+	const error = whyNotKept(component);
+	if (error) return error;
+	const { kind, name } = component;
+	writeKeptEvent(commandSettings()?.keptLog, { type: "start", component: `${kind} "${name}"` });
+	return undefined;
+}
 
 /**
  * Why a component cannot run until the end of all files. The reporter knows all files of the run. Without it the first
  * process may start the component, and a later one may not.
  */
-export function checkKept({ kind, name }: Component): Error | undefined {
+function whyNotKept({ kind, name }: Component): Error | undefined {
 	const oneProcess = reporterSettings()?.oneProcess;
 	if (oneProcess) return undefined;
 	const settings = workerSettings();

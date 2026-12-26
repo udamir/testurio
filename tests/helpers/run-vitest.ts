@@ -2,7 +2,7 @@
  * Runs files of tests/fixtures/vitest in a Vitest of its own and tells what happened.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -159,9 +159,8 @@ export const COMMAND_ENV = { TESTURIO_DIST: "1" };
 /** For Node: `testurio run` with these arguments, and more options of Vitest behind `--` */
 export function commandArguments(args: readonly string[], more: readonly string[] = []): string[] {
 	checkBuilt(["cli", "vitest"]);
-	const end = args.includes("--") ? args.indexOf("--") : args.length;
 	const bin = path.join(ROOT, "packages/cli/dist/bin.js");
-	return [bin, "run", ...args.slice(0, end), "--", ...args.slice(end + 1), ...more];
+	return [bin, "run", ...args, ...(more.length > 0 && !args.includes("--") ? ["--"] : []), ...more];
 }
 
 /** No test builds the packages: others use them at the same time */
@@ -192,6 +191,33 @@ export async function runScript(
 	});
 }
 
+const children = new Set<ChildProcess>();
+
+/** Its limit ends with this process, and a child that hangs would stay */
+function endWithTests(child: ChildProcess): void {
+	if (children.size === 0) {
+		process.on("exit", endChildren);
+		process.on("SIGTERM", endChildrenAndProcess);
+	}
+	children.add(child);
+	child.once("close", () => {
+		children.delete(child);
+		if (children.size > 0) return;
+		process.off("exit", endChildren);
+		process.off("SIGTERM", endChildrenAndProcess);
+	});
+}
+
+function endChildren(): void {
+	for (const child of children) child.kill("SIGKILL");
+}
+
+function endChildrenAndProcess(signal: NodeJS.Signals): void {
+	endChildren();
+	process.off(signal, endChildrenAndProcess);
+	process.kill(process.pid, signal);
+}
+
 /** Fails when a signal has ended the process, or when it takes too long */
 export async function runNode(
 	args: string[],
@@ -202,7 +228,10 @@ export async function runNode(
 		cwd,
 		env: { ...cleanEnv(), ...COVERAGE, NO_COLOR: "1", ...env },
 		timeout: limit,
+		// The command takes the first SIGTERM as a wish
+		killSignal: "SIGKILL",
 	});
+	endWithTests(child);
 	let output = "";
 	for (const stream of [child.stdout, child.stderr]) {
 		stream.setEncoding("utf8").on("data", (text: string) => {

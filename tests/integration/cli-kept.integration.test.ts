@@ -2,10 +2,11 @@
  * Components with `lifetime: "run"` in `testurio run`, without any setting of the user.
  */
 
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { type RunOptions, runVitest, TEMP, type VitestRun } from "../helpers/run-vitest";
+import { FIXTURES, type RunOptions, runVitest, TEMP, type VitestRun } from "../helpers/run-vitest";
 
 const FILES = ["kept/a.test.ts", "kept/b.test.ts", "kept/c.test.ts"];
 const PROJECTS = "command/isolated/isolated.config.ts";
@@ -23,6 +24,38 @@ describe("T-99: kept components of the command", { timeout: 90_000 }, () => {
 		expect(result.output.match(/^Test files share one process: .*$/gm)).toEqual([
 			'Test files share one process: lifetime "run" in kept/components.ts',
 		]);
+	});
+
+	const KEPT = 'export const kept = { lifetime: "run" };\n';
+	it.each<[string, string, string, boolean]>([
+		["an import over several lines", 'import {\n\tkept,\n} from "./lib";\nkept;', KEPT, true],
+		["import()", 'await import(/* later */ "./lib");', KEPT, true],
+		["a further file", 'import "./more";', KEPT, true],
+		["an alias", 'import "@lib/lib";', KEPT, true],
+		["import.meta.glob()", 'import.meta.glob("./li*.ts", { eager: true });', KEPT, true],
+		["a type only", 'import type { kept } from "./lib";\nexport type Kept = typeof kept;', KEPT, false],
+		["a comment", 'import "./lib";', '// lifetime: "run"\nexport {};\n', false],
+		["a file that is missing, beside it", 'if (Date.now() < 0) await import("./nobody");\nimport "./lib";', KEPT, true],
+	])("the search follows %s", async (_, code, lib, isFound) => {
+		const folder = path.join(TEMP, `search-${randomUUID()}`);
+		mkdirSync(folder, { recursive: true });
+		onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+		const test = '\nimport { it } from "vitest";\nit("Passes", () => {});\n';
+		const files = {
+			"vitest.config.mjs":
+				"export default { root: import.meta.dirname, resolve: { alias: { '@lib': import.meta.dirname } } };",
+			"a.test.ts": code + test,
+			"b.test.ts": test,
+			"lib.ts": lib,
+			"more.ts": 'export * from "./lib";\n',
+		};
+		for (const [name, text] of Object.entries(files)) writeFileSync(path.join(folder, name), text);
+		const config = path.relative(FIXTURES, path.join(folder, "vitest.config.mjs"));
+		const { output } = await run(["--verbose"], { config });
+		expect(output).toContain("Test Files  2 passed (2)");
+		expect(output.match(/^Test files share one process: .*$/gm)).toEqual(
+			isFound ? ['Test files share one process: lifetime "run" in lib.ts'] : null
+		);
 	});
 
 	it("files without them have a process of their own", async () => {
@@ -111,6 +144,33 @@ describe("T-99: kept components of the command", { timeout: 90_000 }, () => {
 		expect(result.named("failed")).toEqual([]);
 		expect(result.output.match(/Server "run server" did not stop cleanly: still in use\./g)).toHaveLength(1);
 		expect(result.exitCode).toBe(1);
+	});
+
+	it.each(["forks", "threads"])("an error that nobody catches during the last stop fails the run: %s", async (pool) => {
+		const kinds: Array<[string, string]> = [
+			["rejected", "Error: Nobody waits for this"],
+			["thrown", "Not even an error"],
+		];
+		for (const [kind, text] of kinds) {
+			const result = await run(["command/last-stop", "--", "--pool", pool], { env: { LAST_STOP: kind } });
+			expect(result.exitCode, result.output).toBe(1);
+			expect(result.named("passed")).toEqual(["Kept > Work"]);
+			expect(result.output.split(text)).toHaveLength(2);
+		}
+	});
+
+	it("a process that ends during the last stop fails the run, without the minute that Vitest waits", async () => {
+		const start = Date.now();
+		const result = await run(["command/last-stop"], { env: { LAST_STOP: "killed" } });
+		expect(Date.now() - start).toBeLessThan(30_000);
+		expect(result.exitCode, result.output).toBe(1);
+		expect(result.output.match(/^Not stopped, because the process .*: Server "kept server"\.$/gm)).toHaveLength(1);
+	});
+
+	it("the last stop goes well", async () => {
+		const result = await run(["command/last-stop"]);
+		expect(result.exitCode).toBe(0);
+		expect(result.output).not.toContain("Not stopped");
 	});
 
 	it("a process for all files has one handler of signals, also when the package is loaded for each file", async () => {

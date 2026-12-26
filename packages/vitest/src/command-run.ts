@@ -3,9 +3,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { TestReporter } from "testurio";
 import { isObject, pathBelow } from "testurio/internal";
 import { configDefaults } from "vitest/config";
@@ -19,9 +20,11 @@ import {
 	type Vite,
 	type Vitest,
 } from "vitest/node";
+import { readKeptState } from "./kept-log";
 import type { CommandSettings } from "./messages";
 import { shareProcesses } from "./processes";
-import { chooseReporters, isTerminalName, type RunHooks } from "./run-reporters";
+import { RunError } from "./run-error";
+import { chooseReporters, isTerminalName, type OutputFile, type RunHooks } from "./run-reporters";
 import { RunSignals } from "./run-signals";
 
 export interface RunFlags {
@@ -36,7 +39,7 @@ export interface RunFlags {
 	coverage?: boolean;
 	/** Further reporters of Vitest */
 	reporter?: readonly string[];
-	/** For the one reporter of the flag, or for those of vitest.config.ts */
+	/** For the reporter of the flag that writes a file */
 	outputFile?: string;
 	failOnWarnings?: boolean;
 	passWithNoTests?: boolean;
@@ -65,22 +68,28 @@ export interface RunTestsOptions {
 	vitestArguments: readonly string[];
 }
 
+export interface RunResult {
+	exitCode: number;
+	/** Nothing ends the process when something of the user keeps it alive. After a run Vitest does it. */
+	mustExit: boolean;
+}
+
 /**
- * Runs the tests and returns the exit code. In watch mode the process ends before that. Errors of tests are printed;
- * it rejects when Vitest cannot start, for example because of its config.
+ * Runs the tests. In watch mode the process ends before the result. Errors of tests are printed; it rejects when
+ * Vitest cannot start, for example because of its config.
  */
-export async function runTests(options: RunTestsOptions): Promise<number> {
+export async function runTests(options: RunTestsOptions): Promise<RunResult> {
 	const { files, passed, isAnswered } = readArguments(options);
-	if (isAnswered) return 0;
+	if (isAnswered) return { exitCode: 0, mustExit: true };
 	const run = new CommandRun(options, passed);
-	const vitest = await startVitest(files, run.options, { plugins: [run.plugin] });
+	const vitest = await Promise.race([startVitest(files, run.options, { plugins: [run.plugin] }), run.lostProcess]);
+	if (!vitest) return { exitCode: run.signals.exitCode ?? 1, mustExit: true };
 	if (vitest.shouldKeepServer()) await new Promise<void>((resolve) => vitest.onClose(resolve));
 	const { exitCode, problem } = run.finish(vitest);
 	process.exitCode = exitCode;
-	// Ends the process also when something of the user keeps it alive
 	if (!vitest.shouldKeepServer()) await vitest.exit();
 	if (problem) throw new RunError(problem);
-	return exitCode;
+	return { exitCode, mustExit: false };
 }
 
 /** `passed` are the options behind `--`, by the parser of Vitest. It has answered --help and --version itself. */
@@ -115,9 +124,16 @@ function parseArguments(values: readonly string[]): ReturnType<ReturnType<typeof
 	}
 }
 
-/** A mistake of the user: the message says all */
-class RunError extends Error {
-	override readonly name = "RunError";
+const FILE_REPORTERS = ["junit", "json", "blob"];
+
+function outputFile({ outputFile: path, reporter = [] }: RunFlags): OutputFile | undefined {
+	if (path === undefined) return undefined;
+	const names = reporter.filter((name) => FILE_REPORTERS.includes(name));
+	if (names.length === 1) return { name: names[0], path };
+	throw new RunError(
+		"--output-file: needs one --reporter of junit, json or blob. " +
+			"For several: -- --outputFile.junit=<path> --outputFile.json=<path>"
+	);
 }
 
 /** Without the options that are not set: they would hide those of the config */
@@ -129,12 +145,18 @@ function setOnly<T extends object>(options: T): Partial<T> {
 
 class CommandRun implements RunHooks {
 	readonly options: CliOptions;
-	private readonly signals = new RunSignals();
-	private readonly lateErrorsFile = path.join(tmpdir(), `testurio-${randomUUID()}.jsonl`);
+	/**
+	 * Resolves when a process has ended while components that it kept were stopping. Vitest would wait a minute for its
+	 * answer.
+	 */
+	readonly lostProcess: Promise<undefined>;
+	private readonly keptLog = path.join(tmpdir(), `testurio-${randomUUID()}.jsonl`);
+	readonly signals = new RunSignals(() => readKeptState(this.keptLog).running.length > 0);
 	private readonly named: readonly string[];
-	/** Named reporters that may write the file of --output-file */
-	private readonly writesFile: readonly string[];
+	private readonly output?: OutputFile;
 	private readonly verbose: boolean;
+	private giveUp = () => {};
+	private isLossShown = false;
 	private vitest?: Vitest;
 	/** Those that the reporters have shown */
 	private shownErrors = 0;
@@ -145,20 +167,16 @@ class CommandRun implements RunHooks {
 		passed: CliOptions
 	) {
 		// Also when a second Ctrl+C ends the process
-		process.once("exit", () => rmSync(this.lateErrorsFile, { force: true }));
+		process.once("exit", () => rmSync(this.keptLog, { force: true }));
+		this.lostProcess = new Promise((resolve) => {
+			this.giveUp = () => resolve(undefined);
+		});
 		const { flags, config } = run;
 		const { reporter, fileParallelism, ...others } = passed;
-		const files = isObject(others.outputFile) ? others.outputFile : {};
 		this.named = [...new Set([...(flags.reporter ?? []), ...[reporter ?? []].flat()])].filter(
 			(name) => typeof name === "string"
 		);
-		this.writesFile = this.named.filter((name) => !isTerminalName(name) && !(name in files));
-		if (flags.outputFile && this.writesFile.length > 1) {
-			throw new RunError(
-				`--output-file: ${this.writesFile.length} reporters cannot write the same file. ` +
-					`Fix: -- ${this.writesFile.map((name) => `--outputFile.${name}=<path>`).join(" ")}`
-			);
-		}
+		this.output = outputFile(flags);
 		this.verbose = flags.verbose === true || config.verbose === true;
 		const parallel = flags.parallel ?? fileParallelism ?? config.parallel;
 		const watch = flags.watch ?? others.watch ?? false;
@@ -176,7 +194,6 @@ class CommandRun implements RunHooks {
 				retry: flags.retry,
 				bail: flags.bail,
 				shard: flags.shard,
-				outputFile: this.writesFile.length === 0 ? flags.outputFile : undefined,
 				passWithNoTests: flags.passWithNoTests,
 			}),
 			...(flags.coverage ? { coverage: { ...others.coverage, enabled: true } } : {}),
@@ -193,16 +210,20 @@ class CommandRun implements RunHooks {
 			config.test ??= {};
 			const { test } = config;
 			const reporters = [test.reporters ?? configDefaults.reporters].flat();
-			const { flags, config: settings } = this.run;
+			const { config: settings } = this.run;
 			const { named } = this;
-			const [writer] = this.writesFile;
 			for (const name of ["include", "exclude"] as const) {
 				if (!settings[name] || !test.projects?.length) continue;
 				throw new RunError(`run.${name}: vitest.config.ts has projects. Fix: set "${name}" in each of them.`);
 			}
 			const options = { verbose: this.verbose, reporters: settings.reporters };
-			const outputFile = flags.outputFile && writer ? { name: writer, path: flags.outputFile } : undefined;
-			test.reporters = chooseReporters({ configured: reporters, named, outputFile, options, hooks: this });
+			test.reporters = chooseReporters({
+				configured: reporters,
+				named,
+				output: this.output,
+				options,
+				hooks: this,
+			});
 		},
 		configResolved: () => this.signals.remember(),
 	};
@@ -216,7 +237,8 @@ class CommandRun implements RunHooks {
 			defaultTimeout: config.timeout,
 			failOnWarnings: flags.failOnWarnings === true || config.failOnWarnings === true,
 			printsWarnings: this.named.some(isTerminalName),
-			lateErrorsFile: vitest.config.watch ? undefined : this.lateErrorsFile,
+			keptLog: this.keptLog,
+			printsKeptErrors: vitest.config.watch,
 		};
 		for (const project of vitest.projects) {
 			// Neither the user of the command nor vitest.config.ts has decided it
@@ -240,7 +262,7 @@ class CommandRun implements RunHooks {
 	}
 
 	onFileQueued(): void {
-		this.signals.repeat();
+		this.signals.filesQueued();
 	}
 
 	afterTests(modules: readonly TestModule[]): void {
@@ -249,25 +271,58 @@ class CommandRun implements RunHooks {
 		this.hasRunTests = modules.some((module) =>
 			[...module.children.allTests()].some((test) => ["passed", "failed"].includes(test.result().state))
 		);
+		if (this.vitest && !this.vitest.config.watch) this.watchKept(this.vitest);
+	}
+
+	/** From the end of the tests to the end of the command */
+	private async watchKept(vitest: Vitest): Promise<void> {
+		for (;;) {
+			await delay(200, undefined, { ref: false });
+			const { running } = readKeptState(this.keptLog);
+			if (running.length === 0) return;
+			if (running.every(({ pid }) => isAlive(pid))) continue;
+			this.showLoss(vitest);
+			// The teardown of globalSetup may run
+			await delay(vitest.config.teardownTimeout, undefined, { ref: false });
+			return this.giveUp();
+		}
+	}
+
+	/** @returns Whether components have not stopped */
+	private showLoss({ logger }: Vitest): boolean {
+		const { running } = readKeptState(this.keptLog);
+		if (running.length === 0) return false;
+		if (!this.isLossShown) {
+			const names = running.flatMap(({ components }) => components).join(", ");
+			logger.error(
+				`Not stopped, because the process with the tests ended or did not answer any more: ${names}.\n` +
+					'  They have lifetime "run" and stop after the last file. A port, a container or data may be left.'
+			);
+		}
+		this.isLossShown = true;
+		return true;
 	}
 
 	/** After all processes with tests have ended */
 	finish(vitest: Vitest): { exitCode: number; problem?: string } {
 		const { config, logger, state } = vitest;
-		const lateTexts = readLines(this.lateErrorsFile);
+		// One of them may have come to Vitest too
+		const known = state.getUnhandledErrors().map((error) => (isObject(error) ? String(error.message ?? "") : ""));
+		const lateTexts = readKeptState(this.keptLog).errors.filter(
+			(text) => !known.some((one) => one && text.includes(one))
+		);
 		for (const text of lateTexts) logger.error(text);
+		const isLost = this.showLoss(vitest);
 		const unhandled = config.dangerouslyIgnoreUnhandledErrors ? [] : state.getUnhandledErrors().slice(this.shownErrors);
 		for (const error of unhandled) logger.printError(error, { fullStack: true, type: "Unhandled Error" });
 		if (this.signals.exitCode !== undefined) return { exitCode: this.signals.exitCode };
 
-		const isFailed = lateTexts.length + unhandled.length > 0;
+		const isFailed = isLost || lateTexts.length + unhandled.length > 0;
 		const exitCode = Number(process.exitCode ?? 0) || Number(isFailed);
-		const { testNamePattern: pattern, passWithNoTests } = config;
-		const mustRun = pattern && !passWithNoTests && !config.watch;
-		if (exitCode !== 0 || this.hasRunTests || !mustRun) return { exitCode };
+		if (exitCode !== 0 || this.hasRunTests || config.passWithNoTests || config.watch) return { exitCode };
 		const problem =
-			`No test matches -t "${this.options.testNamePattern ?? pattern}". ` +
-			'Fix: names are joined with " > ", as in the output. --pass-with-no-tests accepts an empty run.';
+			"No test has run: all of them are skipped, or a filter leaves them out.\n" +
+			'  Fix: check the filter. -t "Users > Get user" is a name as in the output. --pass-with-no-tests accepts this run.';
 		return { exitCode: 1, problem };
 	}
 
@@ -294,8 +349,10 @@ function projectName({ test }: Record<string, unknown>, index: number): string {
 	return String((isObject(name) ? name.label : name) ?? index);
 }
 
-function readLines(file: string): string[] {
-	if (!existsSync(file)) return [];
-	const lines = readFileSync(file, "utf8").trim().split("\n");
-	return lines.map((line) => String(JSON.parse(line)));
+function isAlive(pid: number): boolean {
+	try {
+		return process.kill(pid, 0);
+	} catch {
+		return false;
+	}
 }

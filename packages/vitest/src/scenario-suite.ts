@@ -8,7 +8,7 @@ import { inOwnWords } from "./checks";
 import { vitestError } from "./errors";
 import { failureOf, setFrames } from "./failure";
 import type { Flow, Member } from "./flow";
-import { beforeTests, checkKept, throwAll } from "./kept";
+import { beforeTests, checkKept, stopKeptOfRun, throwAll } from "./kept";
 import { type ErrorMessage, errorMessage, hiddenWarnings, plainCopy } from "./messages";
 import { cancelOnSignal, ignoreSignals } from "./stop-signals";
 import { type ScenarioStart, type TryContext, TryReport } from "./try-report";
@@ -77,7 +77,7 @@ export class ScenarioSuite {
 		}
 		homes.set(keyOf(this.home), scenario.name);
 		this.meta.testurio = { scenario: scenario.name };
-		ignoreSignals();
+		ignoreSignals(stopKeptOfRun);
 		beforeTests(() => this.start());
 		afterAll(() => this.stop(), 0);
 	}

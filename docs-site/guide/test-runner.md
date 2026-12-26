@@ -69,7 +69,7 @@ npx testurio run -- --pool threads      # other options of Vitest
 - Test files run one after another, so all of them can use the same ports. `--parallel` runs them at the same time.
 - Components with `lifetime: 'run'` need [no settings](/guide/kept-components#testurio-run).
 - Steps of failed tests and warnings are printed without a reporter in `vitest.config.ts`.
-- A filter that matches no test is an error.
+- A run in which no test runs is an error, for example because of a typo in `-t`.
 
 There are two config files. `testurio.config.ts` is for this command only, `vitest.config.ts` also for editors and `vitest`:
 
@@ -168,7 +168,7 @@ A retry of Vitest runs only the test case again. The components, `init` and `sto
 
 ## Reports
 
-`testurio run` has this reporter already, and its `reporters` are in `testurio.config.ts`. For `vitest` add it yourself.
+`testurio run` has this reporter already, and its `reporters` are in `testurio.config.ts`. For `vitest` add it yourself. `testurio run` then uses it too, with its options, also when it is a class of your own that extends `TesturioReporter`. So name each reporter, such as Allure, in one of the two files: the same one in both is an error.
 
 `TesturioReporter` prints the lines of Vitest with the steps of failed tests and all [warnings](/guide/errors-and-warnings#warnings), and gives [reporters](/guide/reporting) such as Allure the results of all files:
 
@@ -244,11 +244,15 @@ Time limits are off while a debugger is attached. What has no button is listed i
 
 | Command | What is cleaned up |
 |---|---|
-| `testurio run`, then Ctrl+C or SIGTERM | Everything. The command ends when the cleanup is done or its [limits](/guide/test-lifecycle#time-limits) are over |
+| `testurio run`, then Ctrl+C or SIGTERM | Everything. The command ends when the cleanup is done or its limits are over |
 | `testurio run`, then Ctrl+C twice | As `vitest run` |
 | `vitest run`, then Ctrl+C | Processes and ports. `after()`, `stop` and the end of kept components do not run, so test data stay behind |
 | `vitest` (watch mode), then Ctrl+C | Everything |
 | A failure, a time limit or `--bail` | Everything |
+
+The running step ends at once. Each other part has at most `stopTimeout` from then on, 5 s by default, or `timeout` if it is shorter: a start with its `init`, `after()`, `stop` and the stop of a component. Only `stopTimeout: 0` without `timeout`, or code that blocks its process, can take longer: press Ctrl+C again.
+
+Ordinary tests of Vitest end without their `afterAll()`, and so do test files that call `scenario.run()` themselves.
 
 If old data can break the next run, remove them in `init`.
 

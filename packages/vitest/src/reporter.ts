@@ -38,7 +38,7 @@ import {
 import { Bridge, homeOf, sentResult } from "./bridge";
 import { hiddenWarnings } from "./messages";
 import { oneProcessProject } from "./processes";
-import { reporterOptions } from "./reporter-options";
+import { reporterStates } from "./reporter-options";
 import { checkVersion } from "./version";
 
 export interface TesturioReporterOptions {
@@ -66,8 +66,8 @@ type SummaryArguments = Parameters<VerboseReporter["reportTestSummary"]>;
 
 export class TesturioReporter extends VerboseReporter {
 	/** With what the messages of all steps contain */
-	private readonly showsAll: boolean;
-	private readonly reporters: readonly TestReporter[];
+	private showsAll = false;
+	private reporters: readonly TestReporter[] = [];
 	private bridge = new Bridge([]);
 	/** For the summary: each text of a test counts once */
 	private warningCount = 0;
@@ -76,14 +76,16 @@ export class TesturioReporter extends VerboseReporter {
 		checkVersion(version);
 		checkOptions("TesturioReporter", options, OPTION_RULES);
 		super();
-		reporterOptions.set(this, options);
-		this.showsAll = options.verbose === true;
-		this.reporters = [...(options.reporters ?? [])];
+		reporterStates.set(this, { options: { ...options, reporters: [...(options.reporters ?? [])] } });
 	}
 
 	/** Vitest waits for it before it starts the tests */
 	override async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
+		const state = reporterStates.get(this);
+		await state?.beforeTests?.(specifications);
 		super.onTestRunStart(specifications);
+		this.showsAll = state?.options.verbose === true;
+		this.reporters = state?.options.reporters ?? [];
 		this.bridge = new Bridge(this.reporters, this.hasBlob());
 		this.warningCount = 0;
 		const payloads = this.showsAll || this.reporters.some(({ needsPayloads }) => needsPayloads);

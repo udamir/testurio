@@ -132,7 +132,7 @@ Without the reporter only the first process that Vitest starts may use the compo
 
 The files share module state, module mocks, globals and fake timers. Put tests that need isolation into a [project](https://vitest.dev/guide/projects) of their own.
 
-When a `'file'` component does not stop, its file fails. When a `'run'` component does not stop, the reason is written to stderr. The exit code of `vitest` stays as it is, that of `testurio run` is `1`.
+When a `'file'` component does not stop, its file fails. When a `'run'` component does not stop, the reason is written to stderr. The exit code of `vitest` stays as it is, that of `testurio run` is `1`, also when the process ends before the component has stopped.
 
 ## What Is Kept
 

@@ -2,8 +2,6 @@
  * `testurio run`. Everything about Vitest is in `@testurio/vitest/run`, which is loaded only for this command.
  */
 
-import { existsSync } from "node:fs";
-import path from "node:path";
 import { Command } from "commander";
 import { loadRunConfig } from "../config/loader.js";
 import type { RunConfig, RunFlagValues } from "../config/run-schema.js";
@@ -22,8 +20,8 @@ export class RunCommand extends Command {
 	/** What stands behind `--`. commander puts it to the files. */
 	private vitestArguments: string[] = [];
 
-	/** @param execute - Prints an error of the function and sets the exit code */
-	constructor(parent: Command, execute: (run: () => Promise<void>) => Promise<void>) {
+	/** @param execute - Prints an error of the function, sets the exit code and ends the process if it has to */
+	constructor(parent: Command, execute: (run: () => Promise<{ mustExit: boolean }>) => Promise<void>) {
 		super("run");
 		this.copyInheritedSettings(parent).configureOutput({
 			outputError: (text, write) => {
@@ -46,7 +44,7 @@ export class RunCommand extends Command {
 			.option("--watch", "Run again when a file changes")
 			.option("--coverage", "Collect coverage")
 			.option("--reporter <name>", "Further reporters of Vitest: junit, json, html, blob, github-actions", collect)
-			.option("--output-file <path>", "File for the reporter")
+			.option("--output-file <path>", "File for junit, json or blob")
 			.option("--fail-on-warnings", "Warnings fail the test")
 			.option("--pass-with-no-tests", "No test is not an error")
 			.option("--verbose", "Print the steps of all tests and the contents of messages")
@@ -65,7 +63,11 @@ export class RunCommand extends Command {
 	}
 }
 
-async function run(files: string[], options: RunCommandOptions, vitestArguments: string[]): Promise<void> {
+async function run(
+	files: string[],
+	options: RunCommandOptions,
+	vitestArguments: string[]
+): Promise<{ mustExit: boolean }> {
 	const { config: configPath, envFile = [], ...values } = options;
 	readEnvFiles(envFile);
 	const config: RunConfig = (await loadRunConfig(configPath)) ?? {};
@@ -73,7 +75,9 @@ async function run(files: string[], options: RunCommandOptions, vitestArguments:
 	const flags = checkFlags(values, config);
 	const { runTests } = await loadRunner();
 	try {
-		process.exitCode = await runTests({ files, flags, config, vitestArguments });
+		const { exitCode, mustExit } = await runTests({ files, flags, config, vitestArguments });
+		process.exitCode = exitCode;
+		return { mustExit };
 	} catch (error) {
 		throw runError(withPlaces(error), error);
 	}
@@ -89,11 +93,8 @@ function withPlaces(error: unknown): string {
 	return [errorText(error), ...places].join("\n");
 }
 
-/** A variable that is set already stays. Of several files the last one wins. */
+/** A variable that is set already stays. Of several files the last one wins. Node itself refuses a missing file. */
 function readEnvFiles(files: readonly string[]): void {
-	for (const file of files) {
-		if (!existsSync(file)) throw runError(`--env-file: ${path.resolve(file)} does not exist.`);
-	}
 	for (const file of files.toReversed()) process.loadEnvFile(file);
 }
 

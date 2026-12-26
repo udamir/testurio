@@ -2,7 +2,6 @@
  * The reporters of `testurio run`: ours in the place of those that write to the terminal, beside all others of the user.
  */
 
-import { isObject } from "testurio/internal";
 import {
 	type Reporter,
 	ReportersMap,
@@ -17,7 +16,8 @@ import { Bridge } from "./bridge";
 import { hiddenWarnings } from "./messages";
 import { oneProcessProject } from "./processes";
 import { TesturioReporter, type TesturioReporterOptions } from "./reporter";
-import { reporterOptions } from "./reporter-options";
+import { reporterStates } from "./reporter-options";
+import { RunError } from "./run-error";
 
 type Entry = Extract<NonNullable<TestUserConfig["reporters"]>, readonly unknown[]>[number];
 
@@ -37,32 +37,88 @@ export interface RunHooks {
 	afterTests(modules: readonly TestModule[]): void;
 }
 
+/** The reporter of --output-file, and its path */
+export interface OutputFile {
+	name: string;
+	path: string;
+}
+
 export interface ReporterChoice {
 	/** Those of the user in vitest.config.ts, or the defaults of Vitest */
 	configured: readonly Entry[];
 	/** Names of the flag */
 	named: readonly string[];
-	/** Path of --output-file, and the named reporter that it is for */
-	outputFile?: { name: string; path: string };
+	/** --output-file */
+	output?: OutputFile;
 	/** Of the command. The options of a TesturioReporter in vitest.config.ts are added */
 	options: TesturioReporterOptions;
 	hooks: RunHooks;
 }
 
-export function chooseReporters({ configured, named, outputFile, options, hooks }: ReporterChoice): Entry[] {
-	const others = configured.filter((entry) => !isTerminal(entry) && !ownOptions(entry));
-	const own = configured.map(ownOptions).filter((one) => one !== undefined);
-	const joined: TesturioReporterOptions = {
-		verbose: [options, ...own].some(({ verbose }) => verbose === true),
-		reporters: [...new Set([options, ...own].flatMap(({ reporters = [] }) => reporters))],
-	};
-	const ours = named.some(isTerminalName) ? new SilentReporter(joined, hooks) : new CommandReporter(joined, hooks);
-	const added = named.map((name): Entry => {
+export function chooseReporters(choice: ReporterChoice): Entry[] {
+	const { configured, named, output, options, hooks } = choice;
+	const others = configured.filter((entry) => !isTerminal(entry) && !ownReporter(entry));
+	const own = configured.map(ownReporter).filter((one) => one !== undefined);
+	const extended = extendedReporter(own, named);
+	const joined = joinOptions(
+		options,
+		own.map((reporter) => reporterStates.get(reporter)?.options ?? {})
+	);
+	const configuredOptions = (name: string) => others.map(splitEntry).find((entry) => entry.name === name)?.options;
+	const rest = [
+		...others.filter((entry) => !named.includes(splitEntry(entry).name ?? "")),
 		// The options that the config has for a reporter stay
-		const { options = {} } = others.map(splitEntry).find((entry) => entry.name === name) ?? {};
-		return [name, outputFile?.name === name ? { ...options, outputFile: outputFile.path } : options];
-	});
-	return [ours, ...others.filter((entry) => !named.includes(splitEntry(entry).name ?? "")), ...added];
+		...named.map((name): Entry => {
+			const file = name === output?.name ? { outputFile: output.path } : {};
+			return [name, { ...configuredOptions(name), ...file }];
+		}),
+	];
+	const beforeTests = (specifications: readonly TestSpecification[]) => hooks.beforeTests(specifications);
+	if (!extended && named.some(isTerminalName)) {
+		return [new HookReporter(hooks), new SilentReporter(joined, beforeTests), ...rest];
+	}
+	const reporter = extended ?? new TesturioReporter(joined);
+	reporterStates.set(reporter, { options: joined, beforeTests });
+	return [new HookReporter(hooks), reporter, ...rest];
+}
+
+/** That of a class of the user that extends TesturioReporter. It prints, so that no other may do it */
+function extendedReporter(own: readonly TesturioReporter[], named: readonly string[]): TesturioReporter | undefined {
+	const [reporter, second] = own.filter((one) => one.constructor !== TesturioReporter);
+	if (!reporter) return undefined;
+	const { name } = reporter.constructor;
+	if (second) {
+		throw new RunError(
+			`vitest.config.ts has two reporters that extend TesturioReporter, ${name} and ${second.constructor.name}, ` +
+				"and both would print the results. Fix: keep one of them."
+		);
+	}
+	const terminal = named.find(isTerminalName);
+	if (terminal === undefined) return reporter;
+	throw new RunError(
+		`--reporter ${terminal}: vitest.config.ts has the reporter ${name}, which extends TesturioReporter, ` +
+			`and both would print the results. Fix: remove the flag, or remove ${name}.`
+	);
+}
+
+function joinOptions(
+	command: TesturioReporterOptions,
+	own: readonly TesturioReporterOptions[]
+): TesturioReporterOptions {
+	const { reporters = [] } = command;
+	const others = own.flatMap((options) => options.reporters ?? []);
+	const twice = reporters.find((one) => !others.includes(one) && others.some(({ name }) => name === one.name));
+	if (twice) {
+		throw new RunError(
+			`The reporter "${twice.name}" is in run.reporters of testurio.config.ts and in TesturioReporter of ` +
+				"vitest.config.ts, so each test would be reported twice.\n" +
+				"  Fix: remove it from testurio.config.ts. testurio run uses the one of vitest.config.ts too."
+		);
+	}
+	return {
+		verbose: [command, ...own].some(({ verbose }) => verbose === true),
+		reporters: [...new Set([...reporters, ...others])],
+	};
 }
 
 export function isTerminalName(name: string): boolean {
@@ -82,45 +138,26 @@ function isTerminal(entry: Entry): boolean {
 }
 
 /** undefined: it is not the reporter of testurio */
-function ownOptions(entry: Entry): TesturioReporterOptions | undefined {
+function ownReporter(entry: Entry): TesturioReporter | undefined {
 	const { name, options } = splitEntry(entry);
-	if (name === undefined) return isObject(entry) ? reporterOptions.get(entry) : undefined;
+	if (name === undefined) return entry instanceof TesturioReporter ? entry : undefined;
 	// Checks the options, as Vitest does when it creates it
-	return name === OWN_NAME ? reporterOptions.get(new TesturioReporter(options)) : undefined;
+	return name === OWN_NAME ? new TesturioReporter(options) : undefined;
 }
 
-type ReporterArguments<Name extends keyof TesturioReporter> = TesturioReporter[Name] extends (
-	...args: infer Args
-) => unknown
-	? Args
-	: never;
+class HookReporter implements Reporter {
+	constructor(private readonly hooks: RunHooks) {}
 
-class CommandReporter extends TesturioReporter {
-	constructor(
-		options: TesturioReporterOptions,
-		private readonly hooks: RunHooks
-	) {
-		super(options);
-	}
-
-	override onInit(vitest: Vitest): void {
-		super.onInit(vitest);
+	onInit(vitest: Vitest): void {
 		this.hooks.onInit(vitest);
 	}
 
-	override async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
-		await this.hooks.beforeTests(specifications);
-		await super.onTestRunStart(specifications);
-	}
-
-	override onTestModuleQueued(module: TestModule): void {
-		super.onTestModuleQueued(module);
+	onTestModuleQueued(): void {
 		this.hooks.onFileQueued();
 	}
 
-	override async onTestRunEnd(...run: ReporterArguments<"onTestRunEnd">): Promise<void> {
-		await super.onTestRunEnd(...run);
-		this.hooks.afterTests(run[0]);
+	onTestRunEnd(modules: readonly TestModule[]): void {
+		this.hooks.afterTests(modules);
 	}
 }
 
@@ -131,16 +168,15 @@ class SilentReporter implements Reporter {
 
 	constructor(
 		private readonly options: TesturioReporterOptions,
-		private readonly hooks: RunHooks
+		private readonly beforeTests: RunHooks["beforeTests"]
 	) {}
 
 	onInit(vitest: Vitest): void {
 		this.vitest = vitest;
-		this.hooks.onInit(vitest);
 	}
 
 	async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
-		await this.hooks.beforeTests(specifications);
+		await this.beforeTests(specifications);
 		const { reporters = [] } = this.options;
 		const keepsPayloads = this.vitest?.config.reporters.some((entry) => splitEntry(entry).name === "blob");
 		this.bridge = new Bridge(reporters, keepsPayloads);
@@ -149,10 +185,6 @@ class SilentReporter implements Reporter {
 		for (const project of this.vitest?.projects ?? []) {
 			project.provide("testurio", { oneProcess: project === oneProcess, steps: false, payloads });
 		}
-	}
-
-	onTestModuleQueued(): void {
-		this.hooks.onFileQueued();
 	}
 
 	onTestCaseReady(test: TestCase): void {
@@ -174,6 +206,5 @@ class SilentReporter implements Reporter {
 	async onTestRunEnd(...[modules, , reason]: Parameters<NonNullable<Reporter["onTestRunEnd"]>>): Promise<void> {
 		const warnings = await this.bridge.finish(modules, reason === "interrupted");
 		for (const text of hiddenWarnings(warnings, undefined)) console.warn(text);
-		this.hooks.afterTests(modules);
 	}
 }

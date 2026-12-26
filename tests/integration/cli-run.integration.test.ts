@@ -53,6 +53,8 @@ describe("Options", { timeout: 90_000 }, () => {
 	it("T-63: a line of a file", async () => {
 		const result = await run(["basic.test.ts:12"]);
 		expect(result.named("passed")).toEqual(["At the top"]);
+		const inFolder = await run(["kept/file-level.test.ts:6"]);
+		expect(inFolder.named("passed")).toEqual(["proxy"]);
 	});
 
 	it("T-63: -t, --retry and --bail", async () => {
@@ -84,6 +86,8 @@ describe("Options", { timeout: 90_000 }, () => {
 		const early = await command(["basic", "--pool", "threads"]);
 		expect(early.exitCode).toBe(1);
 		expect(early.output).toMatch(/unknown option '--pool'\n.*testurio run -- --pool threads/);
+		const noValue = await command(["basic", "--timeout"]);
+		expect(noValue.output).toBe("error: option '--timeout <ms>' argument missing\n");
 		const nobody = await command(["basic", "--", "--project", "nobody"]);
 		expect(nobody.output).toMatch(/^error \[CLI_RUN\]: No projects matched the filter "nobody"/);
 	});
@@ -161,6 +165,32 @@ describe("Packages that are not installed", { timeout: 60_000 }, () => {
 	});
 });
 
+/** A vitest.config.ts in this folder, which changes `base`. As in a project with one installed Vitest */
+function projectConfig(folder: string, changes: string): string {
+	const packages = path.join(FIXTURES, "../../../packages");
+	mkdirSync(path.join(folder, "node_modules/@testurio"), { recursive: true });
+	for (const [name, target] of [
+		["vitest", "vitest/node_modules/vitest"],
+		["@testurio/vitest", "vitest"],
+		["@testurio/reporter-allure", "reporter-allure"],
+	]) {
+		symlinkSync(path.join(packages, target), path.join(folder, "node_modules", name), "junction");
+	}
+	const file = path.join(folder, "vitest.config.ts");
+	const text = `import { appendFileSync } from "node:fs";
+import { DefaultReporter } from "vitest/node";
+import { AllureReporter } from "@testurio/reporter-allure";
+import { TesturioReporter } from "@testurio/vitest/reporter";
+import base from ${JSON.stringify(path.join(FIXTURES, "vitest.config.ts"))};
+const record = (event) =>
+	appendFileSync(process.env.RECORD, JSON.stringify({ event, pid: process.pid }) + "\\n");
+${changes}
+export default base;
+`;
+	writeFileSync(file, text);
+	return file;
+}
+
 describe("Reporters", { timeout: 90_000 }, () => {
 	const recordingConfig = () =>
 		configFile(
@@ -197,34 +227,15 @@ const record = (event: string) =>
 
 	it("T-65: one output on the terminal, and all files", async () => {
 		const folder = newFolder();
-		const vitestConfig = path.join(folder, "vitest.config.ts");
-		const base = JSON.stringify(path.join(FIXTURES, "vitest.config.ts"));
-		// As in a project with one installed Vitest
-		const packages = path.join(FIXTURES, "../../../packages");
-		mkdirSync(path.join(folder, "node_modules/@testurio"), { recursive: true });
-		for (const [name, target] of [
-			["vitest", "vitest/node_modules/vitest"],
-			["@testurio/vitest", "vitest"],
-		]) {
-			symlinkSync(path.join(packages, target), path.join(folder, "node_modules", name), "junction");
-		}
-		writeFileSync(
-			vitestConfig,
-			`import { appendFileSync } from "node:fs";
-import { DefaultReporter } from "vitest/node";
-import { TesturioReporter } from "@testurio/vitest/reporter";
-import base from ${base};
-const record = (event) =>
-	appendFileSync(process.env.RECORD, JSON.stringify({ event: "vitest " + event, pid: process.pid }) + "\\n");
-base.test.reporters = [
+		const vitestConfig = projectConfig(
+			folder,
+			`base.test.reporters = [
 	"verbose",
 	new DefaultReporter(),
-	new TesturioReporter({ verbose: true, reporters: [{ name: "a", onTestCaseComplete: ({ name }) => record(name) }] }),
+	new TesturioReporter({ verbose: true, reporters: [{ name: "a", onTestCaseComplete: ({ name }) => record("vitest " + name) }] }),
 	["junit", { outputFile: ${JSON.stringify(path.join(folder, "junit.xml"))} }],
-	{ onTestRunEnd: () => record("end") },
-];
-export default base;
-`
+	{ onTestRunEnd: () => record("vitest end") },
+];`
 		);
 		const args = [
 			"basic",
@@ -257,9 +268,100 @@ export default base;
 		const result = await command(["basic", "--reporter", "junit", "--output-file", file]);
 		expect(result.exitCode).toBe(0);
 		expect(readFileSync(file, "utf8")).toContain("<testsuites");
-		const two = await command(["basic", "--reporter", "junit", "--reporter", "json", "--output-file", file]);
-		expect(two.exitCode).toBe(1);
-		expect(two.output).toContain("--output-file: 2 reporters cannot write the same file. Fix: -- --outputFile.junit=");
+	});
+
+	it("T-65: --output-file beside a reporter without a file, and in the place of the file in vitest.config.ts", async () => {
+		const [folder, file] = [newFolder(), path.join(newFolder(), "junit.xml")];
+		const config = projectConfig(folder, `base.test.reporters = [["junit", { outputFile: "${folder}/never.xml" }]];`);
+		const names = ["--reporter", "github-actions", "--reporter", "junit"];
+		const result = await command(["basic", ...names, "--output-file", file, "--", "--config", config]);
+		expect(result.exitCode, result.output).toBe(0);
+		expect(readFileSync(file, "utf8")).toMatch(/^<\?xml .*\n<testsuites/);
+		expect(existsSync(path.join(folder, "never.xml"))).toBe(false);
+	});
+
+	it.each([
+		["html", ["--reporter", "html"]],
+		["two of them", ["--reporter", "junit", "--reporter", "json"]],
+		["none", []],
+	])("T-65: --output-file needs one reporter that writes a file: %s", async (_, flags) => {
+		const [file, other] = [1, 2].map((name) => path.join(newFolder(), `${name}`));
+		const refused = await command(["basic", ...flags, "--output-file", file]);
+		expect(refused.exitCode).toBe(1);
+		const [, fix = ""] =
+			/^error \[CLI_RUN\]: --output-file: needs one --reporter of junit, json or blob\. For several: -- (.*)/.exec(
+				refused.output
+			) ?? [];
+		if (flags.length < 4) return expect(fix).not.toBe("");
+		const files = [file, other];
+		const options = fix.split(" ").map((option, index) => option.replace("<path>", files[index]));
+		expect((await command(["basic", ...flags, "--", ...options])).exitCode).toBe(0);
+		expect(readFileSync(file, "utf8")).toMatch(/^<\?xml/);
+		expect(JSON.parse(readFileSync(other, "utf8")).success).toBe(true);
+	});
+
+	const EXTENDED = `class Chat extends TesturioReporter {
+	async onTestRunEnd(...run) { await super.onTestRunEnd(...run); console.log("Chat: " + run[0].length + " file"); }
+}
+base.test.reporters = [new Chat({ reporters: [{ name: "chat", onTestCaseComplete: ({ name }) => record("chat " + name) }] })];`;
+
+	it("T-65: a class that extends TesturioReporter prints instead of ours, with the options of the command", async () => {
+		const folder = newFolder();
+		const config = ["--", "--config", projectConfig(folder, EXTENDED)];
+		const args = ["basic", "kept/a", "kept/b", "-c", recordingConfig(), "--verbose", ...config];
+		const env = { RECORD: path.join(folder, "events") };
+		const result = await command(args, { env });
+		expect(result.exitCode, result.output).toBe(0);
+		expect(result.output).toContain("Chat: 3 file");
+		expect(result.output.match(/^ +Tests {2}/gm)).toHaveLength(1);
+		expect(result.output.match(/✓ basic\.test\.ts > Users > Get user/g)).toHaveLength(1);
+		expect(result.output).toMatch(/✓ 1 Request work/);
+		const events = readFileSync(env.RECORD, "utf8");
+		for (const event of ["own Get user", "chat Get user", "start run"]) {
+			expect(events.split(`"${event}"`), event).toHaveLength(2);
+		}
+	});
+
+	it.each([
+		["--reporter dot", ["--reporter", "dot"], EXTENDED, /--reporter dot: .*reporter Chat.*Fix: remove the flag/],
+		[
+			"two of them",
+			[],
+			`${EXTENDED}\nbase.test.reporters.push(new (class Mail extends TesturioReporter {})());`,
+			/Chat and Mail.*Fix: keep one of them/,
+		],
+	])("T-65: a class that extends TesturioReporter cannot share the terminal: %s", async (_, flags, changes, text) => {
+		const result = await command(["basic", ...flags, "--", "--config", projectConfig(newFolder(), changes)]);
+		expect(result.exitCode).toBe(1);
+		expect(result.output).toMatch(/^error \[CLI_RUN\]: /);
+		expect(result.output).toMatch(text);
+	});
+
+	it("T-65: one Allure report, or an error when both config files name one", async () => {
+		const folder = newFolder();
+		const results = path.join(folder, "allure");
+		const allure = `new AllureReporter({ resultsDir: ${JSON.stringify(results)} })`;
+		const vitestConfig = projectConfig(
+			folder,
+			`base.test.reporters = [new TesturioReporter({ reporters: [${allure}] })];`
+		);
+		const own = configFile(
+			`{ reporters: [${allure}] }`,
+			`import { AllureReporter } from ${JSON.stringify(packageFile("reporter-allure/dist/index.mjs"))};`
+		);
+		const both = await command(["basic", "-c", own, "--", "--config", vitestConfig]);
+		expect(both.exitCode).toBe(1);
+		expect(both.output).toMatch(
+			/^error \[CLI_RUN\]: The reporter "allure" is in run\.reporters of testurio\.config\.ts and in TesturioReporter of vitest\.config\.ts, .*\n +Fix: remove it from testurio\.config\.ts/
+		);
+		expect(existsSync(results)).toBe(false);
+
+		expect((await command(["basic", "--", "--config", vitestConfig])).exitCode).toBe(0);
+		const names = readdirSync(results)
+			.filter((file) => file.endsWith("-result.json"))
+			.map((file) => JSON.parse(readFileSync(path.join(results, file), "utf8")).name);
+		expect(names.length).toBeGreaterThan(0);
+		expect(new Set(names).size).toBe(names.length);
 	});
 
 	it("T-65: GitHub Actions gets its lines", async () => {
@@ -435,27 +537,23 @@ describe("Files at the same time", { timeout: 90_000 }, () => {
 });
 
 describe("Exit codes", { timeout: 90_000 }, () => {
-	const noMatch =
-		/error \[CLI_RUN\]: No test matches -t "nobody"\. Fix: names are joined with " > ", as in the output\./;
+	const noTest = /error \[CLI_RUN\]: No test has run: .*\n {2}Fix: check the filter\./;
 
 	it.each<[string, string[], number, RegExp?]>([
 		["passed", ["basic"], 0],
 		["failed", ["retry.test.ts"], 1],
-		["all skipped by the user", ["command/skipped"], 0],
+		["one is skipped by the user", ["basic", "command/skipped"], 0],
+		["all are skipped by the user", ["command/skipped"], 1, noTest],
 		["no file", ["nobody"], 1, /No test files found/],
 		["no file is accepted", ["nobody", "--pass-with-no-tests"], 0],
-		["no match", ["basic", "-t", "nobody"], 1, noMatch],
-		["no match behind --", ["basic", "--", "-t", "nobody"], 1, noMatch],
+		["no match", ["basic", "-t", "nobody"], 1, noTest],
+		["no match behind --", ["basic", "--", "-t", "nobody"], 1, noTest],
+		["tags that nobody knows", ["basic", "--", "--tagsFilter", "nobody"], 1, /cannot apply "nobody" tag pattern/],
 		["no match is accepted", ["basic", "-t", "nobody", "--pass-with-no-tests"], 0],
 		["a file that cannot be loaded", ["command/broken"], 1, /This file cannot be loaded/],
 		["an error outside of tests", ["command/outside"], 1, /Nobody has caught this/],
 		["a failed stop", ["stop.test.ts"], 1, /the port stays open/],
-		[
-			"a shard with files that do not match",
-			["basic", "order.test", "--shard", "1/2", "-t", "At the top"],
-			1,
-			/No test matches/,
-		],
+		["a shard with files that do not match", ["basic", "order.test", "--shard", "1/2", "-t", "At the top"], 1, noTest],
 	])("T-69: %s", async (_, args, code, text = /^/) => {
 		const { exitCode, output } = await command(args);
 		expect(exitCode, output).toBe(code);
@@ -463,9 +561,37 @@ describe("Exit codes", { timeout: 90_000 }, () => {
 		if (code === 0) expect(output).not.toContain("error [");
 	});
 
+	it("T-69: a filter that is only behind --", async () => {
+		const config = projectConfig(newFolder(), 'base.test.tags = [{ name: "slow" }];');
+		const filter = ["--", "--tagsFilter", "slow", "--config", config];
+		const { exitCode, output } = await command(["basic", ...filter]);
+		expect(exitCode).toBe(1);
+		expect(output).toMatch(noTest);
+		expect((await command(["basic", "--pass-with-no-tests", ...filter])).exitCode).toBe(0);
+	});
+
 	it("T-69: the command ends, also when the config keeps something running", async () => {
 		const { exitCode } = await command(["basic", "-c", configFile("{}", "setInterval(() => {}, 1000);")]);
 		expect(exitCode).toBe(0);
+	});
+
+	const alive = "setInterval(() => {}, 1000);";
+	it.each<[string, () => string[], RegExp]>([
+		["the section run", () => ["-c", configFile("{ paralel: true }", alive)], /run\.paralel: unknown option/],
+		["a flag", () => ["--timeout", "abc", "-c", configFile("{}", alive)], /--timeout: /],
+		["an option behind --", () => ["-c", configFile("{}", alive), "--", "--pol", "x"], /Unknown option `--pol`/],
+		["the help of Vitest", () => ["-c", configFile("{}", alive), "--", "--help"], /vitest run \[\.\.\.filters\]/],
+		[
+			"vitest.config.ts",
+			() => ["--", "--config", projectConfig(newFolder(), `${alive}\nthrow new Error("my config is broken");`)],
+			/my config is broken/,
+		],
+	])("T-69: the command ends before a run, when the config keeps something running: %s", async (_, args, text) => {
+		const start = Date.now();
+		const { exitCode, output } = await command(["basic", ...args()]);
+		expect(Date.now() - start).toBeLessThan(15_000);
+		expect(output).toMatch(text);
+		expect(exitCode).toBe(text.source.includes("filters") ? 0 : 1);
 	});
 
 	it("T-69: `.only` fails in CI", async () => {
