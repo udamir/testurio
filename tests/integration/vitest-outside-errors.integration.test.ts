@@ -4,7 +4,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readable } from "../helpers/readable";
@@ -192,6 +192,30 @@ describe("Errors outside of the scenarios", { timeout: 120_000 }, () => {
 		expect(outside(merged)).toEqual([
 			[fileOf("load"), "The process of the test file has ended before its tests were over."],
 		]);
+	});
+
+	it("T-156: files that --bail did not start are no errors in the merged run", async () => {
+		const [blobs, bailed] = [newFolder(), newFolder()];
+		const blob = (folder: string, name: string) => ["--reporter=blob", `--outputFile.blob=${path.join(folder, name)}`];
+		const args = ["reports/red-runs", FOLDER, "--bail=1", "--no-file-parallelism"];
+		const run = await runReported([...args, ...blob(bailed, "bail.json")]);
+		cpSync(bailed, blobs, { recursive: true });
+		await runReported([fileOf("load"), ...blob(blobs, "killed.json")], { env: { OUTSIDE: "kill" } });
+
+		const names = (one: ReportedRun) => one.of("onComplete").map(({ name }) => name);
+		expect(names(run)).not.toContain("Loaded");
+		const alone = await runReported([`--merge-reports=${bailed}`]);
+		expect(alone.exitCode).toBe(1);
+		expect(names(alone).sort()).toEqual(names(run).sort());
+
+		// Of the same file one shard did not start it, and in the other its process has ended
+		const ALLURE_DIR = newFolder();
+		const merged = await runReported([`--merge-reports=${blobs}`], { env: { ALLURE_DIR } });
+		const text = "The process of the test file has ended before its tests were over.";
+		expect(names(merged).sort()).toEqual([...names(run), fileOf("load")].sort());
+		expect(outside(merged)).toContainEqual([fileOf("load"), text]);
+		const lost = readAllure(ALLURE_DIR).filter(({ statusDetails }) => statusDetails?.message === text);
+		expect(lost.map(({ fullName, status }) => [fullName, status])).toEqual([[fileOf("load"), "broken"]]);
 	});
 
 	it("T-157: Allure has one broken result for each file, with the same id in every run", async () => {

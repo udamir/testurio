@@ -477,12 +477,15 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 			run.type("\u0003");
 		}
 		await run.end();
-		const text = run.text();
+		// Its line comes at any time, as in the plain view also behind a text without a line end
+		const text = run.text().replace(/ ✓ live\/slow\.test\.ts > Orders > Find an order \d+ms\n/, "");
+		expect(text).not.toContain("Find an order");
 		const [, total] = /^total (\d+)$/m.exec(text) ?? [];
 		expect(Number(total), text).toBeGreaterThan(50);
 		// All of them, in their order, ten in a line
-		expect(text.match(/<\d+>/g)).toEqual(Array.from({ length: Number(total) }, (_, index) => `<${index + 1}>`));
-		expect(text).toContain("<21><22><23><24><25><26><27><28><29><30>\n");
+		const numbers = Array.from({ length: Number(total) }, (_, index) => `<${index + 1}>`);
+		expect(text.match(/<\d+>/g)).toEqual(numbers);
+		for (let from = 0; from < 50; from += 10) expect(text).toContain(`\n${numbers.slice(from, from + 10).join("")}\n`);
 		if (exitCode === 1) expect(text).toContain("the end of the process");
 		expect(text).not.toMatch(RUNNING);
 		expect(run.isCursorVisible).toBe(true);
