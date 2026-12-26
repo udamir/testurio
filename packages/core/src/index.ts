@@ -69,7 +69,7 @@ export {
 } from "./components/async-server/async-server.component";
 export type { AsyncServerHookBuilder } from "./components/async-server/async-server.hook-builder";
 export type { AsyncServerStepBuilder } from "./components/async-server/async-server.step-builder";
-export type { ComponentState } from "./components/base/base.types";
+export type { ComponentState, Lifetime } from "./components/base/base.types";
 export {
 	type ArrayExpectation,
 	type Expectation,
@@ -156,6 +156,7 @@ export type {
 	TestStepStatus,
 	TestSummary,
 } from "./execution/execution.types";
+export { stopKept } from "./execution/kept-components";
 export { TestCase, testCase } from "./execution/test-case";
 export type { TestCaseBuilder } from "./execution/test-case-builder";
 export { scenario, TestScenario, type TestScenarioConfig } from "./execution/test-scenario";

@@ -6,6 +6,7 @@
 
 import { setTimeout } from "node:timers/promises";
 import type { Message, MessageMatcher } from "../../protocols/base";
+import { createDeferred } from "../../utils";
 import type { PayloadMatcher } from "./base.types";
 import type { Step } from "./step.types";
 
@@ -84,6 +85,24 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	await setTimeout(ms, undefined, { signal }).catch((error) => {
 		if (!signal?.aborted) throw error;
 	});
+}
+
+/** The value of `work`, or undefined when the signal comes first. `work` goes on then, but nobody hears of its end. */
+export async function untilAborted<T>(
+	work: Promise<T>,
+	signal: AbortSignal | undefined
+): Promise<{ value: T } | undefined> {
+	const outcome = work.then((value) => ({ value }));
+	if (!signal) return outcome;
+	const aborted = createDeferred<undefined>();
+	const abort = () => aborted.resolve(undefined);
+	if (signal.aborted) abort();
+	signal.addEventListener("abort", abort, { once: true });
+	try {
+		return await Promise.race([outcome, aborted.promise]);
+	} finally {
+		signal.removeEventListener("abort", abort);
+	}
 }
 
 // =============================================================================

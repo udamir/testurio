@@ -3,12 +3,20 @@
  */
 
 import type { Component } from "../components/base/base.types";
-import { formatAddress, isSameAddress, startGroups, stopGroups } from "../components/base/component-roles";
+import {
+	formatAddress,
+	isKept,
+	isSameAddress,
+	lifetimeOf,
+	startGroups,
+	stopGroups,
+} from "../components/base/component-roles";
 import { createError } from "../errors/create-error";
 import { addPlace } from "../errors/place";
 import { TesturioError } from "../errors/testurio-error";
 import { toError } from "../utils";
-import { describeError, plainMessage } from "./test-failure";
+import { keptComponents, startKept, stopOfKept } from "./kept-components";
+import { asReason, describeError, stopError } from "./test-failure";
 import { type Deadline, withLimit } from "./time-limit";
 
 /** Runs that use a component or an adapter, by the object */
@@ -34,10 +42,14 @@ export class ComponentPool {
 	private readonly entries = new Map<Component, Entry>();
 	private readonly resources = new Map<object, Resource>();
 
-	/** @param stopTimeout - Limit for the stop of one component (ms), 0: no limit */
+	/**
+	 * @param stopTimeout - Limit for the stop of one component (ms), 0: no limit
+	 * @param checkKept - Asked before a component with lifetime "run" starts. The error that it returns fails the start.
+	 */
 	constructor(
 		private readonly scenario: string,
-		private readonly stopTimeout: number
+		private readonly stopTimeout: number,
+		private readonly checkKept?: (component: Component) => Error | undefined
 	) {}
 
 	/** Take components for this run, before any of them starts */
@@ -114,12 +126,31 @@ export class ComponentPool {
 	private entry(component: Component): Entry {
 		let entry = this.entries.get(component);
 		if (!entry) {
+			this.checkLifetimes(component);
 			this.use(component, component);
 			for (const object of component.getResources?.() ?? []) this.useResource(component, object);
 			entry = { component, users: 0 };
 			this.entries.set(component, entry);
 		}
 		return entry;
+	}
+
+	/** The first component of an adapter to end would close it for the others */
+	private checkLifetimes(component: Component): void {
+		const objects = component.getResources?.() ?? [];
+		const lifetime = lifetimeOf(component);
+		const other = [...this.entries.keys(), ...keptComponents()].find(
+			(candidate) =>
+				lifetimeOf(candidate) !== lifetime && candidate.getResources?.().some((object) => objects.includes(object))
+		);
+		if (!other) return;
+		throw createError("ERR_INVALID_OPTION", {
+			owner: `${component.kind} "${component.name}"`,
+			path: "lifetime",
+			expected: `"${lifetimeOf(other)}", as ${other.kind} "${other.name}" with the same adapter has it`,
+			received: `"${lifetime}"`,
+			hint: "use the same lifetime for both.",
+		});
 	}
 
 	private useResource(component: Component, object: object): void {
@@ -160,11 +191,14 @@ export class ComponentPool {
 
 	private async startOne(entry: Entry, deadline?: Deadline): Promise<void> {
 		const { component } = entry;
-		entry.work = (async () => {
+		const start = async () => {
+			const refusal = component.lifetime === "run" ? this.checkKept?.(component) : undefined;
+			if (refusal) throw refusal;
 			// Left by an earlier run
 			if (component.getState() === "error") await this.limited(() => component.stop()).catch(() => {});
 			await component.start();
-		})();
+		};
+		entry.work = isKept(component) ? startKept(component, this.stopTimeout, start) : start();
 		try {
 			await (deadline ? deadline.race(() => entry.work) : entry.work);
 		} catch (error) {
@@ -198,9 +232,14 @@ export class ComponentPool {
 
 	private portHint(component: Component): string {
 		const address = component.getAddresses?.().listen;
-		const other = [...this.entries.keys()].find(
-			(candidate) => candidate !== component && isSameAddress(address, candidate.getAddresses?.().listen)
-		);
+		const listensThere = (candidate: Component) =>
+			candidate !== component && isSameAddress(address, candidate.getAddresses?.().listen);
+		const kept = keptComponents().find((candidate) => listensThere(candidate) && !this.entries.has(candidate));
+		if (kept) {
+			const { kind, name, lifetime } = kept;
+			return `${kind} "${name}" with lifetime "${lifetime}" still listens there. Define it once, in a file that all test files import.`;
+		}
+		const other = [...this.entries.keys()].find(listensThere);
 		return other
 			? `${other.kind} "${other.name}" of this scenario listens there, give each its own port.`
 			: "stop the process that uses the port, or listen on port 0 to get a free one.";
@@ -224,6 +263,8 @@ export class ComponentPool {
 		}
 		try {
 			await this.limited(async () => {
+				const isRunning = isKept(component) && (await this.release(component, work));
+				if (isRunning) return;
 				await work.catch(() => {});
 				await component.stop();
 			});
@@ -232,6 +273,15 @@ export class ComponentPool {
 			return startFailed ? undefined : stopError(component, error);
 		}
 		return undefined;
+	}
+
+	/** A kept component runs on, without anything of this scenario. Returns whether it runs. */
+	private async release(component: Component, work: Promise<void>): Promise<boolean> {
+		await component.clearHooks();
+		component.clearUnhandledErrors?.();
+		await work.catch(() => {});
+		await stopOfKept(component);
+		return component.isStarted();
 	}
 
 	/** Unless another run shares the adapter */
@@ -261,18 +311,6 @@ export interface ComponentLease {
 	start(components: Iterable<Component>): Promise<void>;
 	/** Stops what no other test case uses */
 	end(): Promise<Error[]>;
-}
-
-function stopError(component: Component, cause: unknown): Error {
-	const { error } = describeError(cause);
-	if (error instanceof TesturioError && error.code === "ERR_COMPONENT_STOP") return error;
-	const details = { component: component.name, componentType: component.kind, reason: asReason(error) };
-	return createError("ERR_COMPONENT_STOP", details, { cause });
-}
-
-/** The text ends with a full stop already */
-function asReason(error: Error): string {
-	return plainMessage(error).replace(/\.$/, "");
 }
 
 function isAdapter(object: object): boolean {

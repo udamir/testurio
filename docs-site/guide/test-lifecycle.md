@@ -54,6 +54,8 @@ The order in `components` does not matter for servers and clients: mock servers 
 
 A component that is not in the list can be passed to `test.use()` as well. It starts for this test case and stops after it.
 
+With the option `lifetime` a component [keeps running](/guide/kept-components) for the following scenarios.
+
 If a component does not start, no test case runs. Each of them ends as `broken` with `ERR_COMPONENT_START`.
 
 ## Init and Stop

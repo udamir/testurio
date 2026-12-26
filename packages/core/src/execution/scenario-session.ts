@@ -2,6 +2,7 @@
  * A scenario that a runner drives with its own loop: start once, run test cases, stop once.
  */
 
+import type { Component } from "../components/base/base.types";
 import { createError } from "../errors/create-error";
 import type { TestCaseResult, TestResult } from "./execution.types";
 import type { ScenarioRun, SessionRunOptions } from "./scenario-run";
@@ -31,6 +32,8 @@ export interface SessionOptions {
 	defaultTimeout?: number;
 	/** true switches it on, whatever the scenario says */
 	failOnWarnings?: boolean;
+	/** Called before a component with lifetime "run" starts, not when it runs already. The returned error fails the start */
+	checkKept?: (component: Component) => Error | undefined;
 }
 
 /** @param release - Called once, when the scenario may run again */

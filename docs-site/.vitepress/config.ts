@@ -48,6 +48,7 @@ export default defineConfig({
             { text: 'Proxy Mode', link: '/guide/proxy-mode' },
             { text: 'Schema Validation', link: '/guide/schema-validation' },
             { text: 'Test Lifecycle', link: '/guide/test-lifecycle' },
+            { text: 'Keep Components Running', link: '/guide/kept-components' },
             { text: 'CLI', link: '/guide/cli' },
             { text: 'Reporting', link: '/guide/reporting' },
             { text: 'Kafka Broker for Tests', link: '/guides/kafka-test-broker' },

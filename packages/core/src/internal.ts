@@ -22,7 +22,7 @@ export type {
 } from "./components/base/base.types";
 export { createMessageMatcher, sleep, stampMetadata, withDesc } from "./components/base/base.utils";
 export { checkBooleanOrObject } from "./components/base/component-options";
-export { formatAddress } from "./components/base/component-roles";
+export { formatAddress, isKept } from "./components/base/component-roles";
 export { connectFailure } from "./components/base/connection-traffic";
 export type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./components/base/dispatch.types";
 export { type SafeStringifyOpts, safeStringify } from "./components/base/expect/safe-stringify";

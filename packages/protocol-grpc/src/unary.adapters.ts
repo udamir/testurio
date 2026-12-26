@@ -154,14 +154,24 @@ interface Received {
  * Client-side adapter for gRPC unary request/response calls.
  */
 export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
-	private readonly calls = new Set<grpc.ClientUnaryCall>();
+	/** Every client with its open calls. An earlier one stays until its last call has ended. */
+	private readonly clients = new Map<grpc.Client, Set<grpc.ClientUnaryCall>>();
+	private current: grpc.Client;
 	private isClosed = false;
 
 	private constructor(
-		private readonly client: grpc.Client,
+		private readonly connect: () => grpc.Client,
 		private readonly address: string,
 		private readonly options: GrpcUnaryClientOptions
-	) {}
+	) {
+		this.current = this.open();
+	}
+
+	private open(): grpc.Client {
+		const client = this.connect();
+		this.clients.set(client, new Set());
+		return client;
+	}
 
 	/**
 	 * Create gRPC unary client adapter. It connects with the first request.
@@ -171,9 +181,34 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 		options: GrpcUnaryClientOptions
 	): Promise<GrpcUnaryClientAdapter> {
 		const address = formatAddress(targetAddress) ?? "";
-		const channelOptions = { ...targetNameOptions(tls), ...options.channelOptions };
-		const client = new grpc.Client(address, createClientCredentials(tls), channelOptions);
-		return new GrpcUnaryClientAdapter(client, address, options);
+		const channelOptions = {
+			// Clients with one pool also share the pause after a failed connection
+			"grpc.use_local_subchannel_pool": 1,
+			...targetNameOptions(tls),
+			...options.channelOptions,
+		};
+		const credentials = createClientCredentials(tls);
+		const connect = () => new grpc.Client(address, credentials, channelOptions);
+		return new GrpcUnaryClientAdapter(connect, address, options);
+	}
+
+	/**
+	 * After a failed connection a channel pauses for up to two minutes and refuses every call meanwhile, also when
+	 * the backend is there again. A new client connects at once.
+	 */
+	private usableClient(): grpc.Client {
+		const old = this.current;
+		const state = old.getChannel().getConnectivityState(false);
+		if (this.isClosed || state !== grpc.connectivityState.TRANSIENT_FAILURE) return old;
+		this.current = this.open();
+		this.closeUnused(old);
+		return this.current;
+	}
+
+	private closeUnused(client: grpc.Client): void {
+		if (client === this.current || this.clients.get(client)?.size !== 0) return;
+		this.clients.delete(client);
+		client.close();
 	}
 
 	/** Every status is an answer; only OK is `ok: true` */
@@ -217,7 +252,8 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 			let headers: grpc.Metadata | undefined;
 			let failure: grpc.ServiceError | null = null;
 			let message: unknown;
-			const call = this.client.makeUnaryRequest(
+			const client = this.usableClient();
+			const call = client.makeUnaryRequest(
 				path,
 				requestSerialize,
 				responseDeserialize,
@@ -230,14 +266,15 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 				}
 			);
 			const cancel = () => call.cancel();
-			this.calls.add(call);
+			this.clients.get(client)?.add(call);
 			signal?.addEventListener("abort", cancel, { once: true });
 			call.on("metadata", (received) => {
 				headers = received;
 			});
 			// Follows the callback, and has the trailers also for OK
 			call.on("status", (status) => {
-				this.calls.delete(call);
+				this.clients.get(client)?.delete(call);
+				this.closeUnused(client);
 				signal?.removeEventListener("abort", cancel);
 				const { code, details } = failure ?? status;
 				const trailers = extractGrpcMetadata(status.metadata);
@@ -253,7 +290,10 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 
 	async close(): Promise<void> {
 		this.isClosed = true;
-		for (const call of this.calls) call.cancel();
-		this.client.close();
+		for (const [client, calls] of this.clients) {
+			for (const call of calls) call.cancel();
+			client.close();
+		}
+		this.clients.clear();
 	}
 }

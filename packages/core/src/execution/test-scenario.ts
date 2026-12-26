@@ -115,20 +115,23 @@ export class TestScenario {
 	 * Start the scenario for a runner that runs the test cases itself. It counts as running until stop() has ended.
 	 * @internal
 	 */
-	session({ timeout, defaultTimeout, failOnWarnings }: SessionOptions = {}): ScenarioSession {
+	session({ timeout, defaultTimeout, failOnWarnings, checkKept }: SessionOptions = {}): ScenarioSession {
 		const { config } = this;
-		const run = this.begin({
-			...config,
-			timeout: timeout ?? config.timeout ?? defaultTimeout,
-			failOnWarnings: failOnWarnings || config.failOnWarnings,
-		});
+		const run = this.begin(
+			{
+				...config,
+				timeout: timeout ?? config.timeout ?? defaultTimeout,
+				failOnWarnings: failOnWarnings || config.failOnWarnings,
+			},
+			checkKept
+		);
 		return createSession(config.name, run, () => {
 			this.isRunning = false;
 		});
 	}
 
 	/** Marks the scenario as running */
-	private begin(config: TestScenarioConfig): ScenarioRun {
+	private begin(config: TestScenarioConfig, checkKept?: SessionOptions["checkKept"]): ScenarioRun {
 		if (this.isRunning) {
 			const place = currentPlace(this);
 			const nested = place && ` and run() was called from inside its ${place}`;
@@ -141,6 +144,7 @@ export class TestScenario {
 			init: [...this.initHandlers],
 			stop: [...this.stopHandlers],
 			reporters: [...this.reporters],
+			checkKept,
 		});
 		this.isRunning = true;
 		return run;

@@ -11,8 +11,8 @@
  * - Passes connectionId to protocol adapter at runtime
  */
 
-import { checkTls, required } from "../../errors/checks";
-import { createError, type TestWarning } from "../../errors/create-error";
+import { checkTls, invalidOption, required } from "../../errors/checks";
+import { createError, createWarning, type TestWarning } from "../../errors/create-error";
 import type { ErrorDetails } from "../../errors/render";
 import { TesturioError } from "../../errors/testurio-error";
 import { withLimit } from "../../execution/time-limit";
@@ -29,17 +29,19 @@ import type {
 } from "../../protocols/base";
 import { createDeferred, type Deferred, generateId, toError } from "../../utils";
 import type { AsyncSchemaInput, SchemaLike } from "../../validation";
-import type { ComponentAddresses, ITestCaseContext } from "../base/base.types";
+import type { ComponentAddresses, ITestCaseContext, Lifetime } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
 import {
 	addressOrFunctionCheck,
 	checkBooleanOrObject,
 	checkComponentOptions,
 	checkedLater,
+	checkLifetime,
+	componentRef,
 	protocolCheck,
 	switchesCheck,
 } from "../base/component-options";
-import { formatAddress } from "../base/component-roles";
+import { formatAddress, isKept } from "../base/component-roles";
 import {
 	CLOSE_LIMIT,
 	checkEnvelope,
@@ -105,6 +107,8 @@ export interface AsyncClientOptions<P extends IAsyncProtocol = IAsyncProtocol> {
 	 * autoConnect: { metadata: { authorization: 'Bearer token' } }
 	 */
 	autoConnect?: boolean | ProtocolConnectParams<P>;
+	/** How long it runs: `"scenario"` (default), `"file"` or `"run"`. See the guide "Keep Components Running" */
+	lifetime?: Lifetime;
 }
 
 export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends ServiceComponent<
@@ -120,6 +124,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private _connection?: OpenConnection;
 	/** Set while a connection is being opened */
 	private _connecting?: ConnectionOwner;
+	/** Of autoConnect, while its connection is being opened */
+	private _opening?: Promise<void>;
 	/**
 	 * Connection that the test closed itself and that no new one has replaced,
 	 * with the test cases that used the client then: only they may see its ending.
@@ -134,6 +140,12 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private _expectedEndings: string[] = [];
 	/** How the last connection ended, until the next one */
 	private _ending?: string;
+	/** Why the last connection ended, when neither the test closed it nor a disconnect hook expected that */
+	private _lost?: string;
+	/** A kept client has a new connection, and no test case knows it yet */
+	private _reconnected?: TestWarning;
+	/** The warning about it, by the first test case after that */
+	private readonly _reconnectedIn = new Map<string, TestWarning>();
 	/** Hooks whose wait step runs now */
 	private readonly _waitingHooks = new Set<string>();
 
@@ -145,6 +157,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	readonly connectionId: string;
 
 	readonly role = "client";
+	readonly lifetime: Lifetime;
 
 	constructor(name: string, options: AsyncClientOptions<P>) {
 		checkComponentOptions(new.target.name, name, options, {
@@ -153,8 +166,16 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			tls: checkedLater,
 			validation: switchesCheck("validateMessages", "validateEvents"),
 			autoConnect: checkBooleanOrObject,
+			lifetime: checkLifetime,
 		});
+		const { lifetime = "scenario", autoConnect } = options;
+		if (lifetime !== "scenario" && !autoConnect) {
+			const expected = `true or connection parameters with lifetime "${lifetime}"`;
+			const hint = "add autoConnect, a connection of connect() ends with its test case.";
+			throw invalidOption(componentRef(new.target.name, name), "autoConnect", expected, autoConnect, hint);
+		}
 		super(name, options.protocol);
+		this.lifetime = lifetime;
 		this._targetAddress = options.targetAddress;
 		this._tls = checkTls(options.tls, this.place());
 		this._schema = options.protocol.schema as AsyncSchemaInput | undefined;
@@ -199,13 +220,30 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	async afterHooksRegistered(testCaseId: string): Promise<void> {
 		// A parallel test case has just closed it, so that this one gets the ending
 		if (this._closedByTest?.testCaseIds.has(testCaseId)) return;
-		if (this._autoConnect && !this.holder) await this.autoConnect();
+		await this.resume();
+		if (this._reconnected) this._reconnectedIn.set(testCaseId, this._reconnected);
+		this._reconnected = undefined;
+	}
+
+	/** With autoConnect: connect again if the connection has ended */
+	async resume(): Promise<void> {
+		// A parallel test case may have begun this, or a scenario that was cancelled then
+		if (!this._autoConnect || this._opening) return this._opening;
+		if (this.holder) return;
+		// The end of a connection may not have been reported yet
+		const reason = this._lost ?? (this._connection && describeEnding({}));
+		await this.autoConnect();
+		if (this.lifetime === "scenario" || reason === undefined) return;
+		this._reconnected = createWarning("WARN_KEPT_RECONNECTED", { ...this.place(), reason });
 	}
 
 	async clearHooks(testCaseId?: string): Promise<void> {
 		this._unexpected.end(testCaseId);
 		// The same test case may run again: that run must not get the ending either
-		if (testCaseId) this._closedByTest?.testCaseIds.delete(testCaseId);
+		if (testCaseId) {
+			this._closedByTest?.testCaseIds.delete(testCaseId);
+			this._reconnectedIn.delete(testCaseId);
+		}
 		super.clearHooks(testCaseId);
 		if (testCaseId) await this.endConnectionOf(testCaseId);
 	}
@@ -232,7 +270,9 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	getWarnings(testCaseId: string): readonly TestWarning[] {
-		return [...this._unexpected.warnings(testCaseId, this.place()), ...super.getWarnings(testCaseId)];
+		const reconnected = this._reconnectedIn.get(testCaseId);
+		const unexpected = this._unexpected.warnings(testCaseId, this.place());
+		return [...(reconnected ? [reconnected] : []), ...unexpected, ...super.getWarnings(testCaseId)];
 	}
 
 	/** @internal */
@@ -413,7 +453,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		// Stamp the payload so the reporter can render it, also when a handler fails
 		for (const { step } of dispatch.hooks) stampMetadata(step, { message: payload });
 		this.runHooks(dispatch, payload).catch((error) => {
-			this.trackUnhandledError(toError(error), dispatch.deciding?.testCaseId);
+			this.trackHookError(toError(error), dispatch.deciding);
 		});
 	}
 
@@ -531,7 +571,10 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		// Waits of later steps stay registered: the test case may connect again before them
 		if (this._connection === connection) this._connection = undefined;
-		if (!closedByTest) this._ending = `; it has ended: ${describeEnding(reason)}`;
+		if (!closedByTest) {
+			this._ending = `; it has ended: ${describeEnding(reason)}`;
+			this._lost = disconnectHooks.length > 0 ? undefined : describeEnding(reason);
+		}
 		for (const hook of hooks) {
 			// One that has its event only runs its handlers
 			if (this._waitingHooks.has(hook.id) && !hook.taken) {
@@ -613,7 +656,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			} else {
 				// onDisconnect (non-strict) - execute handlers immediately
 				this.executeHandlers(hook.step, reason).catch((error) => {
-					this.trackUnhandledError(toError(error), hook.testCaseId);
+					this.trackHookError(toError(error), hook);
 				});
 			}
 		}
@@ -627,8 +670,13 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		if (this._autoConnect) await this.autoConnect();
 	}
 
-	private autoConnect(): Promise<void> {
-		return this.establishConnection({ text: " by autoConnect" }, this._connectParams);
+	private async autoConnect(): Promise<void> {
+		this._opening = this.establishConnection({ text: " by autoConnect" }, this._connectParams);
+		try {
+			await this._opening;
+		} finally {
+			this._opening = undefined;
+		}
 	}
 
 	/** Who has opened the connection, or is about to */
@@ -662,6 +710,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			const connection = { adapter, owner, address, ended: createDeferred<void>() };
 			this._closedByTest = undefined;
 			this._ending = undefined;
+			this._lost = undefined;
 			this._connection = connection;
 			this.setupConnectionHandlers(connection);
 		} catch (error) {
@@ -711,9 +760,12 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	protected async doStop(): Promise<void> {
+		// One that opens after the stop would stay open
+		if (isKept(this)) await this._opening?.catch(() => {});
 		await this.closeConnection();
 		// One that waits for the last messages of the other side
 		if (this._closedByTest?.connection.adapter.isReceiving) await this._closedByTest.connection.adapter.close();
+		this._reconnected = undefined;
 		await this.clearHooks();
 	}
 }

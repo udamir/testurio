@@ -172,6 +172,31 @@ export const ERRORS = {
 		type: "UsageError",
 		text: ["@testurio/vitest needs Vitest 5.1 or later of version 5, found {found}.", "  Fix: pnpm add -D vitest@5"],
 	},
+	ERR_KEPT_ISOLATED: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.',
+			'  Fix: add these two lines to "test" in vitest.config.ts, or use lifetime: "file".',
+			"    fileParallelism: false,",
+			"    isolate: false,",
+		],
+	},
+	ERR_KEPT_PARALLEL: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.',
+			'  Fix: run without --parallel, or use lifetime: "file". For plain Vitest add these two lines to "test" in vitest.config.ts:',
+			"    fileParallelism: false,",
+			"    isolate: false,",
+		],
+	},
+	ERR_KEPT_TARGET: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" has lifetime "{lifetime}", but {targetType} "{target}" ({address}), to which it connects, has lifetime "{targetLifetime}". The connection would end with each {targetLifetime}.',
+			"  Fix: use the same lifetime for both.",
+		],
+	},
 	ERR_INTERNAL: {
 		type: "TesturioError",
 		text: ["Internal error in {owner}: {reason}. Please report it with the test that caused it."],
@@ -428,6 +453,12 @@ export const WARNINGS = {
 	WARN_UNKNOWN_FIELD: {
 		text: [
 			'{componentType} "{component}": "{operation}" has fields that {message} does not know: {fields}. They are not sent.',
+		],
+	},
+	WARN_KEPT_RECONNECTED: {
+		text: [
+			'{componentType} "{component}" keeps its connection, but it had ended ({reason}). A new connection was opened.',
+			"  What belonged to the old one is gone: login, subscriptions.",
 		],
 	},
 	WARN_REPORTER_FAILED: {

@@ -3,7 +3,7 @@
  */
 
 import type { Component } from "../components/base/base.types";
-import { findProxyLoop } from "../components/base/component-roles";
+import { findKeptTarget, findProxyLoop } from "../components/base/component-roles";
 import { createError, createWarning, type TestWarning } from "../errors/create-error";
 import { addPlace } from "../errors/place";
 import { TesturioError } from "../errors/testurio-error";
@@ -35,6 +35,8 @@ export interface ScenarioParts {
 	init: readonly StepDeclaration[];
 	stop: readonly StepDeclaration[];
 	reporters: readonly TestReporter[];
+	/** Called before a component with lifetime "run" starts. The returned error fails the start */
+	checkKept?: (component: Component) => Error | undefined;
 }
 
 /** For one test case of a session. The callbacks get the steps of this execution only; their errors are warnings. */
@@ -45,9 +47,10 @@ export interface SessionRunOptions {
 	onStepComplete?: (step: TestStepResult) => void;
 }
 
-function checkProxyLoop(components: Iterable<Component>): void {
-	const loop = findProxyLoop(components);
-	if (loop) throw loop;
+function checkRoutes(components: Iterable<Component>): void {
+	const all = [...components];
+	const error = findProxyLoop(all) ?? findKeptTarget(all);
+	if (error) throw error;
 }
 
 export class ScenarioRun {
@@ -71,10 +74,10 @@ export class ScenarioRun {
 	private readonly failedCallbacks = new Set<string>();
 
 	constructor(private readonly parts: ScenarioParts) {
-		const { id, config, reporters, scenario } = parts;
+		const { id, config, reporters, scenario, checkKept } = parts;
 		this.components = new Map((config.components ?? []).map((component) => [component.name, component]));
 		this.stopTimeout = config.stopTimeout ?? DEFAULT_STOP_TIMEOUT;
-		this.pool = new ComponentPool(config.name, this.stopTimeout);
+		this.pool = new ComponentPool(config.name, this.stopTimeout, checkKept);
 		this.ref = { scenario: { id, name: config.name } };
 		this.reporters = new ReporterQueue(reporters, this.warnings, (place, call) =>
 			runInContext({ scenario, place }, call)
@@ -186,12 +189,12 @@ export class ScenarioRun {
 			await this.initRun.registerHooks();
 			this.throwStepError(this.initRun);
 		}
-		checkProxyLoop(this.components.values());
+		checkRoutes(this.components.values());
 
 		const errors = await this.pool.start(this.components.values(), deadline);
 		if (errors.length === 0) {
 			// Now the addresses are known that a function chooses
-			checkProxyLoop(this.components.values());
+			checkRoutes(this.components.values());
 			this.isStarted = true;
 			return;
 		}
@@ -320,11 +323,11 @@ export class ScenarioRun {
 			scenario: this.parts.scenario,
 			common,
 			onBeforeExecute: async () => {
-				checkProxyLoop(builder.getComponents());
+				checkRoutes(builder.getComponents());
 				const pending = builder.getPendingComponents().map(({ component }) => component);
 				builder.clearPendingComponents();
 				await lease.start(pending);
-				checkProxyLoop(builder.getComponents());
+				checkRoutes(builder.getComponents());
 			},
 			onAfterExecute: () => lease.end(),
 			onStepStart: (step) => {

@@ -177,6 +177,7 @@
 			"defaultJsonCodec",
 			"expect",
 			"scenario",
+			"stopKept",
 			"testCase",
 			"toRequestResult"
 		],
@@ -237,6 +238,7 @@
 			"InferSyncService",
 			"InvalidPart",
 			"JsonCodecOptions",
+			"Lifetime",
 			"MQSchemaInput",
 			"MQValidationOptions",
 			"Message",

@@ -24,6 +24,12 @@ export interface UnhandledError {
 	ending?: string;
 }
 
+/**
+ * How long a component runs. `"scenario"`: it starts and stops with each scenario. `"file"`: it runs on for all
+ * scenarios of a test file. `"run"`: it runs on for all scenarios and files of the process.
+ */
+export type Lifetime = "scenario" | "file" | "run";
+
 /** Part of a component in the test, for the order in which components start and stop */
 export type ComponentRole = "resource" | "server" | "proxy" | "client";
 
@@ -57,6 +63,9 @@ export interface Component<TStepBuilder = unknown> {
 
 	readonly role?: ComponentRole;
 
+	/** When the component stops. Default `"scenario"` */
+	readonly lifetime?: Lifetime;
+
 	/** Get current component state */
 	getState(): string;
 
@@ -71,6 +80,13 @@ export interface Component<TStepBuilder = unknown> {
 
 	/** Stop the component */
 	stop(): Promise<void>;
+
+	/**
+	 * Called instead of start() when a kept component runs already and another scenario begins to use it.
+	 * Opens again what has ended and asks again for addresses that a function returns.
+	 * @internal
+	 */
+	resume?(): Promise<void>;
 
 	/**
 	 * Create a step builder for use in testCase.

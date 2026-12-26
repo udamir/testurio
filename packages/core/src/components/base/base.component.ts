@@ -16,9 +16,17 @@ import { createDeferred, generateId } from "../../utils";
 import type { SchemaLike } from "../../validation";
 import { ArgumentCheck, describeComponent } from "./arguments";
 import { runAssertion } from "./assertion-runner";
-import type { Component, ComponentRole, ComponentState, ITestCaseContext, UnhandledError } from "./base.types";
-import { sleep } from "./base.utils";
+import type {
+	Component,
+	ComponentRole,
+	ComponentState,
+	ITestCaseContext,
+	Lifetime,
+	UnhandledError,
+} from "./base.types";
+import { sleep, untilAborted } from "./base.utils";
 import { checkComponentName } from "./component-options";
+import { isKept } from "./component-roles";
 import type { Dispatch, DispatchOptions, HookDecision, StepContext } from "./dispatch.types";
 import { ANSWERS, CHANGES } from "./handler-types";
 import type { Hook } from "./hook.types";
@@ -32,6 +40,12 @@ import { ArrivalLog, describeWait, stepLabel, stepOperation } from "./wait-messa
 export function messageTypeOf(message: unknown): string | undefined {
 	if (typeof message !== "object" || message === null || !("type" in message)) return undefined;
 	return typeof message.type === "string" ? message.type : undefined;
+}
+
+interface ChainOptions {
+	observe?: boolean;
+	end?: AbortSignal;
+	cut?: boolean;
 }
 
 export abstract class BaseComponent<TStepBuilder = unknown> implements Component<TStepBuilder> {
@@ -49,11 +63,18 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * calls store `testCaseId: undefined` (scenario-level error).
 	 */
 	protected unhandledErrors: UnhandledError[] = [];
+	/** Counts the scenarios of a kept component: its work of an earlier one concerns no later one */
+	protected era = 0;
+	/** Aborted at the end of a test case, or at the end of the scenario for init() (undefined) */
+	private readonly ends = new Map<string | undefined, AbortController>();
 	/** What arrived during each test case, for the text of a timeout */
 	private readonly arrived = new Map<string | undefined, ArrivalLog>();
 
 	/** For the order in which the scenario starts and stops its components */
 	readonly role?: ComponentRole;
+
+	/** When the component stops, "scenario" when it is not set */
+	readonly lifetime?: Lifetime;
 
 	/** Test cases that have started and whose hooks are not cleared yet */
 	protected readonly runningTestCases = new Set<string>();
@@ -162,9 +183,16 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 *
 	 * @param error - The error to record
 	 * @param testCaseId - Optional originating test case id (scenario-level when omitted)
+	 * @param era - The `era` in which the work has begun that failed
 	 */
-	protected trackUnhandledError(error: Error, testCaseId?: string): void {
-		this.unhandledErrors.push({ error, testCaseId });
+	protected trackUnhandledError(error: Error, testCaseId?: string, era = this.era): void {
+		if (era === this.era) this.unhandledErrors.push({ error, testCaseId });
+	}
+
+	/** What a hook finds after the end of its scenario concerns nobody: a kept component runs on */
+	protected trackHookError(error: Error, hook: Hook | undefined): void {
+		if (hook?.end?.aborted && isKept(this)) return;
+		this.trackUnhandledError(error, hook?.testCaseId);
 	}
 
 	getUnhandledErrors(): Error[] {
@@ -184,11 +212,12 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 *
 	 * @param testCaseId - The test case that starts: its own errors are cleared. An error without a
 	 *   test case may belong to every one that is running, so it stays while there is another one.
-	 *   Omit to clear all.
+	 *   Omit to clear all, also what work that runs now will report later.
 	 */
 	clearUnhandledErrors(testCaseId?: string): void {
 		if (testCaseId === undefined) {
 			this.unhandledErrors = [];
+			this.era++;
 			return;
 		}
 		this.runningTestCases.delete(testCaseId);
@@ -210,6 +239,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 */
 	async registerHook(step: Step, withPending?: boolean): Promise<Hook> {
 		const isMatch: HookMatcher = this.createHookMatcher(step);
+		if (!this.ends.has(step.testCaseId)) this.ends.set(step.testCaseId, new AbortController());
 		const hook: Hook = {
 			id: generateId("hook_"),
 			stepId: step.id,
@@ -221,10 +251,16 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			step: step,
 			persistent: step.testCaseId === undefined,
 			pending: withPending ? createDeferred() : undefined,
+			end: this.endOf(step.testCaseId),
 		};
 		this.checkOverlap(hook);
 		this.hooks.add(hook);
 		return hook;
+	}
+
+	/** Aborted when this test case ends; undefined stands for init() */
+	protected endOf(testCaseId: string | undefined): AbortSignal | undefined {
+		return this.ends.get(testCaseId)?.signal;
 	}
 
 	/** Two test cases that answer every message of one type can never run in parallel */
@@ -270,6 +306,11 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * per-TC adapter close). Base class remains synchronous.
 	 */
 	clearHooks(testCaseId?: string): void | Promise<void> {
+		for (const [id, end] of this.ends) {
+			if (testCaseId && id !== testCaseId) continue;
+			end.abort();
+			this.ends.delete(id);
+		}
 		if (testCaseId) {
 			this.hooks.removeTestCase(testCaseId);
 			this.arrived.delete(testCaseId);
@@ -300,12 +341,14 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * undefined from every other handler keeps the current value.
 	 *
 	 * @param options.observe - Another hook decides about the message: end before an answer or a drop
+	 * @param options.end - When its scenario or test case ends, an error counts as no decision
+	 * @param options.cut - Let the chain stop then. What it has changed counts, and so does a drop() after it.
 	 */
 	protected executeHandlers<TMessage, TContext = unknown>(
 		step: Step,
 		message: TMessage,
 		context?: TContext,
-		options: { observe?: boolean } = {}
+		options: ChainOptions = {}
 	): Promise<HookDecision<TMessage>> {
 		return this.trackRunning(step.testCaseId, this.runChain(step, message, context, options));
 	}
@@ -314,17 +357,31 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		step: Step,
 		message: TMessage,
 		context: TContext | undefined,
-		options: { observe?: boolean }
+		{ observe, end, cut }: ChainOptions
 	): Promise<HookDecision<TMessage>> {
 		let current: unknown = message;
 		let changed = false;
+		let isOver = false;
 
 		for (const handler of step.handlers) {
 			const answers = ANSWERS.has(handler.type);
-			if (options.observe && (answers || handler.type === "drop")) break;
+			if (observe && (answers || handler.type === "drop")) break;
 			if (handler.type === "drop") return { decision: "drop" };
+			// Only a drop() still counts, and nobody waits for a delay()
+			if (isOver || (end?.aborted && (cut || handler.type === "delay"))) continue;
 
-			const result = await this.executeHandler(handler, step, current, context);
+			let result: unknown;
+			try {
+				const work = this.executeHandler(handler, step, current, context);
+				// An answer may be on its way, so its handler looks at the end itself
+				const outcome = await untilAborted(work, cut && !answers ? end : undefined);
+				if (!outcome) continue;
+				result = outcome.value;
+			} catch (error) {
+				if (!end?.aborted) throw error;
+				isOver = true;
+				continue;
+			}
 			if (answers) return { decision: "answer", answer: result };
 			if (result !== undefined || handler.type === "transform") {
 				changed = true;
@@ -430,23 +487,24 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	protected async runHooks<TMessage, TContext = unknown>(
 		{ hooks, deciding, wait }: Dispatch,
 		message: TMessage,
-		options: { context?: TContext; runWait?: boolean } = {}
+		options: { context?: TContext; runWait?: boolean; cut?: boolean } = {}
 	): Promise<HookDecision<TMessage>> {
 		let result: HookDecision<TMessage> = { decision: "none", message };
 		let failure: { error: unknown } | undefined;
 
 		for (const hook of hooks) {
 			const decides = hook === deciding;
+			const chain = { observe: !decides, end: isKept(this) ? hook.end : undefined, cut: options.cut };
 			try {
 				if (hook !== wait || decides || options.runWait) {
-					const decision = await this.executeHandlers(hook.step, message, options.context, { observe: !decides });
+					const decision = await this.executeHandlers(hook.step, message, options.context, chain);
 					if (decides) result = decision;
 				}
 				this.resolveHook(hook, message);
 			} catch (reason) {
 				const error = reason instanceof Error ? reason : this.thrownValue(hook, reason);
 				if (hook === wait) this.rejectHook(hook, error);
-				else if (!decides) this.trackUnhandledError(error, hook.testCaseId);
+				else if (!decides) this.trackHookError(error, hook);
 				if (decides) failure = { error };
 			}
 		}

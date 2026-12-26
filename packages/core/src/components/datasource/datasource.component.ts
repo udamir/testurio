@@ -19,9 +19,9 @@ import { TesturioError, type TimeoutError } from "../../errors/testurio-error";
 import { Deadline, patience } from "../../execution/time-limit";
 import { toError } from "../../utils";
 import { BaseComponent } from "../base/base.component";
-import type { ITestCaseContext } from "../base/base.types";
+import type { ITestCaseContext, Lifetime } from "../base/base.types";
 import { stampMetadata } from "../base/base.utils";
-import { checkComponentOptions, checkDataSourceAdapter } from "../base/component-options";
+import { checkComponentOptions, checkDataSourceAdapter, checkLifetime } from "../base/component-options";
 import type { StepContext } from "../base/dispatch.types";
 import { runWithRetry } from "../base/retry";
 import type { RetryPolicy } from "../base/retry.types";
@@ -66,6 +66,7 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	readonly adapter: A;
 
 	readonly role = "resource";
+	readonly lifetime: Lifetime;
 
 	/** Passwords of the adapter, read when the first error comes */
 	private secrets?: string[];
@@ -79,8 +80,12 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	 * @param options - Component options including adapter
 	 */
 	constructor(name: string, options: DataSourceOptions<A>) {
-		checkComponentOptions(new.target.name, name, options, { adapter: checkDataSourceAdapter });
+		checkComponentOptions(new.target.name, name, options, {
+			adapter: checkDataSourceAdapter,
+			lifetime: checkLifetime,
+		});
 		super(name);
+		this.lifetime = options.lifetime ?? "scenario";
 		this.adapter = options.adapter;
 	}
 

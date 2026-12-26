@@ -261,6 +261,10 @@ const follower = new Client('follower', {
 });
 ```
 
+## Keep a Proxy Running
+
+A proxy that other systems use during all tests can stay up between the scenarios, see [Keep Components Running](/guide/kept-components).
+
 ## TLS
 
 `tls` of a proxy is for its clients, `targetTls` for its backend. Without `targetTls` the proxy uses `tls` for both sides.

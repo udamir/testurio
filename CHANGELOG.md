@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
 - **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
+- **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
+- **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.
 
 ## [0.9.1] - 2026-12-26
 

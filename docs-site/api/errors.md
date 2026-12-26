@@ -202,6 +202,43 @@ Proxy "{component}" would send its traffic back to itself: {ring}.
 
 Class `UsageError`, thrown when the scenario starts.
 
+### ERR_KEPT_TARGET
+
+An `AsyncClient` keeps its connection, but the server it connects to, directly or through proxies, stops earlier.
+
+```text
+{componentType} "{component}" has lifetime "{lifetime}", but {targetType} "{target}" ({address}), to which it connects, has lifetime "{targetLifetime}". The connection would end with each {targetLifetime}.
+  Fix: use the same lifetime for both.
+```
+
+Class `UsageError`, thrown when the scenario starts.
+
+### ERR_KEPT_ISOLATED
+
+A component is to run for all test files, but Vitest gives each file its own process.
+
+```text
+{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.
+  Fix: add these two lines to "test" in vitest.config.ts, or use lifetime: "file".
+    fileParallelism: false,
+    isolate: false,
+```
+
+Class `UsageError`, thrown when the scenario starts.
+
+### ERR_KEPT_PARALLEL
+
+A component is to run for all test files, but the files run at the same time.
+
+```text
+{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.
+  Fix: run without --parallel, or use lifetime: "file". For plain Vitest add these two lines to "test" in vitest.config.ts:
+    fileParallelism: false,
+    isolate: false,
+```
+
+Class `UsageError`, thrown when the scenario starts.
+
 ## Life cycle
 
 ### ERR_INIT_FAILED
@@ -880,6 +917,17 @@ A gRPC message has fields that are not in the .proto file.
 
 ```text
 {componentType} "{component}": "{operation}" has fields that {message} does not know: {fields}. They are not sent.
+```
+
+Reported while the test runs.
+
+### WARN_KEPT_RECONNECTED
+
+An `AsyncClient` with a `lifetime` lost its connection between two test cases.
+
+```text
+{componentType} "{component}" keeps its connection, but it had ended ({reason}). A new connection was opened.
+  What belonged to the old one is gone: login, subscriptions.
 ```
 
 Reported while the test runs.

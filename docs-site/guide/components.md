@@ -86,6 +86,7 @@ const client = new Client('api', {
 | `targetAddress` | `{ host, port }`, or a function that returns it when the component starts. Paths belong in the requests |
 | `tls` | [TLS options](/api/core#tls) |
 | `validation` | `{ validateRequests, validateResponses }`, see [Schema Validation](/guide/schema-validation) |
+| `lifetime` | `'scenario'` (default), `'file'` or `'run'`: how long it [keeps running](/guide/kept-components) |
 
 | Step | Description |
 |---|---|
@@ -129,6 +130,7 @@ const proxy = new Server('gateway', {
 | `targetAddress` | Backend of a proxy |
 | `tls`, `targetTls` | [TLS options](/api/core#tls) for the clients, and for the backend of a proxy (default: `tls`) |
 | `validation` | `{ validateRequests, validateResponses }` |
+| `lifetime` | `'scenario'` (default), `'file'` or `'run'`: how long it [keeps running](/guide/kept-components) |
 
 | Step | Description |
 |---|---|
@@ -169,6 +171,7 @@ const wsClient = new AsyncClient('ws-client', {
 | `autoConnect` | `false` (default): the test calls `connect()`. `true`: connect at the start. An object: connect with these parameters |
 | `tls` | [TLS options](/api/core#tls) |
 | `validation` | `{ validateMessages, validateEvents }` |
+| `lifetime` | `'scenario'` (default), `'file'` or `'run'`: how long it [keeps running](/guide/kept-components) |
 
 | Step | Description |
 |---|---|
@@ -320,6 +323,7 @@ const wsMock = new AsyncServer('ws-server', {
 | `targetAddress` | Backend of a proxy, or a function that [chooses it for each connection](/guide/proxy-mode) |
 | `tls`, `targetTls` | [TLS options](/api/core#tls) for the clients, and for the backend of a proxy (default: `tls`) |
 | `validation` | `{ validateMessages, validateEvents }` |
+| `lifetime` | `'scenario'` (default), `'file'` or `'run'`: how long it [keeps running](/guide/kept-components) |
 
 | Step | Description |
 |---|---|
@@ -423,6 +427,8 @@ const redis = new DataSource('cache', {
   adapter: new RedisAdapter({ host: 'localhost', port: 6379 }),
 });
 ```
+
+With the option `lifetime` it stays connected for [several scenarios](/guide/kept-components).
 
 | Step | Description |
 |---|---|
