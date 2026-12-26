@@ -64,6 +64,7 @@ const inspect = testCase('look at a message', (test) => {
 });
 
 const inspected = await scenario.run(inspect);
+if (!inspected.passed) process.exitCode = 1;
 ```
 
 ## Change Messages
@@ -87,6 +88,7 @@ const change = testCase('change a message', (test) => {
 });
 
 const changed = await scenario.run(change);
+if (!changed.passed) process.exitCode = 1;
 ```
 
 ## HTTP Proxy
@@ -142,6 +144,7 @@ const throughProxy = testCase('through the proxy', (test) => {
 });
 
 const forwarded = await httpScenario.run(throughProxy);
+if (!forwarded.passed) process.exitCode = 1;
 ```
 
 ## Mock Some Requests
@@ -170,6 +173,7 @@ const selective = testCase('mock one user', (test) => {
 });
 
 const mixed = await httpScenario.run(selective);
+if (!mixed.passed) process.exitCode = 1;
 ```
 
 See [Proxy Mode](/guide/proxy-mode) for the rules.

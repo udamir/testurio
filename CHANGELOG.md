@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Doubled messages:** a queue message that comes again after its wait step gives a warning.
 - **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
 - **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.
+- **`testurio generate`, gRPC streams:** message names and types are the ones that arrive; generate your files again.
+- **Allure and own reporters:** a test file that does not load and an unhandled error are a failed result with the cause; in Allure also a failing `stop()`.
 - **Secrets:** passwords and tokens inside a `Map`, `Set` or `Error` and inside bytes are hidden from reporters and error messages too; `JsonReporter` also hides those in objects of a class.
 - **Errors:** no colour codes in differences when `NO_COLOR` is set; on Windows, places are relative to the project under Vitest too.
 - **Reporter types:** typos in error codes, step types and `metadata` no longer compile; [declare the names](https://udamir.github.io/testurio/advanced/custom-reporter.html) of your own components.

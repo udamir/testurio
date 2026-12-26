@@ -46,7 +46,7 @@
  * });
  *
  * const result = await scenario.run(tc);
- * console.log(result.passed);
+ * if (!result.passed) process.exitCode = 1;
  * ```
  */
 

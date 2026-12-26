@@ -34,7 +34,8 @@
  *   }).assert("value should be cached", (val) => val === "value");
  * });
  *
- * await scenario.run(tc);
+ * const result = await scenario.run(tc);
+ * if (!result.passed) process.exitCode = 1;
  * ```
  *
  * @example Pub/Sub usage

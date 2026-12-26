@@ -46,7 +46,7 @@ const client = new Client('api', {
 
 ## Step 4: Write a Test
 
-`scenarioTest()` makes a scenario of the components and returns the function that declares its test cases. List servers before clients, because Testurio starts them in order. Steps are written in the order messages travel through the system:
+`scenarioTest()` makes a scenario of the components and returns the function that declares its test cases. The order of the components does not matter: servers start before clients. Steps are written in the order messages travel through the system:
 
 ```typescript
 import { scenarioTest } from '@testurio/vitest';
@@ -91,7 +91,7 @@ npx vitest run
  ✓ users.test.ts > User API > Get user by ID
 ```
 
-Groups, parallel tests and editors are described in [Test Runner](/guide/test-runner). Without Vitest, `scenario.run()` returns the result of the test cases:
+Groups, parallel tests and editors are described in [Test Runner](/guide/test-runner). Without Vitest, `scenario.run()` returns the result of the test cases. It does not throw when a test fails, so the script [sets its exit code](/guide/test-lifecycle#results):
 
 ```typescript
 import { TestScenario, testCase } from 'testurio';
@@ -115,7 +115,7 @@ const getUserTest = testCase('Get user by ID', (test) => {
 });
 
 const result = await scenario.run(getUserTest);
-console.log(result.passed); // true
+if (!result.passed) process.exitCode = 1;
 ```
 
 ## Adding Payload Validation

@@ -277,8 +277,8 @@ const loginFirst = testCase('login, then profile', (test) => {
   });
 
   api.request('getProfile', () => ({
-    method: 'GET' as const,
-    path: '/profile' as const,
+    method: 'GET',
+    path: '/profile',
     headers: { Authorization: `Bearer ${token}` },
   }));
   api.onResponse('getProfile').assert((res) => res.code === 200);

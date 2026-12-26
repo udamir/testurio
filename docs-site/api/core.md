@@ -32,6 +32,7 @@ const scenario = new TestScenario({
 });
 
 const result = await scenario.run(getUser);
+if (!result.passed) process.exitCode = 1;
 ```
 
 `scenario(options)` does the same as `new TestScenario(options)`.

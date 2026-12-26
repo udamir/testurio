@@ -110,10 +110,7 @@ export class AsyncServerHookBuilder<TPayload = unknown> extends PayloadHookBuild
 	 *
 	 * @example
 	 * ```typescript
-	 * // Link on connection (order-based)
-	 * srv.onConnection().link("client1");
-	 *
-	 * // Link on auth message (identity-based)
+	 * // Link on a message that tells who the client is
 	 * srv.onMessage("Login", { matcher: (p) => p.username === "alice" })
 	 *   .link("alice")
 	 *   .mockEvent("LoginSuccess", () => ({ status: "ok" }));

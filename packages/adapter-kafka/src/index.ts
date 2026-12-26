@@ -20,7 +20,8 @@
  *   sub.waitMessage("events").assert((msg) => msg.topic === "events");
  * });
  *
- * await new TestScenario({ name: "demo", components: [subscriber, publisher] }).run(tc);
+ * const result = await new TestScenario({ name: "demo", components: [subscriber, publisher] }).run(tc);
+ * if (!result.passed) process.exitCode = 1;
  * ```
  *
  * @example All test cases share one consumer group

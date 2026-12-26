@@ -112,6 +112,7 @@ const tc = testCase('should announce the order', (test) => {
 });
 
 const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 ```
 
 The message in Redis is the payload, here `{"orderId":"123"}`. For `key` and `headers` set `envelope: true`; then testurio has to be on both sides, or the other program has to [use the same form](https://udamir.github.io/testurio/api/adapter-redis).

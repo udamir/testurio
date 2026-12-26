@@ -104,7 +104,9 @@ const tc = testCase('my test', (test) => {
   });
 ```
 
-The steps of `after()` run also when an earlier step failed, and each of them is tried. The error of the test case is always the first one.
+The steps of `after()` run also when an earlier step failed. When one of them fails, the next ones still run. The error of the test case is always the first one.
+
+All steps of `after()` share one limit, the `timeout` of the scenario. A step that hangs uses it up, and those after it do not run. Give such a step a limit of its own: `.exec('clean up', (client) => client.del('user:1')).timeout(1000)`.
 
 ### Metadata
 
@@ -127,16 +129,18 @@ const described = testCase('Get user', (test) => {
 ## Running Tests
 
 ```typescript
-await scenario.run(testCase1); // one test case
-await scenario.run(testCase1, testCase2); // at the same time
-await scenario.run([testCase1, testCase2]); // one after another
+const one = await scenario.run(testCase1);
+const together = await scenario.run(testCase1, testCase2); // at the same time
+const inOrder = await scenario.run([testCase1, testCase2]); // one after another
+
+if (![one, together, inOrder].every(({ passed }) => passed)) process.exitCode = 1;
 ```
 
 Test cases that run at the same time share the components. See [Test Cases in Parallel](/guide/matching-and-waiting#test-cases-in-parallel).
 
 ## Results
 
-`run()` resolves with a `TestResult`, also when a test fails:
+`run()` resolves with a `TestResult`, also when a test fails, so check `passed`:
 
 ```typescript
 const result = await scenario.run(testCase1);
@@ -146,8 +150,25 @@ if (!result.passed) {
     console.log(name, status, error);
     for (const step of steps) console.log(step.stepNumber, step.description, step.status, step.duration);
   }
+  process.exitCode = 1;
 }
 ```
+
+**In a script** set the exit code like this. Otherwise Node ends with `0`, and CI does not see the failed run.
+
+**In another test runner** make its test fail, for example with `node:test`:
+
+```typescript
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+
+it('my test', async () => {
+  const result = await scenario.run(testCase1);
+  assert.equal(result.passed, true, result.testCases[0]?.error ?? result.error);
+});
+```
+
+[`@testurio/vitest`](/guide/test-runner) needs no check. The runners that were tested are in [Installation](/getting-started/installation#test-runner).
 
 **`TestResult`**
 

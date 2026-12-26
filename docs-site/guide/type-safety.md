@@ -1,6 +1,6 @@
 # Type Safety
 
-A protocol gets a description of your service as a TypeScript type or as a schema. Every step builder from `test.use(component)` is then typed: operations, requests, responses, messages, path parameters and topics.
+A protocol gets a description of your service as a TypeScript type or as a schema. The steps from `test.use(component)` are then typed: operations, requests, responses, messages, path parameters and topics. What the compiler does not check is [listed below](#what-only-the-test-run-finds).
 
 <!-- snippet
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Publisher, Server, Subscriber, TestScenario, testCase } from 'testurio';
@@ -320,8 +320,11 @@ const onAnyBroker = testCase('order on any broker', (test) => {
 });
 ```
 
-### What Only the Test Run Finds
+## What Only the Test Run Finds
 
+- The name and the payload of `mockEvent()`. A wrong payload is found only with a schema.
+- The context in the matchers of `onConnection()` and `waitConnection()`: its type is `unknown`.
+- The route of a server hook, `{ method, path }`, when it does not belong to its operation.
 - A message for a pattern whose topic is not declared. The type shows a declared topic; only a [schema](/guide/schema-validation#patterns) checks the data.
 - An option that is `undefined`, such as `{ routingKey: properties.replyTo }` when the request has no `replyTo`. It counts as not given. `exactOptionalPropertyTypes` in the tsconfig finds it.
 - `.validate()` without an argument in a component without a schema.
@@ -380,14 +383,10 @@ const anything = testCase('probe', (test) => {
 
 ## Requests as a Function
 
-TypeScript widens `'GET'` to `string` in the result of a function. Keep the literal with `as const`:
+The result of a function has the same types as a value:
 
 ```typescript
-api.request('createUser', () => ({
-  method: 'POST' as const,
-  path: '/users' as const,
-  body: { name: dynamicName },
-}));
+api.request('createUser', () => ({ method: 'POST', path: '/users', body: { name: dynamicName } }));
 ```
 
 A handler that returns a changed message keeps its type with the spread operator:

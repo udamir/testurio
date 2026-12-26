@@ -55,7 +55,7 @@ Unknown fields and options are refused with `CLI_CONFIG`.
 | Option | Default | Description |
 |---|---|---|
 | `zod.strict.response`, `zod.strict.body` | `false` | Refuse fields that the document does not name |
-| `zod.coerce.query`, `zod.coerce.params` | `false` | Convert texts to the types of the document |
+| `zod.coerce.query`, `zod.coerce.params` | `false` | Write `z.coerce` into the schemas. Tests do not need it: a number in a query is accepted anyway, and a handler gets the text |
 | `operationsMap` | `true` | `false` leaves out `operations` and the types, so that only the single schemas remain |
 
 ### gRPC Options

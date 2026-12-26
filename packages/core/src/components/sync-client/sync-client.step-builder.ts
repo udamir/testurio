@@ -151,12 +151,12 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 * ```typescript
 	 * // Without chaining (existing pattern)
 	 * api.request("getUsers", { method: "GET", path: "/users" });
-	 * api.onResponse("getUsers").assert((res) => res.status === 200);
+	 * api.onResponse("getUsers").assert((res) => res.code === 200);
 	 *
 	 * // With chaining (new pattern)
 	 * api.request("getUsers", { method: "GET", path: "/users" })
 	 *    .onResponse()
-	 *    .assert((res) => res.status === 200);
+	 *    .assert((res) => res.code === 200);
 	 *
 	 * // With retry
 	 * api.request("getStatus", { method: "GET", path: "/status" })
