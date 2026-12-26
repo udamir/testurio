@@ -34,8 +34,6 @@ interface Case {
 	steps?: (sub: SubscriberStepBuilder<DefaultTopics, RabbitMQAdapter<ExchangeType>>) => void;
 }
 
-type RabbitSubscriber = Subscriber<DefaultTopics, RabbitMQAdapter<ExchangeType>>;
-
 describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 	/** Another program at the broker */
 	let system: RabbitClient;
@@ -49,7 +47,8 @@ describe.skipIf(!isRabbitMQAvailable())("Topics of RabbitMQ", () => {
 	async function deliver({ exchangeType, hooks, subscribe, send, payload = { n: 1 }, schema, steps }: Case) {
 		const exchange = uniq(exchangeType);
 		const adapter = new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl, exchange, exchangeType });
-		const subscriber: RabbitSubscriber = new Subscriber("sub", { adapter, autoSubscribe: !subscribe, schema });
+		const options = { adapter, autoSubscribe: !subscribe, schema };
+		const subscriber = new Subscriber<DefaultTopics, RabbitMQAdapter<ExchangeType>>("sub", options);
 		const probe = new Probe("p");
 		const got: RabbitMQMessage[] = [];
 		const byHook: string[] = [];

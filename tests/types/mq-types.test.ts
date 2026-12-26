@@ -3,13 +3,14 @@
  * against the sources and in tests/packages against the built packages.
  */
 
-import { KafkaAdapter } from "@testurio/adapter-kafka";
+import { KafkaAdapter, type KafkaBatchMessage, type KafkaPublishOptions } from "@testurio/adapter-kafka";
 import { RabbitMQAdapter } from "@testurio/adapter-rabbitmq";
 import { RedisAdapter, RedisPubSubAdapter } from "@testurio/adapter-redis";
 import {
 	type DefaultTopics,
 	type HookMessage,
 	Publisher,
+	type SchemaLike,
 	Subscriber,
 	type SubscriberStepBuilder,
 	type TestCaseBuilder,
@@ -141,6 +142,29 @@ describe("Topics and payloads", () => {
 	});
 });
 
+describe("Topics of one payload type", () => {
+	it("T2: a Record gives the type of its payloads", () => {
+		const schema: Record<string, SchemaLike<{ id: number }>> = { users: z.object({ id: z.number() }) };
+		const byType = new Subscriber<Record<string, { id: number }>>("sub", { adapter: kafka });
+		const bySchema = new Subscriber("sub", { adapter: kafka, schema });
+		declareSteps((test) => {
+			for (const sub of [test.use(byType), test.use(bySchema)]) {
+				sub.onMessage("users").assert(({ topic, payload, metadata }) => {
+					expectTypeOf(topic).toEqualTypeOf<string>();
+					expectTypeOf(payload).toEqualTypeOf<{ id: number }>();
+					expectTypeOf(metadata.partition).toEqualTypeOf<number>();
+				});
+			}
+			test.use(new Publisher<Record<string, { id: number }>>("pub", { adapter: kafka })).publish("users", { id: 1 });
+			const sub = test.use(byType);
+			// @ts-expect-error a field that the payload does not have
+			sub.onMessage("users").assert(({ payload }) => payload.name);
+			// @ts-expect-error a field that the payload does not have
+			test.use(bySchema).waitMessage("users", { matcher: ({ payload }) => payload.name === "a" });
+		});
+	});
+});
+
 describe("Names of a Subscriber", () => {
 	it("T-13: each hook gets the message of its topic", () => {
 		declareSteps((test) => {
@@ -223,6 +247,14 @@ describe("Names of a Subscriber", () => {
 			const batch = <K extends keyof Topics>(topic: K, payload: Topics[K]) => pub.publishBatch(topic, [{ payload }]);
 			const waitFor = <K extends keyof Topics>(topic: K) => sub.waitMessage(topic);
 			const waitForAll = <K extends keyof Topics>(topics: K[]) => sub.waitMessageFrom(topics);
+			// N8: `payload` of a topic that is not chosen yet is the one of any topic. The message as a whole has its type.
+			const check = <K extends keyof Topics>(
+				topic: K,
+				isRight: (message: HookMessage<Topics, KafkaAdapter, K>) => boolean
+			) => sub.waitMessage(topic).assert(isRight);
+			check("orders.created", ({ payload }) => payload.orderId === orderId);
+			// @ts-expect-error a field that the payload does not have
+			check("orders.created", ({ payload }) => payload.trackingId === orderId);
 			const anyTopic = (steps: SubscriberStepBuilder<Topics>, topic: keyof Topics) => steps.waitMessage(topic);
 			send("users", null);
 			batch("users", null);
@@ -343,6 +375,78 @@ describe("Options of an adapter", () => {
 			test.use(toRedis).publishBatch("orders.created", [{ payload: order, key: "a" }]);
 			// @ts-expect-error a wrong name
 			test.use(toEnvelope).publishBatch("orders.created", [{ payload: order, Key: "a" }]);
+		});
+	});
+});
+
+describe("Options that are not written at the call", () => {
+	it("N2: a wrong name in a variable", () => {
+		const options = { key: "a", partition: 1 };
+		const wrong = { key: "a", Partition: 1 };
+		const batch = [{ payload: order, key: "a" }];
+		const wrongBatch = [{ payload: order, Key: "a" }];
+		const extra = { orderId, note: "more than the topic declares" };
+		const maybe: KafkaPublishOptions | undefined = orderId === "7" ? options : undefined;
+		declareSteps((test) => {
+			const pub = test.use(toKafka);
+			pub.publish("users", null, options);
+			pub.publish("users", null, maybe);
+			pub.publishBatch("orders.created", batch);
+			pub.publishBatch("orders.created", [{ payload: extra }]);
+			// @ts-expect-error a wrong name
+			pub.publish("users", null, wrong);
+			// @ts-expect-error a wrong name
+			pub.publishBatch("orders.created", wrongBatch);
+			// @ts-expect-error a wrong name in one of two forms
+			pub.publish("users", null, orderId === "7" ? options : wrong);
+			const mapped = [1].map((n) => ({ payload: { orderId: `${n}` }, Key: "a" }));
+			// @ts-expect-error a wrong name from map()
+			pub.publishBatch("orders.created", mapped);
+			// @ts-expect-error a wrong name, without topics
+			test.use(new Publisher("pub", { adapter: kafka })).publish("users", null, wrong);
+			// @ts-expect-error a field that the payload does not have
+			pub.publishBatch("orders.created", [{ payload: { orderId, note: "" } }]);
+		});
+	});
+
+	it("N3: a list that nobody may change", () => {
+		const constant = [{ payload: { orderId: "7" }, key: "a" }, { payload: { orderId: "8" } }] as const;
+		const wrongPayload = [{ payload: { orderId: 7 }, key: "a" }] as const;
+		const wrongName = [{ payload: { orderId: "7" }, Key: "a" }] as const;
+		const readonlyList: readonly KafkaBatchMessage<{ orderId: string }>[] = [{ payload: order }];
+		declareSteps((test) => {
+			const pub = test.use(toKafka);
+			pub.publishBatch("orders.created", constant);
+			pub.publishBatch("orders.created", () => constant);
+			pub.publishBatch("orders.created", readonlyList);
+			pub.publishBatch("orders.created", () => readonlyList);
+			// @ts-expect-error a wrong payload
+			pub.publishBatch("orders.created", wrongPayload);
+			// @ts-expect-error a wrong payload
+			pub.publishBatch("orders.created", () => wrongPayload);
+			// @ts-expect-error a wrong name
+			pub.publishBatch("orders.created", wrongName);
+			// @ts-expect-error a wrong name
+			pub.publishBatch("orders.created", () => wrongName);
+		});
+	});
+
+	it("N4: a function that returns options or undefined", () => {
+		const isKeyed: boolean = Math.random() > 1;
+		declareSteps((test) => {
+			const pub = test.use(toKafka);
+			pub.publish("users", null, () => (isKeyed ? { key: "a" } : undefined));
+			pub.publish("users", null, () => {
+				if (isKeyed) return { key: "a", partition: 1 };
+				return undefined;
+			});
+			pub.publish("users", null, () => undefined);
+			// @ts-expect-error a wrong name next to undefined
+			pub.publish("users", null, () => (isKeyed ? { Key: "a" } : undefined));
+			// @ts-expect-error a wrong value next to undefined
+			pub.publish("users", null, () => (isKeyed ? { key: 1 } : undefined));
+			// @ts-expect-error null is no object of options
+			pub.publish("users", null, () => (isKeyed ? { key: "a" } : null));
 		});
 	});
 });

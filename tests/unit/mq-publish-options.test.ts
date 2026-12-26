@@ -31,13 +31,29 @@ type LooseAdapter = IMQAdapter<QueueMessage, Record<string, unknown>, Record<str
 type LoosePublisher = Publisher<DefaultTopics, LooseAdapter>;
 type Create = (codec: Codec, sent: unknown[]) => Promise<IMQPublisherAdapter<never, never>>;
 
-/** @param choose - A partitioner of the user */
-async function createKafka(codec: Codec, sent: unknown[], choose: (args: PartitionerArgs) => number = () => 0) {
+/**
+ * @param choose - A partitioner of the user
+ * @param added - Partitions that the client does not know until it asks again
+ */
+async function createKafka(
+	codec: Codec,
+	sent: unknown[],
+	choose: (args: PartitionerArgs) => number = () => 0,
+	added: number[] = []
+) {
 	const partitioner = checkedPartitioner(() => choose)();
 	const partitionMetadata = [0, 1, 2].map((partitionId) => ({ partitionId }) as PartitionMetadata);
 	const send = async ({ topic, messages }: ProducerRecord) => {
-		// The client asks for all partitions first
-		for (const message of messages) partitioner({ topic, partitionMetadata, message });
+		// The client asks for all partitions first, and once more after an answer that its metadata is old
+		const askAll = () => messages.map((message) => partitioner({ topic, partitionMetadata, message }));
+		try {
+			askAll();
+		} catch (error) {
+			if (!(error instanceof Error && "type" in error)) throw error;
+			expect(error.type).toBe("UNKNOWN_TOPIC_OR_PARTITION");
+			partitionMetadata.push(...added.splice(0).map((partitionId) => ({ partitionId }) as PartitionMetadata));
+			askAll();
+		}
 		sent.push(...messages);
 	};
 	const producer = { connect: async () => {}, disconnect: async () => {}, send } as unknown as Producer;
@@ -407,6 +423,19 @@ describe("What the brokers get", () => {
 		expect((await run(create, (pub) => pub.publish("orders", 1, { key: "a", partition: 2 }))).error).toBe("");
 	});
 
+	it("N5: Kafka: a partition that was added during the run", async () => {
+		const create = (choose?: () => number) => (codec: Codec, sent: unknown[]) => createKafka(codec, sent, choose, [3]);
+		const byOption = await run(create(), (pub) => pub.publishBatch("orders", [{ payload: 1, partition: 3 }]));
+		const byPartitioner = await run(
+			create(() => 3),
+			(pub) => pub.publish("orders", 1)
+		);
+		expect([byOption.error, byPartitioner.error]).toEqual(["", ""]);
+		expect([byOption.sent, byPartitioner.sent]).toMatchObject([[{ value: "1" }], [{ value: "1" }]]);
+		const missing = await run(create(), (pub) => pub.publish("orders", 1, { partition: 4 }));
+		expect(missing.error).toContain('publishing to "orders" failed: the topic has no partition 4.');
+	});
+
 	it("T-10: RabbitMQ: an own messageId finds a message that no queue got", async () => {
 		const create: Create = (codec, sent) => createRabbit(codec, sent, ["nobody"]);
 		const { warnings, sent } = await run(create, (pub) => {
@@ -423,7 +452,8 @@ describe("What the brokers get", () => {
 	});
 
 	it("Redis: envelope has to be true or false", () => {
-		const create = () => new RedisPubSubAdapter({ host: "localhost", envelope: "yes" as never });
+		// @ts-expect-error a text
+		const create = () => new RedisPubSubAdapter({ host: "localhost", envelope: "yes" });
 		expect(create).toThrow('Invalid option "envelope" for RedisPubSubAdapter: expected true or false, received "yes".');
 	});
 });

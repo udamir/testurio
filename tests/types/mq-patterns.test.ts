@@ -194,6 +194,15 @@ describe("Patterns of Redis", () => {
 			sub.onMessage("events:*:2").assert(({ payload }) => expectTypeOf(payload).toEqualTypeOf<2>());
 			sub.onMessage("events:user:?").assert(({ payload }) => expectTypeOf(payload).toEqualTypeOf<1>());
 			sub.onMessage("*").assert(({ payload }) => expectTypeOf(payload).toEqualTypeOf<1 | 2 | 3>());
+			// N6: ? is one character, neither none nor two
+			sub.onMessage("?ther").assert(({ payload }) => expectTypeOf(payload).toEqualTypeOf<3>());
+			sub.onMessage("ot??r").assert(({ payload }) => expectTypeOf(payload).toEqualTypeOf<3>());
+			// @ts-expect-error one character too many
+			sub.onMessage("other?");
+			// @ts-expect-error one character too few
+			sub.onMessage("ot?r");
+			// @ts-expect-error two characters are not one
+			sub.onMessage("events:?:1");
 			// The compiler does not read a set of characters, so it is any topic
 			sub.onMessage("events:[uo]*").assert(({ payload }) => expectTypeOf(payload).toEqualTypeOf<1 | 2 | 3>());
 			// @ts-expect-error no channel begins with it
@@ -212,7 +221,7 @@ describe("Patterns of Redis", () => {
 		}
 		const subscriber = new Subscriber<Tenants>("sub", { adapter: patterns });
 		declareSteps((test) => {
-			for (const pattern of ["tenant:*", "tenant:7:*"] as const) {
+			for (const pattern of ["tenant:*", "tenant:7:*", "tenant:?", "tenant:7?"] as const) {
 				test
 					.use(subscriber)
 					.onMessage(pattern)
@@ -222,6 +231,15 @@ describe("Patterns of Redis", () => {
 			}
 			// @ts-expect-error not of the family
 			test.use(subscriber).onMessage("tenants:*");
+		});
+	});
+
+	it("N6: a family that has a topic of the length of the pattern", () => {
+		const subscriber = new Subscriber<Record<`job:${string}:${string}`, 1>>("sub", { adapter: patterns });
+		declareSteps((test) => {
+			// "job::" is of the family
+			test.use(subscriber).onMessage("job:?");
+			test.use(subscriber).onMessage("job:??");
 		});
 	});
 

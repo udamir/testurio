@@ -8,7 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SmokeOutput } from "../fixtures/packages/smoke";
-import { REGISTRIES } from "../helpers/mq-registry";
+import { NOT_STRICT, REGISTRIES } from "../helpers/mq-registry";
 import { cleanEnv } from "../helpers/run-vitest";
 
 const run = promisify(execFile);
@@ -51,11 +51,11 @@ async function runIn(cwd: string, command: string, ...args: string[]): Promise<s
 const TYPE_TESTS = ["mq-types.test.ts", "mq-patterns.test.ts", "mq-adapters.test.ts"];
 const FIXTURES = ["smoke.ts", "users.test.ts", "vitest.config.ts"];
 
-function tsconfigOf(files: string[]): string {
+function tsconfigOf(files: string[], strict = true): string {
 	const compilerOptions = {
 		target: "es2024",
 		module: "NodeNext",
-		strict: true,
+		strict,
 		sourceMap: false,
 		types: ["node"],
 	};
@@ -169,12 +169,12 @@ describe("Packed packages", () => {
 			symlinkSync(path.join(dir, "references/kit"), path.join(scope, "kit"), "dir");
 		}, 180_000);
 
-		it.each(compilers)("T-23: right and wrong use, and each list of adapters, with %s", {
+		it.each(compilers)("T-23: right and wrong use, each list of adapters, and without strict, with %s", {
 			timeout: 180_000,
 		}, async (compiler) => {
-			for (const [index, files] of [TYPE_TESTS, ...Object.values(REGISTRIES)].entries()) {
+			for (const [index, files] of [TYPE_TESTS, ...Object.values(REGISTRIES), NOT_STRICT].entries()) {
 				const project = `tsconfig.${compiler}-${index}.json`;
-				writeFileSync(path.join(dir, project), tsconfigOf(files));
+				writeFileSync(path.join(dir, project), tsconfigOf(files, files !== NOT_STRICT));
 				await runIn(dir, `../${compiler}/bin/tsc`, "--noEmit", "--project", project);
 			}
 		});

@@ -38,7 +38,9 @@ export type IsPattern<S, K extends string> = S extends "amqp"
 export type Matches<S, P extends string, N extends string> = S extends "amqp"
 	? AmqpMatch<P, N>
 	: N extends GlobText<P>
-		? true
+		? IsFamily<N> extends true
+			? true
+			: CharacterMatch<P, N>
 		: GlobText<P> extends N
 			? true
 			: false;
@@ -99,3 +101,20 @@ type GlobText<P extends string> = P extends `${string}[${string}` | `${string}\\
 		: P extends `${infer H}?${infer R}`
 			? `${H}${string}${GlobText<R>}`
 			: P;
+
+/** Whether N stands for many topics */
+type IsFamily<N extends string> = Record<never, never> extends Record<N, 1> ? true : false;
+
+/** `?` is one character, which GlobText cannot say. The compiler checks it only when the pattern has no `*`. */
+type CharacterMatch<P extends string, N extends string> = P extends
+	| `${string}*${string}`
+	| `${string}[${string}`
+	| `${string}\\${string}`
+	? true
+	: P extends `${infer H}?${infer PR}`
+		? N extends `${H}${infer _}${infer NR}`
+			? CharacterMatch<PR, NR>
+			: false
+		: P extends N
+			? true
+			: false;

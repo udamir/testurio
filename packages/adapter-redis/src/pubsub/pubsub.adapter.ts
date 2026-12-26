@@ -30,6 +30,7 @@ import type {
 	RedisEnvelopeMessage,
 	RedisPubSubAdapterConfig,
 	RedisPubSubBatchMessage,
+	RedisPubSubCheckedConfig,
 	RedisPubSubMessage,
 	RedisPubSubPublishOptions,
 } from "./pubsub.types";
@@ -87,14 +88,14 @@ export class RedisPubSubAdapter<E extends boolean = false, P extends boolean = f
 	/** For the compiler only. The types of private fields are not in the package, and subclasses need this one. */
 	protected declare readonly _envelope?: E;
 	readonly type = "redis-pubsub";
-	private readonly config: RedisPubSubAdapterConfig<E, P>;
+	private readonly config: RedisPubSubAdapterConfig;
 	/** Shared by all publishers */
 	private publisherClient?: Promise<Redis>;
 	/** All that have not ended, also those that still connect */
 	private readonly clients = new Set<Redis>();
 	private closing?: Promise<void>;
 
-	constructor(config: RedisPubSubAdapterConfig<E, P>) {
+	constructor(config: RedisPubSubCheckedConfig<E, P> | RedisPubSubAdapterConfig<E, P>) {
 		const { connectTimeout, commandTimeout, maxRetriesPerRequest, ...rules } = CONNECTION_RULES;
 		checkServerAddress("RedisPubSubAdapter", config, config?.redisOptions);
 		checkOptions("RedisPubSubAdapter", config, {

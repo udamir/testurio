@@ -73,22 +73,36 @@ export interface RabbitMQTopicConfig extends RabbitMQConnectionConfig {
 	exchangeType?: "topic";
 }
 
-/** An exchange of another type. With `fanout` and `headers` every subscribed name gets every message. */
-export interface RabbitMQExchangeConfig<M extends "direct" | "fanout" | "headers"> extends RabbitMQConnectionConfig {
+/** An exchange of a given type. With `fanout` and `headers` every subscribed name gets every message. */
+export interface RabbitMQExchangeConfig<M extends RabbitMQExchangeType> extends RabbitMQConnectionConfig {
 	/** Exchange name. The topic of a message is its routing key. */
 	exchange: string;
 	exchangeType: M;
 }
 
+export type RabbitMQExchangeType = "topic" | "direct" | "fanout" | "headers";
 /** The type of the exchange, or `queue` without one */
-export type RabbitMQMode = "queue" | "topic" | "direct" | "fanout" | "headers";
+export type RabbitMQMode = "queue" | RabbitMQExchangeType;
 
-/** RabbitMQ adapter configuration, for one mode or for all of them */
-export type RabbitMQAdapterConfig<M extends RabbitMQMode = RabbitMQMode> = M extends "queue"
-	? RabbitMQQueueConfig
-	: M extends "topic"
-		? RabbitMQTopicConfig
-		: RabbitMQExchangeConfig<Exclude<M, "queue" | "topic">>;
+/** A config of which the mode is known at run time */
+export interface RabbitMQAnyConfig extends RabbitMQConnectionConfig {
+	/** Exchange name. The topic of a message is its routing key. Without it a topic is the name of a queue. */
+	exchange?: string;
+	/** Only with an exchange. @default "topic" */
+	exchangeType?: RabbitMQExchangeType;
+}
+
+/**
+ * RabbitMQ adapter configuration. Without a type argument it is the one of every mode, which an interface can
+ * extend. The compiler does not see there whether a type has its exchange.
+ */
+export type RabbitMQAdapterConfig<M extends RabbitMQMode = RabbitMQMode> = [RabbitMQMode] extends [M]
+	? RabbitMQAnyConfig
+	: M extends "queue"
+		? RabbitMQQueueConfig
+		: M extends "topic"
+			? RabbitMQTopicConfig
+			: RabbitMQExchangeConfig<Exclude<M, "queue" | "topic">>;
 
 /** How the names of a subscription are read, see `IMQAdapter.patterns` */
 export interface RabbitMQPatterns {
@@ -239,10 +253,15 @@ export interface RabbitMQMessage<TPayload = unknown> extends QueueMessage<Rabbit
 	metadata: RabbitMQMessageMetadata;
 }
 
+/** A message is no metadata, its field `metadata` is */
+type NoMessage<M> = M extends { payload: unknown } ? never : unknown;
+
 /**
  * Type guard to check if metadata is RabbitMQ metadata, for an adapter that is chosen at run time
  */
-export function isRabbitMQMetadata(metadata: unknown): metadata is RabbitMQMessageMetadata {
+export function isRabbitMQMetadata<M>(
+	metadata: M & NoMessage<M>
+): metadata is M & NoMessage<M> & RabbitMQMessageMetadata {
 	return (
 		isObject(metadata) &&
 		typeof metadata.consumerTag === "string" &&

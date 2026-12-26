@@ -4,6 +4,7 @@
  */
 
 import type { Codec } from "../../codecs";
+import type { IsUnknown } from "../../protocols/base";
 import type { IMQAdapter, IMQPublisherAdapter, IMQSubscriberAdapter } from "./mq.adapter.types";
 import type { IsPattern, Matches, PatternText } from "./mq.patterns.types";
 import type { IsLooseMode, Topic } from "./mq.types";
@@ -37,7 +38,9 @@ export interface MQAdapters {}
  * - It is chosen at run time. Give the type: `new Publisher<Topics, typeof adapter>(...)`.
  * - The type `Publisher<Topics>` of a variable or a parameter does not name the adapter. Write
  *   `Publisher<Topics, KafkaAdapter>`.
- * - There are two versions of testurio in the project, see `pnpm why testurio`.
+ * - There are two versions of testurio in the project, see `pnpm why testurio`. An adapter from a CommonJS file
+ *   in a file with ES modules is the same for the compiler: give its type, `typeof adapter`.
+ * - An entry of its `publishBatch()` has no field `payload`.
  */
 export interface AdapterTypeNeeded {
 	readonly "the type of the adapter is needed": never;
@@ -102,13 +105,14 @@ export type Overloads<U> = (U extends unknown ? (value: U) => void : never) exte
  * as it is. This form, and not a question whether O is a union, keeps `Publisher<Topics, KafkaAdapter>`
  * assignable to `Publisher<Topics>`.
  */
-type ForAll<O, None> = unknown extends O
-	? None
-	: [Overloads<O>] extends [never]
+type ForAll<O, None> =
+	IsUnknown<O> extends true
 		? None
-		: [keyof Overloads<O>, O] extends [keyof O, Overloads<O>]
-			? O
-			: Pick<Overloads<O>, keyof O & keyof Overloads<O>>;
+		: [Overloads<O>] extends [never]
+			? None
+			: [keyof Overloads<O>, O] extends [keyof O, Overloads<O>]
+				? O
+				: Pick<Overloads<O>, keyof O & keyof Overloads<O>>;
 
 /** Each member of a union has its own, `none` when it declares nothing */
 type DeclaredPatterns<A> = A extends { readonly patterns?: infer S }
@@ -140,8 +144,16 @@ export type SubscribeParamsOf<A> =
 
 /** Options of `publish()` */
 export type OptionsOf<A> = ForAll<DeclaredOptions<A>, UnknownOptions>;
-/** An entry of `publishBatch()` with the payload P */
-export type BatchOf<A, P> = TypedMessage<ForAll<DeclaredEntry<A>, BatchEntry>, string, P>;
+/** An entry of `publishBatch()` with the payload P. An adapter whose entry has no payload is not complete. */
+export type BatchOf<A, P> =
+	ForAll<DeclaredEntry<A>, BatchEntry> extends infer E
+		? "payload" extends keyof E
+			? TypedMessage<E, string, P>
+			: AdapterTypeNeeded
+		: never;
+
+/** The same for a variable, which has the fields F. TypeScript looks for further ones only in a literal. */
+export type OnlyFields<F extends PropertyKey, W> = { [X in F]?: X extends keyof W ? unknown : never };
 
 /** No further fields: TypeScript does not look for them in the result of a function */
 export type Exact<V, W> = { [F in keyof V]: F extends keyof W ? V[F] : never };
@@ -202,7 +214,7 @@ type EachTopic<T, A, K extends string> = K extends string ? OneOf<T, A, K, Topic
 /** The message that a hook for the name K gets */
 export type HookMessage<T, A, K extends string> =
 	IsLooseMode<T> extends true
-		? TypedMessage<MessageOfAdapter<A>, string, unknown>
+		? TypedMessage<MessageOfAdapter<A>, string, T[keyof T]>
 		: PatternsOf<A> extends "all"
 			? TypedMessage<MessageOfAdapter<A>, string, T[keyof T]>
 			: EachTopic<T, A, K>;

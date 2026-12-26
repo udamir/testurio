@@ -580,6 +580,43 @@ describe("Adapters of users (T-06)", () => {
 	});
 
 	it.each([
+		["a pattern", ["orders.*"], "orders.*"],
+		["the topic of the message", "orders.*", "orders.created"],
+	])("N1: such an adapter fails a wait for %s at once with the cause", async (_, subscribe, name) => {
+		const adapter = new PatternQueue("wrapper");
+		const subscriber = new Subscriber("sub", { adapter, autoSubscribe: false });
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [subscriber, probe] }).run(
+			testCase("t", (test) => {
+				test.use(subscriber).subscribe(subscribe);
+				test.use(probe).run("send", () => adapter.send("orders.created", ORDER));
+				test.use(subscriber).waitMessage(name).timeout(20_000);
+			})
+		);
+		const [{ duration, failure }] = result.testCases;
+		expect(failure).toMatchObject({ code: "ERR_INVALID_ARGUMENT", step: 3 });
+		expect(errorOf(result)).toContain('argument "subscriptions" must be the names');
+		expect(errorOf(result)).not.toContain("Arrived instead: nothing");
+		expect(duration).toBeLessThan(5000);
+	});
+
+	it("N1: a wait for another topic goes on, and its timeout lists the message", async () => {
+		const adapter = new PatternQueue("wrapper");
+		const subscriber = new Subscriber("sub", { adapter });
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [subscriber, probe] }).run(
+			testCase("t", (test) => {
+				test.use(subscriber).onMessage("orders.*");
+				test.use(probe).run("send", () => adapter.send("orders.created", ORDER));
+				test.use(subscriber).waitMessage("users").timeout(100);
+			})
+		);
+		expect(result.testCases[0].failure?.code).toBe("ERR_WAIT_TIMEOUT");
+		expect(errorOf(result)).toContain("orders.created");
+		expect(errorOf(result)).not.toContain("Arrived instead: nothing");
+	});
+
+	it.each([
 		[["orders.created"], "orders.created"],
 		[["orders.*", "orders.created"], "orders.created"],
 	])("F3: with two arguments the exact names of %j work", async (names, topic) => {

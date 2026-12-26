@@ -285,10 +285,13 @@ export interface KafkaMessage<TPayload = unknown> extends QueueMessage<KafkaMess
 	metadata: KafkaMessageMetadata;
 }
 
+/** A message is no metadata, its field `metadata` is */
+type NoMessage<M> = M extends { payload: unknown } ? never : unknown;
+
 /**
  * Type guard to check if metadata is Kafka metadata, for an adapter that is chosen at run time
  */
-export function isKafkaMetadata(metadata: unknown): metadata is KafkaMessageMetadata {
+export function isKafkaMetadata<M>(metadata: M & NoMessage<M>): metadata is M & NoMessage<M> & KafkaMessageMetadata {
 	return (
 		typeof metadata === "object" &&
 		metadata !== null &&
