@@ -120,20 +120,26 @@ type PlatformClass<K extends string> = typeof globalThis extends { readonly [P i
 /** Whether a body has the class, also when the project does not know it */
 type IsA<TBody, TClass> = [TClass] extends [never] ? false : TBody extends TClass ? true : false;
 
-/** The value of a body on the side that receives it. A client or a mock wrote one of the platform. */
+/**
+ * The value of a body on the side that receives it. A client or a mock wrote one of the platform. One without any
+ * bytes arrives as undefined; only a FormData always has some.
+ */
 type ReceivedBody<T> = unknown extends T
 	? T
 	: T extends Uint8Array
-		? T
+		? // A Buffer arrives as plain bytes
+			T extends { readUInt8: unknown }
+			? Uint8Array
+			: T
 		: IsA<T, PlatformClass<"FormData">> extends true
 			? Uint8Array
 			: IsA<T, PlatformClass<"URLSearchParams">> extends true
-				? string
+				? string | undefined
 				: // Their Content-Type decides
 					IsA<T, PlatformClass<"Blob"> | PlatformClass<"ReadableStream">> extends true
 					? unknown
-					: IsA<T, ArrayBuffer> extends true
-						? Uint8Array
+					: IsA<T, ArrayBuffer | ArrayBufferView> extends true
+						? Uint8Array | undefined
 						: T;
 
 /** A message as it is received. One without a body of the platform stays as it is. */

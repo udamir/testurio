@@ -207,7 +207,9 @@ describe("order of the steps", () => {
 
 		expect(result.testCases[0].failure?.code).toBe("ERR_STRICT_ORDER");
 		expect(errorOf(result)).toContain("Strict ordering violation");
-		expect(errorOf(result)).toContain("Fix: remove strictOrder");
+		expect(errorOf(result)).toContain(
+			autoConnect ? "Fix: a connection was open before the test case." : "Fix: remove strictOrder"
+		);
 	});
 
 	it("T-USE-66: a second wait for one message names the step that took it", async () => {

@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
 - **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
 - **Breaking, waits:** every wait step accepts what arrived before it began, so parallel calls pass in any order; `strictOrder: true` checks the order.
-- **HTTP bodies:** `FormData`, `URLSearchParams`, `Blob`, `File`, `ArrayBuffer` and `ReadableStream` are sent correctly; a `Map` or `Set` is an error instead of `{}`.
+- **HTTP bodies:** `FormData`, `URLSearchParams`, `Blob`, `File`, typed arrays, `ArrayBuffer` and `ReadableStream` are sent correctly; a `Map` or `Set` is an error instead of `{}`.
 - **Doubled messages:** a queue message that comes again after its wait step gives a warning.
 - **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
 - **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.

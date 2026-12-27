@@ -88,6 +88,12 @@ type Direction = keyof typeof DIRECTIONS;
 interface Arrival {
 	connection: ServerConnection;
 	era: number;
+	/** On the clock of performance.now(). Those before it on the connection may still be in work. */
+	arrivedAt: number;
+}
+
+function olderConnectionHint({ params }: Step): string {
+	return `a connection was open before the test case. Let a step of the test case connect, or use onConnection("${linkOf(params)}").`;
 }
 
 /** Proxies that run in this process, to find a ring that a function has closed */
@@ -370,6 +376,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	private async executeWaitConnection(step: Step, context?: StepContext): Promise<void> {
 		const hook = this.hookOf(step);
+		const startedAt = performance.now();
 		let connection: unknown;
 		try {
 			connection = await this.executeWait(step, context);
@@ -377,7 +384,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			const older = isStrict(step) ? this.findOlderConnection(hook) : undefined;
 			const isTimeout = error instanceof TesturioError && error.code === "ERR_WAIT_TIMEOUT";
 			if (!isTimeout || !older) throw error;
-			throw this.strictOrderError({ ...hook, takenAt: older.arrivedAt });
+			throw this.strictOrderError(step, startedAt - older.arrivedAt, olderConnectionHint(step));
 		}
 		if (connection instanceof ServerConnection) {
 			await this.executeHandlers(step, connection.context, { connectionId: connection.adapter.id });
@@ -387,7 +394,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	protected override waitHint(step: Step): string | undefined {
 		const hook = step.type === "waitConnection" ? this.findHookByStepId(step.id) : undefined;
 		if (!hook || !this.findOlderConnection(hook)) return undefined;
-		return `a connection was open before the test case. Let a step of the test case connect, or use onConnection("${linkOf(step.params)}").`;
+		return olderConnectionHint(step);
 	}
 
 	/** One that the test case would have taken, but which was open before it began */
@@ -473,12 +480,17 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		return connection;
 	}
 
-	private notConnected(step: Step, { ending }: ServerConnection): Error {
+	private notConnected(step: Step, { ending, endTakenBy }: ServerConnection): Error {
+		const other = step.type === "waitDisconnect" ? endTakenBy.get(step.testCaseId) : undefined;
+		const taken = other ? `, and ${stepLabel(other)} has taken its end` : "";
 		return createError("ERR_NOT_CONNECTED", {
 			...this.place(),
 			method: step.type,
 			operation: stepOperation(step),
-			ending: `; "${linkOf(step.params)}" has ended: ${ending ?? "this side closed it"}`,
+			ending: `; "${linkOf(step.params)}" has ended: ${ending ?? "this side closed it"}${taken}`,
+			hint: other
+				? "remove one of the two steps, each needs an end of its own."
+				: `move ${step.type}() before the step that ends the connection.`,
 		});
 	}
 
@@ -502,9 +514,10 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		adapter.onMessage((message) => this.enqueue("message", message, connection));
 		adapter.onClose((reason = {}) => {
+			const endedAt = performance.now();
 			connection.ending ??= describeEnding(reason);
 			// Behind the messages that have arrived before
-			connection.messages.add(() => this.handleConnectionClosed(connection, reason));
+			connection.messages.add(() => this.handleConnectionClosed(connection, reason, endedAt));
 		});
 		adapter.onError((error) => this.handleConnectionError(error));
 		adapter.onEnd?.(() => {
@@ -594,7 +607,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			}
 			hook.callCount = (hook.callCount ?? 0) + 1;
 			this._linkedBy.set(hook.id, connection);
-			this.resolveHook(hook, connection);
+			this.resolveHook(hook, connection, connection.arrivedAt);
 		}
 	}
 
@@ -615,7 +628,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	/** Called when all messages of the client have been handled */
-	private handleConnectionClosed(connection: ServerConnection, reason: DisconnectReason): void {
+	private handleConnectionClosed(connection: ServerConnection, reason: DisconnectReason, endedAt: number): void {
 		this.offer(connection);
 		connection.isDone = true;
 		this._connections.delete(connection.adapter.id);
@@ -636,8 +649,12 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		for (const hook of ended) {
 			hook.callCount = (hook.callCount ?? 0) + 1;
 			// Nothing is waited for here: a handler may take its time
-			if (hook.pending) this.resolveHook(hook, undefined);
-			else this.executeHandlers(hook.step, undefined).catch((error) => this.reportOf(hook, error));
+			if (hook.pending) {
+				connection.endTakenBy.set(hook.testCaseId, hook.step);
+				this.resolveHook(hook, undefined, endedAt);
+			} else {
+				this.executeHandlers(hook.step, undefined).catch((error) => this.reportOf(hook, error));
+			}
 		}
 		if (ended.every(({ pending }) => pending)) this.noteUnmatched("end of the connection");
 
@@ -668,15 +685,15 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 	/** Handle a message behind those that arrived before it on this connection */
 	private enqueue(direction: Direction, value: unknown, connection: ServerConnection): void {
-		const { era } = this;
+		const arrival: Arrival = { connection, era: this.era, arrivedAt: performance.now() };
 		const queue = direction === "message" ? connection.messages : connection.events;
 		queue.add(async () => {
 			try {
-				const message = await this.receive(direction, value, { connection, era });
+				const message = await this.receive(direction, value, arrival);
 				if (message && direction === "event") await this.sendToClient(connection, message);
 				else if (message && this.isProxy) await this.sendToBackend(connection, message);
 			} catch (error) {
-				this.trackUnhandledError(toError(error), undefined, era);
+				this.trackUnhandledError(toError(error), undefined, arrival.era);
 			}
 		});
 	}
@@ -691,7 +708,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private async receive(
 		direction: Direction,
 		value: unknown,
-		{ connection, era }: Arrival
+		{ connection, era, arrivedAt }: Arrival
 	): Promise<Message | undefined> {
 		try {
 			checkEnvelope(value, this.protocol, this.place());
@@ -712,7 +729,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			}
 		}
 
-		const dispatch = this.dispatch({ type, payload }, { proxy: this.isProxy, accepts });
+		const dispatch = this.dispatch({ type, payload }, { proxy: this.isProxy, accepts, arrivedAt });
 		if (dispatch.overlap) return value;
 		const [first] = dispatch.hooks;
 		if (!first) {
@@ -758,7 +775,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	): void {
 		for (const hook of this.hooks.candidates(message.type)) {
 			if (!hook.pending || hook.taken || !accepts(hook) || !this.matches(hook, message)) continue;
-			this.rejectHook(hook, error);
+			this.failWait(hook, error);
 			return;
 		}
 		this.trackUnhandledError(error, undefined, era);

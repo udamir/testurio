@@ -128,7 +128,7 @@ const order = testCase('an order reserves and pays', (test) => {
 ```
 
 - **What the system sees.** `waitRequest()` of a `Server`, and `waitMessage()` and `waitEvent()` of an `AsyncServer`, run their handlers when the message arrives. The system gets the real answer at once and does not wait for the step. A check that fails is reported when the step runs. All other wait steps keep the message and run their handlers with the step.
-- **Which message a step gets.** One message is for one wait step: the first one in the test case that accepts it and has none yet. Two steps for equal calls need two calls and get them in the order of their arrival. The same goes for connections and their ends.
+- **Which message a step gets.** One message is for one wait step: the first one in the test case that accepts it and has none yet. Two steps for equal calls need two calls and get them in the order of their arrival. The same goes for connections and their ends. Only a [response](#responses) is for all steps of its request.
 - **What does not count.** Messages from before the test case or after it. A server cannot tell which test case caused a request: when a late one of an earlier test case may arrive, use a matcher. For test cases that run at the same time see [below](#test-cases-in-parallel).
 
 ### Strict Order
@@ -147,7 +147,7 @@ const paysLast = testCase('pays only after the reservation', (test) => {
 });
 ```
 
-All wait steps have the option, `waitResponse()` in its second argument: `waitResponse('order', { strictOrder: true })`. The `on...` steps have no order and do not take it.
+All wait steps have the option, `waitResponse()` in its second argument: `waitResponse('order', { strictOrder: true })`. The `on...` steps have no order and do not take it. After a request with [`retry()`](/guide/polling-and-retry) it always fails, because such a request ends only with its response.
 
 ### Rules
 
@@ -158,7 +158,7 @@ All wait steps have the option, `waitResponse()` in its second argument: `waitRe
 
 ## Responses
 
-A `Client` knows to which request a response belongs. `onResponse('getUser')` takes the response of the oldest `request('getUser', ...)` before it that no other step has taken. Give both the same `traceId` as the last argument to choose the request yourself:
+A `Client` knows to which request a response belongs. `onResponse('getUser')` takes the response of the oldest `request('getUser', ...)` before it that no other step has taken. When all requests have a step, it takes the latest one: two `onResponse()` or `waitResponse()` steps after one request check the same response. Give both the same `traceId` as the last argument to choose the request yourself:
 
 ```typescript
 const twoUsers = testCase('two users', (test) => {

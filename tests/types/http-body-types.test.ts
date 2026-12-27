@@ -28,6 +28,10 @@ interface Files {
 		request: { method: "PUT"; path: "/raw"; body: Uint8Array };
 		response: { code: 200; body: unknown };
 	};
+	buffer: {
+		request: { method: "PUT"; path: "/buffer"; body: Buffer };
+		response: { code: 200; body: DataView | Uint16Array };
+	};
 	save: {
 		request: { method: "POST"; path: "/users"; body: User };
 		response: { code: 201; body: User };
@@ -42,6 +46,8 @@ const proxy = new Server("proxy", { protocol, listenAddress: address, targetAddr
 const loose = new Client("loose", { protocol: new HttpProtocol(), targetAddress: address });
 const looseMock = new Server("looseMock", { protocol: new HttpProtocol(), listenAddress: address });
 
+const schemaProxyAddress = { listenAddress: address, targetAddress: address };
+
 const schema = {
 	upload: {
 		request: z.object({ method: z.literal("POST"), path: z.literal("/files"), body: z.instanceof(FormData) }),
@@ -51,6 +57,7 @@ const schema = {
 const withSchema = new HttpProtocol({ schema });
 const schemaClient = new Client("schemaClient", { protocol: withSchema, targetAddress: address });
 const schemaMock = new Server("schemaMock", { protocol: withSchema, listenAddress: address });
+const schemaProxy = new Server("schemaProxy", { protocol: withSchema, ...schemaProxyAddress });
 
 const upload = { method: "POST", path: "/files/{id}" } as const;
 const picture = { method: "PUT", path: "/picture" } as const;
@@ -147,25 +154,113 @@ describe("T-FC-45: bodies of the web platform", () => {
 
 			const uploaded = test.use(files).request("upload", { method: "POST", path: "/files/7", body: form });
 			uploaded.onResponse().assert(({ code, body }) => {
-				expectTypeOf(body).toEqualTypeOf<string | { error: string }>();
+				expectTypeOf(body).toEqualTypeOf<string | { error: string } | undefined>();
 				return code === 201;
 			});
 			test
 				.use(files)
 				.waitResponse("picture")
 				.assert(({ body }) => {
-					expectTypeOf(body).toEqualTypeOf<Uint8Array>();
+					expectTypeOf(body).toEqualTypeOf<Uint8Array | undefined>();
 					return true;
 				});
 			test
 				.use(proxy)
 				.onResponse("picture", picture)
 				.assert(({ body }) => {
-					expectTypeOf(body).toEqualTypeOf<Uint8Array>();
+					expectTypeOf(body).toEqualTypeOf<Uint8Array | undefined>();
 					return true;
+				});
+			test
+				.use(mock)
+				.onRequest("buffer", { method: "PUT", path: "/buffer" })
+				.assert(({ body }) => {
+					expectTypeOf(body).toEqualTypeOf<Uint8Array>();
+					// @ts-expect-error plain bytes arrive
+					return body.readUInt8() === 1;
+				});
+			test
+				.use(files)
+				.waitResponse("buffer")
+				.assert(({ body }) => {
+					expectTypeOf(body).toEqualTypeOf<Uint8Array | undefined>();
+					// @ts-expect-error an empty one does not arrive
+					return body.length === 0;
 				});
 		};
 		expectTypeOf(received).toBeFunction();
+	});
+
+	it("proxy() returns what arrived, or what a client and a mock may write", () => {
+		const right: Steps = (test) => {
+			test
+				.use(proxy)
+				.onRequest("upload", upload)
+				.proxy((request) => ({ ...request, body: form }))
+				.assert(({ body }) => {
+					expectTypeOf(body).toEqualTypeOf<Uint8Array | FormData>();
+					return true;
+				});
+			test
+				.use(proxy)
+				.onRequest("upload", upload)
+				.proxy("same", (request) => request)
+				.assert(({ body }) => {
+					expectTypeOf(body).toEqualTypeOf<Uint8Array>();
+					return true;
+				});
+			test
+				.use(proxy)
+				.onRequest("upload", upload)
+				.proxy(async (request) => (request.params.id === "1" ? request : { ...request, body: form }));
+			test
+				.use(proxy)
+				.onResponse("picture", picture)
+				.proxy(() => ({ code: 200, body: new ArrayBuffer(4) }));
+			test
+				.use(schemaProxy)
+				.onRequest("upload")
+				.proxy((request) => ({ ...request, body: form }));
+			test
+				.use(proxy)
+				.onRequest("save", { method: "POST", path: "/users" })
+				.proxy((request) => ({ ...request, body: { name: "Eve" } }))
+				.assert(({ body }) => {
+					expectTypeOf(body).toEqualTypeOf<User>();
+					return true;
+				});
+			test.use(proxy).onRequest("save", { method: "POST", path: "/users" }).proxy();
+		};
+		expectTypeOf(right).toBeFunction();
+
+		const wrong: Steps = (test) => {
+			test
+				.use(proxy)
+				.onRequest("upload", upload)
+				// @ts-expect-error neither the bytes nor a form
+				.proxy((request) => ({ ...request, body: "text" }));
+			test
+				.use(proxy)
+				.onRequest("save", { method: "POST", path: "/users" })
+				// @ts-expect-error a user is no form
+				.proxy((request) => ({ ...request, body: form }));
+			test
+				.use(proxy)
+				.onRequest("save", { method: "POST", path: "/users" })
+				// @ts-expect-error a wrong type of a field
+				.proxy((request) => ({ ...request, body: { name: 1 } }));
+			test
+				.use(proxy)
+				.onResponse("picture", picture)
+				// @ts-expect-error a client gets bytes, a mock writes an ArrayBuffer
+				.proxy(() => ({ code: 200, body: form }));
+			test
+				.use(proxy)
+				.onResponse("picture", picture)
+				// @ts-expect-error the service has only 200
+				.proxy((response) => ({ ...response, code: 500 }));
+		};
+		expectTypeOf(wrong).toBeFunction();
 	});
 
 	it("every other body keeps its type", () => {

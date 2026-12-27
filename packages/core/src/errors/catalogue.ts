@@ -176,7 +176,7 @@ export const ERRORS = {
 		type: "UsageError",
 		text: [
 			'{componentType} "{component}" is not connected, {method}("{operation}") needs an open connection{ending}.',
-			"  Fix: call connect() before it, or set autoConnect: true.",
+			"  Fix: {hint|call connect() before it, or set autoConnect: true.}",
 		],
 	},
 	ERR_ALREADY_CONNECTED: {
@@ -218,7 +218,7 @@ export const ERRORS = {
 		type: "UsageError",
 		text: [
 			'Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started, and the step has strictOrder: true.',
-			"  Fix: remove strictOrder to accept it, or move {method}() directly after the step that causes it.",
+			"  Fix: {hint}",
 		],
 	},
 	ERR_STEP_TIMEOUT: {
@@ -393,6 +393,12 @@ export const WARNINGS = {
 		text: [
 			'{componentType} "{component}": the mock for "{operation}" in step {second} can never answer, step {first} answers every call.',
 			"  Fix: give both a matcher, or return different answers from one mock.",
+		],
+	},
+	WARN_OPEN_STREAM: {
+		text: [
+			'{componentType} "{component}": the body of the answer to "{operation}" is a stream that did not end in time, so nobody got the answer.',
+			"  Fix: close the stream. A body is sent when all of it has been read.",
 		],
 	},
 	WARN_NO_STEPS: {

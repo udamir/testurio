@@ -3,9 +3,10 @@
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
+import { WebSocketProtocol } from "@testurio/protocol-ws";
 import {
-	type AsyncClient,
-	type AsyncServer,
+	AsyncClient,
+	AsyncServer,
 	Client,
 	HttpProtocol,
 	Publisher,
@@ -17,7 +18,8 @@ import {
 	testCase,
 } from "testurio";
 import type { Component } from "testurio/internal";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
 	type AsyncTestProtocol,
 	newAddress,
@@ -333,6 +335,284 @@ describe("T-FC-01: an arrival before its wait step", () => {
 	});
 });
 
+describe("T-FC-08: messages of one connection wait for the one before them, but have arrived", () => {
+	const sockets: WebSocket[] = [];
+	afterEach(() => {
+		for (const socket of sockets.splice(0)) socket.close();
+	});
+
+	it.each<[string, string, (test: TestCaseBuilder, pair: Pair) => void]>([
+		[
+			"message",
+			"waitMessage",
+			(test, { server, client }) => {
+				test.use(client).sendMessage("ping", { n: 1 });
+				pause(test, 100);
+				test.use(server).waitMessage("ping", { strictOrder: true });
+			},
+		],
+		[
+			"end",
+			"waitDisconnect",
+			(test, { server, client }) => {
+				test.use(client).disconnect();
+				pause(test, 100);
+				test.use(server).waitDisconnect("l", { strictOrder: true });
+			},
+		],
+	])("an early %s behind a slow handler is too early", async (_, method, steps) => {
+		const pair = await newPair();
+		const result = await runCase([pair.server, pair.client], (test) => {
+			test.use(pair.server).onConnection("l");
+			test.use(pair.server).onMessage("ask").delay(250);
+			test.use(pair.client).connect();
+			test.use(pair.client).sendMessage("ask", { n: 1 });
+			steps(test, pair);
+		});
+		expect(result.failure?.code, result.error).toBe("ERR_STRICT_ORDER");
+		const elapsed = Number(new RegExp(`arrived (\\d+) ms before ${method}\\(\\)`).exec(result.error ?? "")?.[1]);
+		// Up to the start of the step, not to the end of the slow handler
+		expect(elapsed).toBeGreaterThan(50);
+		expect(elapsed).toBeLessThan(240);
+	});
+
+	it("an early event of the backend behind a slow handler", async () => {
+		const { backend, proxy, client } = await newChain();
+		const result = await runCase([backend, proxy, client], (test) => {
+			const mock = test.use(backend);
+			mock.onMessage("ask").mockEvent("news", ({ n }) => ({ n }));
+			mock.onMessage("ping").mockEvent("pong", ({ n }) => ({ n }));
+			test.use(proxy).onEvent("news").delay(250);
+			test.use(client).connect();
+			test.use(client).sendMessage("ask", { n: 1 });
+			test.use(client).sendMessage("ping", { n: 1 });
+			pause(test, 100);
+			test.use(proxy).waitEvent("pong", { strictOrder: true });
+		});
+		expect(result.failure?.code, result.error).toBe("ERR_STRICT_ORDER");
+	});
+
+	it("one that arrives while the step waits is in time", async () => {
+		const { server, address } = await newPair();
+		const result = await runCase([server], (test) => {
+			test.use(server).onMessage("ask").delay(150);
+			act(test, async () => {
+				const socket = new WebSocket(`ws://${address.host}:${address.port}`);
+				sockets.push(socket);
+				await new Promise((resolve) => socket.addEventListener("open", resolve));
+				socket.send(JSON.stringify({ type: "ask", payload: { n: 1 } }));
+				setTimeout(() => socket.send(JSON.stringify({ type: "ping", payload: { n: 1 } })), 60);
+			});
+			test.use(server).waitMessage("ping", { strictOrder: true });
+		});
+		expect(result.passed, result.error).toBe(true);
+	});
+
+	it("the time up to waitConnection() does not hold the wait itself", async () => {
+		const address = await newAddress();
+		const server = newServer("srv", address);
+		const client = newClient("cli", address, { autoConnect: true });
+		const result = await runCase([server, client], (test) => {
+			test.use(client);
+			test.use(server).waitConnection("l", { strictOrder: true }).timeout(1000);
+		});
+		expect(Number(/arrived (\d+) ms/.exec(result.error ?? "")?.[1])).toBeLessThan(900);
+	});
+});
+
+describe("T-FC-09: a wait step whose handlers failed, but which did not run any more", () => {
+	const times = (text: string | undefined, part: string) => (text ?? "").split(part).length - 1;
+
+	/** The first error is that of the step before, the check comes behind it, once */
+	function expectBoth(result: TestCaseResult, first: string, step: number): void {
+		expect(result.failure?.step, result.error).toBe(step);
+		const [main, outside] = (result.error ?? "").split("Errors outside of the steps:");
+		expect(main).toContain(first);
+		expect(main).not.toContain("has a token");
+		expect(times(outside, "Assertion failed: has a token")).toBe(1);
+	}
+
+	it("Server.waitRequest()", async () => {
+		const { server, client, components } = httpPair();
+		const result = await runCase(components, (test) => {
+			test.use(client).request("g", G);
+			test
+				.use(client)
+				.onResponse("g")
+				.assert("is fine", ({ code }) => code === 200);
+			test
+				.use(server)
+				.waitRequest("g", G)
+				.assert("has a token", ({ headers }) => headers?.token === "x")
+				.mockResponse(() => ({ code: 200 }));
+		});
+		expectBoth(result, "Assertion failed: is fine", 2);
+	});
+
+	it.each([true, false])("AsyncServer.waitMessage(), it answers: %s", async (answers) => {
+		const { server, client } = await newPair();
+		const result = await runCase([server, client], (test) => {
+			test.use(client).connect();
+			test.use(client).sendMessage("ping", { n: 1 });
+			test.use(client).waitEvent("pong").timeout(80);
+			const wait = test
+				.use(server)
+				.waitMessage("ping")
+				.assert("has a token", ({ n }) => n === 2);
+			if (answers) wait.mockEvent("pong", ({ n }) => ({ n }));
+		});
+		expectBoth(result, 'waited for event "pong"', 3);
+	});
+
+	it("AsyncServer.waitEvent() of a proxy", async () => {
+		const { backend, proxy, client } = await newChain();
+		const result = await runCase([backend, proxy, client], (test) => {
+			test
+				.use(backend)
+				.onMessage("ping")
+				.mockEvent("pong", ({ n }) => ({ n }));
+			test.use(client).connect();
+			test.use(client).sendMessage("ping", { n: 1 });
+			test
+				.use(client)
+				.waitEvent("pong")
+				.assert("is fine", ({ n }) => n === 2);
+			test
+				.use(proxy)
+				.waitEvent("pong")
+				.assert("has a token", ({ n }) => n === 2);
+		});
+		expectBoth(result, "Assertion failed: is fine", 4);
+	});
+
+	it("a request that its schema refuses", async () => {
+		const request = z.object({ method: z.literal("GET"), path: z.literal("/g"), query: z.object({ n: z.string() }) });
+		const schema = { g: { request, response: z.object({ code: z.number() }) } };
+		const server = new Server("mock", {
+			protocol: new HttpProtocol({ schema }),
+			listenAddress: { host: HOST, port: 0 },
+		});
+		const client = new Client("api", { protocol: new HttpProtocol(), targetAddress: () => server.address });
+		const result = await runCase([server, client], (test) => {
+			test.use(client).request("g", G);
+			test
+				.use(client)
+				.onResponse("g")
+				.assert("is fine", ({ code }) => code === 200);
+			test
+				.use(server)
+				.waitRequest("g")
+				.mockResponse(() => ({ code: 200 }));
+		});
+		expect(result.failure?.step).toBe(2);
+		expect(result.error?.split("Errors outside of the steps:")[1]).toContain('Server "mock"');
+	});
+
+	/** With another value of `n` than the test sends */
+	const checked = () => {
+		const message = z.object({ n: z.literal(2) });
+		return new WebSocketProtocol({ schema: { clientMessages: { ping: message }, serverMessages: { pong: message } } });
+	};
+	const fails = (test: TestCaseBuilder) => {
+		act(test, async () => {
+			await sleep(EARLY);
+			throw new Error("the first error");
+		});
+	};
+	const refused = /Errors outside of the steps:\n.*Auto-validation[^\n]*"(?:ping|pong)"/;
+
+	it("an event that the schema of an AsyncClient refuses", async () => {
+		const address = await newAddress();
+		const server = newServer("srv", address);
+		const client = new AsyncClient("cli", {
+			protocol: checked(),
+			targetAddress: address,
+			validation: { validateMessages: false },
+		});
+		const result = await runCase([server, client], (test) => {
+			test.use(server).onConnection("l");
+			test.use(client).connect();
+			test.use(server).sendEvent("l", "pong", { n: 1 });
+			fails(test);
+			test.use(client).waitEvent("pong");
+		});
+		expect(result.error).toMatch(/^[^\n]*the first error/);
+		expect(result.error).toMatch(refused);
+	});
+
+	it("a message that the schema of an AsyncServer refuses", async () => {
+		const address = await newAddress();
+		const server = new AsyncServer("srv", { protocol: checked(), listenAddress: address });
+		const client = newClient("cli", address);
+		const result = await runCase([server, client], (test) => {
+			test.use(client).connect();
+			test.use(client).sendMessage("ping", { n: 1 });
+			fails(test);
+			test.use(server).waitMessage("ping");
+		});
+		expect(result.error).toMatch(/^[^\n]*the first error/);
+		expect(result.error).toMatch(refused);
+	});
+
+	it("a step that ran tells it once", async () => {
+		const { server, client, components } = httpPair();
+		const result = await runCase(components, (test) => {
+			test.use(client).request("g", G);
+			test
+				.use(server)
+				.waitRequest("g", G)
+				.assert("has a token", ({ headers }) => headers?.token === "x");
+		});
+		expect(result.failure?.step).toBe(2);
+		expect(times(result.error, "has a token")).toBe(1);
+		expect(result.error).not.toContain("Errors outside");
+	});
+});
+
+describe("T-FC-10: a Client, whose responses belong to their requests", () => {
+	it("two waitResponse() for one request get the same response", async () => {
+		const { server, client, components } = httpPair();
+		const seen: unknown[] = [];
+		const result = await runCase(components, (test) => {
+			test
+				.use(server)
+				.onRequest("g", G)
+				.mockResponse(() => ({ code: 204 }));
+			test.use(client).request("g", G);
+			for (const step of [1, 2])
+				test
+					.use(client)
+					.waitResponse("g")
+					.assert(({ code }) => seen.push([step, code]) > 0);
+		});
+		expect(result.passed, result.error).toBe(true);
+		expect(seen).toEqual([
+			[1, 204],
+			[2, 204],
+		]);
+	});
+
+	it("strictOrder after retry(): the advice is one that helps", async () => {
+		const { server, client, components } = httpPair();
+		const result = await runCase(components, (test) => {
+			test
+				.use(server)
+				.onRequest("g", G)
+				.mockResponse(() => ({ code: 200 }));
+			test
+				.use(client)
+				.request("g", G)
+				.retry(({ code }) => code !== 200);
+			test.use(client).waitResponse("g", { strictOrder: true });
+		});
+		expect(result.failure?.code).toBe("ERR_STRICT_ORDER");
+		expect(result.error).toContain(
+			"Fix: remove strictOrder to accept it. A request with retry() ends with its response, so no step can wait for it."
+		);
+		expect(result.error).not.toContain("directly after");
+	});
+});
+
 describe("T-FC-02: what the system gets before the step begins", () => {
 	it("the real answer of the mock, at once", async () => {
 		const { server } = httpPair();
@@ -459,6 +739,24 @@ describe.each(PROTOCOLS)("T-FC-04: the end of a connection over %s", (protocol) 
 		);
 		expect(result.testCases[0].failure).toMatchObject({ code, step: 5 });
 		if (code === "ERR_WAIT_TIMEOUT") expect(errorOf(result)).toContain('"end of the connection" (1)');
+	});
+
+	it("two names of one connection: the text says which step has taken the end", async () => {
+		const { server, client } = await newPair(protocol);
+		const result = await runCase([server, client], (test) => {
+			test.use(server).onConnection("one");
+			test.use(server).onMessage("ping").link("two");
+			test.use(client).connect();
+			test.use(client).sendMessage("ping", { n: 1 });
+			test.use(client).disconnect();
+			test.use(server).waitDisconnect("one").timeout(1000);
+			test.use(server).waitDisconnect("two").timeout(1000);
+		});
+		expect(result.failure).toMatchObject({ code: "ERR_NOT_CONNECTED", step: 7 });
+		expect(result.error).toContain('"two" has ended');
+		expect(result.error).toContain('waitDisconnect("one") has taken its end');
+		expect(result.error).toContain("Fix: remove one of the two steps, each needs an end of its own.");
+		expect(result.error).not.toContain("autoConnect");
 	});
 
 	it("every connection has its own ending", async () => {

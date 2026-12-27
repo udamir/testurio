@@ -3,6 +3,7 @@
  * connection.
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { Client, HttpProtocol, type HttpResponse, Server, type TestCaseBuilder, type TestCaseResult } from "testurio";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -62,6 +63,16 @@ const BODIES: Record<string, Body> = {
 	},
 	File: { create: () => new File(["x"], "x.csv", { type: "text/csv" }), type: "text/csv", bytes: Buffer.from("x") },
 	ArrayBuffer: { create: () => BYTES.buffer.slice(0), type: "application/octet-stream", bytes: Buffer.from(BYTES) },
+	Uint16Array: {
+		create: () => Uint16Array.of(1, 0x0203),
+		type: "application/octet-stream",
+		bytes: Buffer.from(Uint16Array.of(1, 0x0203).buffer),
+	},
+	"a DataView of a part": {
+		create: () => new DataView(BYTES.buffer.slice(0), 1, 2),
+		type: "application/octet-stream",
+		bytes: Buffer.from(BYTES.subarray(1, 3)),
+	},
 	ReadableStream: {
 		create: () => streamOf("one ", "two"),
 		type: "application/octet-stream",
@@ -229,7 +240,9 @@ describe("T-FC-41: values that JSON would lose", () => {
 				backend.port
 			);
 			expect(result.failure?.code, method).toBe("ERR_ENCODE");
-			expect(result.error).toContain("JSON would lose the Map at body and send {}");
+			expect(result.error).toContain(
+				'Failed to encode "POST /x" with json codec on Server "mock": JSON would lose the Map at body and send {}'
+			);
 		}
 	});
 
@@ -291,6 +304,22 @@ async function runMock(
 	});
 	const contentType = response?.headers?.["content-type"];
 	return { result, status: response?.code, body: String(response?.body), contentType: contentType?.toString() };
+}
+
+/** A stream that gives bytes again and again */
+function endless() {
+	const seen = { pulls: 0, cancelled: 0 };
+	const body = new ReadableStream({
+		async pull(controller) {
+			seen.pulls++;
+			await sleep(10);
+			controller.enqueue(new Uint8Array(10));
+		},
+		cancel() {
+			seen.cancelled++;
+		},
+	});
+	return { body, seen };
 }
 
 describe("T-FC-42: streams", () => {
@@ -370,6 +399,78 @@ describe("T-FC-42: streams", () => {
 		expect(error.code).toBe("ERR_REQUEST_TIMEOUT");
 		expect(performance.now() - start).toBeLessThan(1000);
 		expect(seen).toEqual([]);
+	});
+
+	it("one whose request has ended is cancelled, and the next attempt says so", async () => {
+		const client = await createClient({ port: (await startBackend()).port });
+		const { body, seen } = endless();
+		const error = await failureOf(client.request({ ...POST, body, timeout: 60 }));
+		expect(error.code).toBe("ERR_REQUEST_TIMEOUT");
+		await vi.waitFor(() => expect(seen.cancelled).toBe(1));
+		const { pulls } = seen;
+		await sleep(60);
+		expect(seen.pulls).toBe(pulls);
+
+		const second = await failureOf(client.request({ ...POST, body, timeout: 60 }));
+		expect(second.code).toBe("ERR_ENCODE");
+		expect(second.message).toContain("reading the ReadableStream was stopped, because its request had ended");
+		expect(second.message).toContain("Fix: give each request a stream of its own, or more time.");
+	});
+
+	it("a mock whose stream never ends: the test case says so when the client gives up", async () => {
+		const { body, seen } = endless();
+		const server = new Server("mock", { protocol: new HttpProtocol(), listenAddress: { host: HOST, port: 0 } });
+		const client = new Client("api", { protocol: new HttpProtocol(), targetAddress: () => server.address });
+		const result = await runCase([server, client], (test) => {
+			test
+				.use(client)
+				.request("save", { ...POST, timeout: 100 })
+				.onResponse();
+			test
+				.use(server)
+				.onRequest("save", POST)
+				.mockResponse(() => ({ code: 200, body }));
+		});
+		expect(result.failure?.code).toBe("ERR_REQUEST_TIMEOUT");
+		expect(result.error).not.toContain("Errors outside");
+		expect(result.warnings).toMatchObject([
+			{ code: "WARN_OPEN_STREAM", details: { component: "mock", operation: "save" } },
+		]);
+		await vi.waitFor(() => expect(seen.cancelled).toBe(1));
+	});
+
+	it("nobody looks at the answer: the test case passes with a warning", async () => {
+		const { body, seen } = endless();
+		const server = new Server("mock", { protocol: new HttpProtocol(), listenAddress: { host: HOST, port: 0 } });
+		const client = new Client("api", { protocol: new HttpProtocol(), targetAddress: () => server.address });
+		const result = await runCase([server, client], (test) => {
+			test.use(client).request("save", POST);
+			test
+				.use(server)
+				.waitRequest("save", POST)
+				.timeout(60)
+				.mockResponse(() => ({ code: 200, body }));
+		});
+		expect(result.warnings.map(({ code }) => code)).toEqual(["WARN_OPEN_STREAM"]);
+		await vi.waitFor(() => expect(seen.cancelled).toBe(1));
+	});
+
+	it("a stream that ends has no warning", async () => {
+		const server = new Server("mock", { protocol: new HttpProtocol(), listenAddress: { host: HOST, port: 0 } });
+		const client = new Client("api", { protocol: new HttpProtocol(), targetAddress: () => server.address });
+		const result = await runCase([server, client], (test) => {
+			test
+				.use(server)
+				.onRequest("save", POST)
+				.mockResponse(() => ({ code: 200, body: streamOf("one") }));
+			test
+				.use(client)
+				.request("save", POST)
+				.onResponse()
+				.assert(({ body }) => Buffer.from(body as Uint8Array).toString() === "one");
+		});
+		expect(result.passed, result.error).toBe(true);
+		expect(result.warnings).toEqual([]);
 	});
 
 	it("a client that stops does not wait for it", async () => {

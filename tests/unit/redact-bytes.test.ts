@@ -46,6 +46,16 @@ describe("hex of bytes", () => {
 		expect(bytes.toString()).toContain("s3cret");
 	});
 
+	it("T-FC-46: forms cost a time that grows with their length only", () => {
+		const header = 'Content-Disposition: form-data; name="password"';
+		const odd = [`${header}\r\n`, "form-data; ", `${header} `, `${header}\r\na: b\r\n`, `${header}\r\n\r\nx\r\n`];
+		for (const part of odd) {
+			const start = performance.now();
+			redactValue(part.repeat(Math.round(1_000_000 / part.length)));
+			expect(performance.now() - start, JSON.stringify(part)).toBeLessThan(1000);
+		}
+	});
+
 	it.each(PLACES)("T-125: shows no part of a secret after %j that the limit cuts", (before, after) => {
 		// No part of it is a part of the text around it
 		const secret = "QZXJ".repeat(5);

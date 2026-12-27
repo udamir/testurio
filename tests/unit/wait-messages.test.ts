@@ -38,7 +38,8 @@ describe("rejected waits", () => {
 		expect(await component.receive({ type: "m", payload: 2 })).toMatchObject({ decision: "none" });
 
 		await expect(component.executeStep(wait)).rejects.toBe(original);
-		expect(component.getUnhandledErrors()).toEqual([]);
+		// For the case that the step does not run any more. The test case leaves out what a step has told.
+		expect(component.getUnhandledErrors()).toEqual([original]);
 	});
 });
 

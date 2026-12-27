@@ -187,7 +187,9 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * @param era - The `era` in which the work has begun that failed
 	 */
 	protected trackUnhandledError(error: Error, testCaseId?: string, era = this.era): void {
-		if (era === this.era) this.unhandledErrors.push({ error, testCaseId });
+		if (era !== this.era) return;
+		const isKnown = this.unhandledErrors.some((entry) => entry.error === error && entry.testCaseId === testCaseId);
+		if (!isKnown) this.unhandledErrors.push({ error, testCaseId });
 	}
 
 	/** What a hook finds after the end of its scenario concerns nobody: a kept component runs on */
@@ -506,7 +508,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			} catch (reason) {
 				failed = true;
 				const error = reason instanceof Error ? reason : this.thrownValue(hook, reason);
-				if (hook === wait) this.rejectHook(hook, error);
+				if (hook === wait) this.failWait(hook, error);
 				else if (!decides) this.trackHookError(error, hook);
 				if (decides) failure = { error };
 			}
@@ -552,7 +554,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		if (type !== undefined) {
 			this.noteArrival(type, testCaseId ?? own[0]?.testCaseId, payloadOf(message), options.names);
 		}
-		if (wait) this.noteTaken(wait, type);
+		if (wait) this.noteTaken(wait, type, options.arrivedAt);
 
 		const deciding = hooks.find((hook) => canDecide(hook, proxy));
 		const observers = hooks.filter((hook) => hook !== deciding && hook !== wait);
@@ -615,13 +617,21 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	 * Resolve a hook's pending with a value.
 	 * Marks the hook as resolved so it's skipped in future matching.
 	 * Note: Does NOT remove the hook - cleanup happens after step execution.
+	 *
+	 * @param arrivedAt - When the value arrived, if it had to wait since then
 	 */
-	protected resolveHook(hook: Hook, value: unknown): void {
+	protected resolveHook(hook: Hook, value: unknown, arrivedAt?: number): void {
 		if (hook.pending) {
 			hook.pending.resolve(value);
 			hook.resolved = true;
-			this.noteTaken(hook);
+			this.noteTaken(hook, stepOperation(hook.step), arrivedAt);
 		}
+	}
+
+	/** What arrived for a wait is wrong. When its step does not run any more, the test case tells the error. */
+	protected failWait(hook: Hook, error: Error): void {
+		this.rejectHook(hook, error);
+		this.trackHookError(error, hook);
 	}
 
 	/**
@@ -655,12 +665,14 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 			throw this.internalError(`${stepLabel(hook.step)} cannot wait`);
 		}
 		signal?.throwIfAborted();
-		if (hook.taken && isStrict(hook.step)) {
-			const error = this.strictOrderError(hook);
-			if (hook.resolved) throw error;
-			// What its handlers have found says more
-			await Promise.race([pending.promise, Promise.reject(error)]);
-		}
+		const startedAt = performance.now();
+		const checkOrder = () => {
+			const { takenAt } = hook;
+			if (!isStrict(hook.step) || takenAt === undefined || takenAt >= startedAt) return;
+			throw this.strictOrderError(hook.step, startedAt - takenAt);
+		};
+		// What its handlers have found says more
+		if (hook.taken) await Promise.race([pending.promise, (async () => checkOrder())()]);
 
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let onAbort: (() => void) | undefined;
@@ -672,21 +684,29 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		});
 
 		try {
-			return await Promise.race([pending.promise, ended]);
+			const value = await Promise.race([pending.promise, ended]);
+			// It may have arrived before, but behind others that were still in work
+			checkOrder();
+			return value;
 		} finally {
 			clearTimeout(timer);
 			if (onAbort) signal?.removeEventListener("abort", onAbort);
 		}
 	}
 
-	/** What a strict wait step was started for has happened before */
-	protected strictOrderError({ step, takenAt = performance.now() }: Hook): UsageError {
+	/** What a strict wait step was started for has happened before, by so many milliseconds */
+	protected strictOrderError(step: Step, elapsed: number, hint = this.strictOrderHint(step)): UsageError {
 		return createError("ERR_STRICT_ORDER", {
 			...this.place(),
 			awaited: describeAwaited(step),
-			elapsed: Math.max(1, Math.round(performance.now() - takenAt)),
+			elapsed: Math.max(1, Math.round(elapsed)),
 			method: step.type,
+			hint,
 		});
+	}
+
+	protected strictOrderHint({ type }: Step): string {
+		return `remove strictOrder to accept it, or move ${type}() directly after the step that causes it.`;
 	}
 
 	private waitTimeout(hook: Hook, timeout: number, steps?: readonly Step[]): Error {
@@ -740,9 +760,9 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 	}
 
 	/** A wait step has got its message, no other one will reach it */
-	private noteTaken(hook: Hook, type = stepOperation(hook.step)): void {
+	private noteTaken(hook: Hook, type: string | undefined, arrivedAt = performance.now()): void {
 		hook.taken = true;
-		hook.takenAt ??= performance.now();
+		hook.takenAt ??= arrivedAt;
 		if (type !== undefined) this.arrived.get(hook.testCaseId)?.noteTaken(type, hook.step);
 	}
 

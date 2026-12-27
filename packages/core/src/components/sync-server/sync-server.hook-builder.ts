@@ -12,7 +12,12 @@
 import type { UsageError } from "../../errors/testurio-error";
 import type { SchemaLike } from "../../validation";
 import { type ArgumentCheck, argumentsOf } from "../base/arguments";
-import { type DescribedArguments, PayloadHookBuilder, type ProxyArguments } from "../base/hook-builder";
+import {
+	type BaseHookBuilder,
+	type DescribedArguments,
+	PayloadHookBuilder,
+	type ProxyArguments,
+} from "../base/hook-builder";
 
 /** The method only makes sense for a proxy */
 export function needsTarget(check: ArgumentCheck): UsageError {
@@ -29,8 +34,13 @@ const NEEDS_TARGET = "it needs targetAddress, the address of the backend to whic
  *
  * @template TPayload - Request payload type (what comes in)
  * @template TResponse - Response type (what mockResponse should return)
+ * @template TSent - What proxy() may return as well, where the receiver gets another value than the one that was sent
  */
-export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> extends PayloadHookBuilder<TPayload> {
+export class SyncServerHookBuilder<
+	TPayload = unknown,
+	TResponse = unknown,
+	TSent = never,
+> extends PayloadHookBuilder<TPayload> {
 	/**
 	 * Add transform handler to modify the request before processing.
 	 *
@@ -39,7 +49,7 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	 */
 	transform<TResult = TPayload>(
 		...args: DescribedArguments<(payload: TPayload) => TResult | Promise<TResult>>
-	): SyncServerHookBuilder<TResult, TResponse> {
+	): SyncServerHookBuilder<TResult, TResponse, TSent> {
 		return this.addFunction("transform", args);
 	}
 
@@ -47,10 +57,15 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	 * Add proxy handler (forward message, optionally transform).
 	 * In proxy mode, the transformed payload is sent to the target server.
 	 *
-	 * @param args - The function, or a description and the function
+	 * @param args - The function, or a description and the function. It returns the message as it arrived, or as
+	 *   a client or a mock writes it, for example with a FormData as body.
 	 * @returns this for chaining
 	 */
-	proxy(...args: ProxyArguments<(payload: TPayload) => TPayload | Promise<TPayload>>): this {
+	proxy(...args: ProxyArguments<(payload: TPayload) => TPayload | Promise<TPayload>>): this;
+	proxy(
+		...args: DescribedArguments<(payload: TPayload) => TPayload | TSent | Promise<TPayload | TSent>>
+	): SyncServerHookBuilder<TPayload | TSent, TResponse, TSent>;
+	proxy(...args: ProxyArguments<(payload: TPayload) => unknown>): BaseHookBuilder {
 		const { component } = this.step;
 		if ("isProxy" in component && !component.isProxy) throw needsTarget(argumentsOf(this.step, "proxy"));
 		return this.addProxy(args);
@@ -78,8 +93,8 @@ export class SyncServerHookBuilder<TPayload = unknown, TResponse = unknown> exte
 	 * @returns hook builder with validated type
 	 */
 	validate(): this;
-	validate<TOutput>(schema: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse>;
-	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse> {
+	validate<TOutput>(schema: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse, TSent>;
+	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse, TSent> {
 		const stepParams = this.step.params as Record<string, unknown>;
 		return this.addValidation(schema, stepParams.messageType, this.step.type === "onResponse" ? "response" : "request");
 	}

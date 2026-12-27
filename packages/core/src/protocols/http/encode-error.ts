@@ -51,7 +51,7 @@ const FIXES: Record<string, string> = {
 	RegExp: "write its source.",
 	URLSearchParams: "write its text, or make it the whole body.",
 };
-const WHOLE_BODY = new Set(["FormData", "Blob", "File", "ArrayBuffer", "ReadableStream"]);
+const WHOLE_BODY = new Set(["FormData", "Blob", "File", "ArrayBuffer", "DataView", "ReadableStream"]);
 
 function describeLost(value: object, place: string): Problem {
 	const name = types.isNativeError(value) ? "Error" : value.constructor?.name || "object";

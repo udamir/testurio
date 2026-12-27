@@ -48,6 +48,7 @@ With [`@testurio/vitest`](/guide/test-runner):
 ## Generated Schemas
 
 - `z.number()` refuses `NaN` and `Infinity`. A `double` or `float` of a `.proto` file with such a value fails the validation. Switch it off for the component with `validation`, or change the generated schema.
+- gRPC streams: a message whose `oneof` is not set has no name in the generated files. It arrives with the name of the method.
 
 ## Message Queues
 

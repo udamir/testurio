@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 import { toError } from "../../utils";
-import { isWebBody } from "../../web-values";
+import { bytesOf, isWebBody } from "../../web-values";
 import { encodeError, findLost } from "./encode-error";
 import { encodeWebBody } from "./web-body";
 import type { BodyBytes, WireBody } from "./wire.types";
@@ -98,11 +98,11 @@ export interface EncodedBody {
 
 /**
  * The bytes of a body of the user. undefined is no body, null is JSON null. A string is sent as it is
- * when its type is not JSON; without a type it is JSON as well.
+ * when its type is not JSON; without a type it is JSON as well. Typed arrays and a DataView are bytes.
  */
 export function encodeBody(body: unknown, contentType?: string): EncodedBody {
 	if (body === undefined) return {};
-	if (body instanceof Uint8Array) return { bytes: body, contentType: contentType ?? BYTES_TYPE };
+	if (ArrayBuffer.isView(body)) return { bytes: bytesOf(body), contentType: contentType ?? BYTES_TYPE };
 	if (typeof body === "string") {
 		if (contentType !== undefined && kindOf(contentType) !== "json") return { bytes: Buffer.from(body), contentType };
 	} else if (isWebBody(body)) {

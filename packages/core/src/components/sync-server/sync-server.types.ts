@@ -97,6 +97,19 @@ export type ProxyResponse<A, K> = WithStatus<
 /** What a mock may return */
 export type MockAnswer<A, K> = WithStatus<A, ExtractServerResponse<A, K>> | FailedAnswer<A>;
 
+/** The request that `proxy()` may send on, when a client writes it in another way than the hooks get it */
+export type ProxyRequest<A, K> =
+	IsSyncLooseMode<ProtocolService<A>> extends true
+		? never
+		: K extends keyof ProtocolService<A>
+			? ProtocolService<A>[K] extends { request: infer R }
+				? R
+				: never
+			: never;
+
+/** The response that `proxy()` may return: also as a mock writes it */
+export type ProxyAnswer<A, K> = WithStatus<A, ExtractServerResponse<A, K>>;
+
 /** Which requests a hook takes, besides its operation */
 export interface ServerHookMatcher<TRequest> {
 	/** Return true to take the request. It must not be async. */

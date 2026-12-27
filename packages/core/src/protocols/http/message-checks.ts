@@ -13,6 +13,7 @@ import type { HttpHeaders, HttpResponse } from "./http.types";
 import { encodeContent } from "./proxy";
 import { isQueryValue, queryValues } from "./query";
 import { compilePath, fieldsOfSchema, METHOD, routeOfSchema } from "./routes";
+import { stopOf } from "./web-body";
 import type { EncodedResponse } from "./wire.types";
 
 /** Statuses whose responses never have a body */
@@ -71,7 +72,9 @@ export function checkAnswer(answer: unknown): InvalidPart | undefined {
 	try {
 		const response = encode({ code, headers: headers as HttpHeaders, body });
 		encoded.set(answer, response);
-		if (response.body instanceof Promise) noteAnswerWork(answer, response.body);
+		if (response.body instanceof Promise) {
+			noteAnswerWork(answer, { done: response.body, stop: stopOf(response.body) });
+		}
 		return undefined;
 	} catch (cause) {
 		// It says what to do

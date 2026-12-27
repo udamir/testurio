@@ -468,7 +468,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	private handleInvalidEvent(message: Message, error: Error): void {
 		for (const hook of this.hooks.candidates(message.type)) {
 			if (!hook.pending || hook.taken || !this.matches(hook, message)) continue;
-			this.rejectHook(hook, error);
+			this.failWait(hook, error);
 			return;
 		}
 		this.trackUnhandledError(error);
