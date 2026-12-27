@@ -97,7 +97,21 @@ const users = new GrpcUnaryProtocol({ protoPath: 'service.proto', schema: userSe
 const usersTypesOnly = new GrpcUnaryProtocol<UserService>({ protoPath: 'service.proto' });
 ```
 
-The schemas of a streaming service are in `userServiceStreamsSchema`, with the name of the method as key: `schema: userServiceStreamsSchema.Watch`.
+The schemas of a streaming service are in `userServiceStreamsSchema`, with the name of the method as key:
+
+```typescript
+import { GrpcStreamProtocol } from '@testurio/protocol-grpc';
+import { userServiceStreamsSchema } from './service.schema';
+
+const watch = new GrpcStreamProtocol({
+  protoPath: 'service.proto',
+  serviceName: 'UserService',
+  methodName: 'Watch',
+  schema: userServiceStreamsSchema.Watch,
+});
+```
+
+The messages have the names of the [message types](/api/protocol-grpc#message-types): the field of the `oneof` that is set, otherwise the name of the method.
 
 ## Operation ID Fallback
 

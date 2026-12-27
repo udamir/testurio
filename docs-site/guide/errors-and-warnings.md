@@ -34,6 +34,7 @@ const result = await scenario.run(tc);
 for (const { name, status, failure } of result.testCases) {
   if (failure) console.log(name, status, failure.code, failure.step, failure.component);
 }
+if (!result.passed) process.exitCode = 1;
 ```
 
 `failure.error` is the original error object, `failure.expected` and `failure.actual` are the values of a check.
@@ -45,7 +46,7 @@ A warning tells that a test probably does not test what it seems to. It does not
 | Code | Example |
 |---|---|
 | `WARN_UNUSED_HOOK` | A mock was never asked |
-| `WARN_UNEXPECTED_MESSAGE` | A request arrived that no hook wanted |
+| `WARN_UNEXPECTED_MESSAGE` | A request arrived that no hook wanted, or a queue message that came [twice](/examples/message-queues#exactly-one-message) |
 | `WARN_UNREACHABLE_MOCK` | A mock before it answers every call |
 | `WARN_NO_STEPS` | A test case or a run is empty |
 | `WARN_DUPLICATE_TEST_NAME` | Two test cases of a run have one name |

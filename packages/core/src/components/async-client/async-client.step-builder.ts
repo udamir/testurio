@@ -6,8 +6,8 @@
  *   send() -> onEvent()/waitEvent()
  *
  * Event handling methods:
- * - onEvent(): Non-strict - works regardless of timing (event can arrive before step starts)
- * - waitEvent(): Strict - must be waiting when event arrives (error if event arrives early)
+ * - onEvent(): Handles every event, whenever it arrives
+ * - waitEvent(): Needs one event. It can arrive before the step starts, unless the step has strictOrder.
  *
  * Per design:
  * - Contains NO logic, only step registration
@@ -23,6 +23,7 @@ import type {
 } from "../../protocols/base";
 import type { ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
+import type { WaitOptions } from "../base/wait-options";
 import { AsyncClientHookBuilder } from "./async-client.hook-builder";
 import type { ExtractEventPayload, ExtractMessagePayload } from "./async-client.types";
 
@@ -98,10 +99,9 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Wait for disconnection from server (STRICT).
+	 * Wait for disconnection from server.
 	 *
-	 * Must be waiting when disconnect happens - error if disconnect happens before step starts.
-	 * Use this when you expect the server to close the connection.
+	 * An ending earlier in the test case counts as well. One ending is for one waitDisconnect().
 	 *
 	 * The handlers receive the reason. Without an assertion every ending is accepted,
 	 * also one that the protocol regards as a failure.
@@ -112,18 +112,18 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * client.waitDisconnect().timeout(1000).assert((reason) => reason.code === status.UNAVAILABLE);
 	 * ```
 	 *
-	 * @param options.matcher - Accept only an ending with this reason. As for waitEvent(), the
-	 *   strict ordering check is then off: an ending before the step started is accepted too.
+	 * @param options.matcher - Accept only an ending with this reason
+	 * @param options.strictOrder - An ending before the step started is an error
 	 */
-	waitDisconnect(options?: {
-		matcher?: (reason: DisconnectReason) => boolean;
-	}): AsyncClientHookBuilder<DisconnectReason> {
-		this.argumentsOf("waitDisconnect").hookOptions(options);
+	waitDisconnect(
+		options?: { matcher?: (reason: DisconnectReason) => boolean } & WaitOptions
+	): AsyncClientHookBuilder<DisconnectReason> {
+		this.argumentsOf("waitDisconnect").hookOptions(options, ["matcher", "strictOrder"]);
 		return this.registerStep(
 			{
 				type: "waitDisconnect",
 				description: `Wait for disconnection`,
-				params: { matcher: options?.matcher },
+				params: { matcher: options?.matcher, strictOrder: options?.strictOrder },
 				handlers: [],
 				mode: "wait",
 			},
@@ -132,9 +132,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Handle disconnection from server (NON-STRICT)
-	 *
-	 * Flexible timing - works regardless of whether the connection ends before or after the step starts.
+	 * Handle disconnection from server, whether the connection ends before or after the step starts.
 	 * Does not fail when the connection stays open: use waitDisconnect() to require the ending.
 	 *
 	 * @example
@@ -157,10 +155,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Handle event from server (NON-STRICT)
-	 *
-	 * Flexible timing - works regardless of whether event arrives before or after step starts.
-	 * Use this when step order might vary, or testing scenarios where timing is unpredictable.
+	 * Handle every event from the server, whether it arrives before or after the step starts.
 	 *
 	 * @param eventType - Event type to match
 	 * @param options - Optional settings: matcher to filter by payload
@@ -188,21 +183,21 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Wait for event from server (STRICT)
+	 * Wait for an event from the server.
 	 *
-	 * Must be waiting when event arrives - error if event arrives before step starts.
-	 * Use this when you want strict ordering enforced, fail-fast if test logic is wrong.
+	 * An event that arrived earlier in the test case counts as well. Every wait step needs its own event.
 	 *
 	 * @param eventType - Event type to match
-	 * @param options - Optional settings: matcher to filter by payload
+	 * @param options.matcher - Filter by payload
+	 * @param options.strictOrder - An event before the step started is an error
 	 */
 	waitEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
 		eventType: K,
-		options?: { matcher?: (payload: TPayload) => boolean }
+		options?: { matcher?: (payload: TPayload) => boolean } & WaitOptions
 	): AsyncClientHookBuilder<TPayload> {
 		const check = this.argumentsOf("waitEvent");
 		check.name("eventType", eventType);
-		check.hookOptions(options);
+		check.hookOptions(options, ["matcher", "strictOrder"]);
 		return this.registerStep(
 			{
 				type: "waitEvent",
@@ -210,6 +205,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				params: {
 					eventType,
 					matcher: options?.matcher,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",

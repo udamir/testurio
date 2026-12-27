@@ -64,7 +64,8 @@ export type ExtractServerRequest<A, K> =
  * - Returns protocol's raw response type (e.g., HttpResponse)
  *
  * In strict mode (with type parameter):
- * - Returns the typed response from service definition
+ * - Returns the typed response from service definition. `responses` is what a server may write when the other
+ *   side reads it as another value.
  * - Protocol-specific response wrapping should be defined in service definition
  *
  * @template A - Protocol type
@@ -81,11 +82,20 @@ export type ExtractServerResponse<A, K> =
 					: ProtocolService<A>[K]
 			: ProtocolRawResponse<A>;
 
-/** The response of a backend, for the hooks of a proxy */
-export type ProxyResponse<A, K> = WithStatus<A, ExtractServerResponse<A, K>>;
+/** The response of a backend, for the hooks of a proxy. As a client gets it: a mock may write it in another way. */
+export type ProxyResponse<A, K> = WithStatus<
+	A,
+	IsSyncLooseMode<ProtocolService<A>> extends true
+		? ProtocolRawResponse<A>
+		: K extends keyof ProtocolService<A>
+			? ProtocolService<A>[K] extends { response: infer R }
+				? R
+				: ExtractServerResponse<A, K>
+			: ProtocolRawResponse<A>
+>;
 
 /** What a mock may return */
-export type MockAnswer<A, K> = ProxyResponse<A, K> | FailedAnswer<A>;
+export type MockAnswer<A, K> = WithStatus<A, ExtractServerResponse<A, K>> | FailedAnswer<A>;
 
 /** Which requests a hook takes, besides its operation */
 export interface ServerHookMatcher<TRequest> {
@@ -93,15 +103,19 @@ export interface ServerHookMatcher<TRequest> {
 	matcher?: (request: TRequest) => boolean;
 }
 
+/** Also where the options of the protocol may have any name */
+type NoWait = { strictOrder?: never };
+
 /**
  * Further arguments of the hooks of a server. Method and path of HTTP can only be missing when the
  * protocol has a schema, which holds them at runtime.
  *
  * @template A - Protocol type
  * @template K - Operation/method key
+ * @template O - Further options of the step
  */
-export type ServerHookArguments<A, K> = A extends { readonly $route: infer R }
+export type ServerHookArguments<A, K, O = NoWait> = A extends { readonly $route: infer R }
 	? Partial<R> extends R
-		? [options?: R & ServerHookMatcher<ExtractServerRequest<A, K>>]
-		: [options: R & ServerHookMatcher<ExtractServerRequest<A, K>>]
-	: [options?: ProtocolRequestOptions<A> & ServerHookMatcher<ExtractServerRequest<A, K>>];
+		? [options?: R & ServerHookMatcher<ExtractServerRequest<A, K>> & O]
+		: [options: R & ServerHookMatcher<ExtractServerRequest<A, K>> & O]
+	: [options?: ProtocolRequestOptions<A> & ServerHookMatcher<ExtractServerRequest<A, K>> & O];

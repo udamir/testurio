@@ -16,7 +16,8 @@ import {
 } from "./headers";
 import type { HttpHeaders, HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
 import { queryText, queryValues } from "./query";
-import type { FullRequest, FullResponse, HeaderList } from "./wire.types";
+import { hasOwnType } from "./web-body";
+import type { BodyBytes, EncodedRequest, EncodedResponse, FullRequest, FullResponse, HeaderList } from "./wire.types";
 
 /** A message as it arrived */
 interface Original<W> {
@@ -81,8 +82,13 @@ export function receiveResponse(original: Original<FullResponse>): HttpResponse 
 	return response;
 }
 
+interface EncodedContent {
+	headers: HeaderList;
+	body?: BodyBytes;
+}
+
 /** Encode a new body. Its length is written by the one who sends it. */
-function withBody(headers: HeaderList, body: unknown): { headers: HeaderList; body?: Uint8Array } {
+function withBody(headers: HeaderList, body: unknown): EncodedContent {
 	const list = withoutHeaders(headers, ["content-length", "transfer-encoding"]);
 	const given = getHeader(list, "content-type");
 	const { bytes, contentType } = encodeBody(body, given);
@@ -91,7 +97,7 @@ function withBody(headers: HeaderList, body: unknown): { headers: HeaderList; bo
 }
 
 /** The headers and bytes of a message of the user */
-export function encodeContent({ headers, body }: Content): { headers: HeaderList; body?: Uint8Array } {
+export function encodeContent({ headers, body }: Content): EncodedContent {
 	return withBody(toHeaderList(headers), body);
 }
 
@@ -100,11 +106,13 @@ function changeContent(
 	original: { headers: HeaderList; body?: Uint8Array },
 	before: Content,
 	after: Content
-): { headers: HeaderList; body?: Uint8Array } {
+): EncodedContent {
 	const headers = changeHeaders(original.headers, before.headers ?? {}, after.headers);
 	if (isDeepStrictEqual(before.body, after.body)) return { headers, body: original.body };
-	const isSameEncoding = after.headers?.["content-encoding"] === before.headers?.["content-encoding"];
-	return withBody(isSameEncoding ? withoutHeaders(headers, ["content-encoding"]) : headers, after.body);
+	const isSame = (name: string) => after.headers?.[name] === before.headers?.[name];
+	// What the hook left as it was describes the old body
+	const old = ["content-encoding", ...(hasOwnType(after.body) ? ["content-type"] : [])].filter(isSame);
+	return withBody(withoutHeaders(headers, old), after.body);
 }
 
 /**
@@ -113,7 +121,7 @@ function changeContent(
  * @param received - The request as `receiveRequest()` gave it
  * @param request - What the hooks made of it, or the same object
  */
-export function requestToForward(received: HttpRequest, request: HttpRequestOptions): FullRequest | undefined {
+export function requestToForward(received: HttpRequest, request: HttpRequestOptions): EncodedRequest | undefined {
 	const original = requests.get(received);
 	if (!original) return undefined;
 	const before = parseRequest(original);
@@ -135,7 +143,7 @@ export function requestToForward(received: HttpRequest, request: HttpRequestOpti
  * @param received - The response as `receiveResponse()` gave it
  * @param response - What the hooks made of it, or the same object
  */
-export function responseToReturn(received: HttpResponse, response: HttpResponse): FullResponse | undefined {
+export function responseToReturn(received: HttpResponse, response: HttpResponse): EncodedResponse | undefined {
 	const original = responses.get(received);
 	if (!original) return undefined;
 	const before = parseResponse(original);

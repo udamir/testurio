@@ -2,7 +2,9 @@
  * Removes secrets from texts and values before anybody sees them.
  */
 
+import { types } from "node:util";
 import { isDeepEqual } from "../components/base/expect/deep-equal";
+import { isWebBody, type WebBody } from "../web-values";
 
 const HIDDEN = "***";
 /** In the place of a secret that is not the expected one */
@@ -23,13 +25,18 @@ const QUOTED = new RegExp(
 );
 const HEADER = /\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*:\s*)(?!["'\\*])([^\r\n"']+)/gi;
 const PLAIN = new RegExp(`((?:^|[^\\w-])(?:${SECRET_WORD})\\s*[=:]\\s*)(?!\\\\?["']|\\*{3})([^\\s&,;"'}\\])]+)`, "gi");
+/** A field of a multipart body: its headers, an empty line and its value up to the next boundary */
+const FORM_PART = new RegExp(
+	`(form-data;[^\\r\\n]*\\bname="(?:${SECRET_WORD})"[^\\r\\n]*(?:\\r\\n[^\\r\\n]+)*\\r\\n\\r\\n)([\\s\\S]*?)(?=\\r\\n--|$)`,
+	"gi"
+);
 
 /**
  * Every pattern above needs one of these. Most texts and bytes have none, and the search for one is fast in large
  * ones. A name alone is not enough: "key" and "://" are in most large random values.
  */
 const MAY_HAVE_SECRET =
-	/(?:pass(?:word|wd|phrase)|secret|token|key|authorization|cookie)(?:\\?["'])?\s*[:=]|PRIVATE KEY|[a-z\d+.-]:\/\/[^ \r\n/:?#"']*:[^ \r\n/?#"']*@/i;
+	/(?:pass(?:word|wd|phrase)|secret|token|key|authorization|cookie)(?:\\?["'])?\s*[:=]|PRIVATE KEY|form-data;|[a-z\d+.-]:\/\/[^ \r\n/:?#"']*:[^ \r\n/?#"']*@/i;
 
 /** Hide secrets in a text. `known` are secrets of the component that a driver may repeat in its texts. */
 export function redactText(text: string, known: readonly string[] = []): string {
@@ -52,6 +59,7 @@ function hideIn(text: string, hide: Hide): string {
 			QUOTED,
 			(_, start: string, quote: string, secret: string) => `${start}${quote}${hide(secret, QUOTED)}${quote}`
 		)
+		.replace(FORM_PART, (_, start: string, secret: string) => `${start}${hide(secret, FORM_PART)}`)
 		.replace(HEADER, (_, name: string, colon: string, secret: string) => `${name}${colon}${hide(secret, HEADER)}`)
 		.replace(PLAIN, (_, start: string, secret: string) => `${start}${hide(secret, PLAIN)}`);
 }
@@ -62,7 +70,10 @@ function keepMark(secret: unknown): string {
 	return typeof secret === "string" && secret.trim() === HIDDEN_OTHER ? secret : HIDDEN;
 }
 
-/** A copy of plain objects, lists, bytes, Map, Set and Error without secrets; other objects stay what they are */
+/**
+ * A copy of plain objects, lists, bytes, Map, Set and Error without secrets. A FormData, a Blob and the like become
+ * what `printWebBody()` gives; other objects stay what they are.
+ */
 export function redactValue(value: unknown): unknown {
 	return copy(value, { done: new Map(), toPlain: false });
 }
@@ -161,6 +172,11 @@ function copyObject(value: object, copies: Copies): unknown {
 			!toPlain || bytes !== value ? bytes : Buffer.isBuffer(value) ? Buffer.from(value) : structuredClone(value);
 		done.set(value, result);
 		return result;
+	}
+	if (isWebBody(value) && !types.isArrayBuffer(value)) {
+		const plain = copy(printWebBody(value), copies);
+		done.set(value, plain);
+		return plain;
 	}
 	if (toPlain) {
 		// Before toJSON(), which dates have as well
@@ -437,6 +453,19 @@ interface PrintedBytes {
 /** Bytes as messages and reports show them */
 export function printBytes(bytes: Uint8Array): PrintedBytes {
 	return { __type: bytes.constructor.name, length: bytes.length, hex: hexOf(bytes) };
+}
+
+/** A body of the web platform as messages and reports show it. A Blob or a stream is not read for that. */
+export function printWebBody(body: WebBody): object {
+	if (types.isArrayBuffer(body)) return { ...printBytes(new Uint8Array(body)), __type: "ArrayBuffer" };
+	if (body instanceof FormData || body instanceof URLSearchParams) {
+		const fields: [string, unknown][] = [...body.entries()];
+		const entries = fields.map(([name, value]) => [name, isSecretField({}, name) ? HIDDEN : value]);
+		return { __type: body instanceof FormData ? "FormData" : "URLSearchParams", entries };
+	}
+	if (!(body instanceof Blob)) return { __type: "ReadableStream" };
+	const { type, size } = body;
+	return body instanceof File ? { __type: "File", name: body.name, type, size } : { __type: "Blob", type, size };
 }
 
 /** Hex of the first `limit` bytes without secrets */

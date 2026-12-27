@@ -75,7 +75,7 @@ const getUser = testCase('Get user by ID', (test) => {
 });
 
 const result = await scenario.run(getUser);
-console.log(result.passed); // true
+if (!result.passed) process.exitCode = 1;
 ```
 
 ## Packages

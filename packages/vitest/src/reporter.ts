@@ -221,9 +221,10 @@ export class TesturioReporter extends VerboseReporter {
 	}
 
 	override async onTestRunEnd(...run: EndArguments): Promise<void> {
-		const [modules, , reason] = run;
+		const [modules, unhandledErrors, reason] = run;
 		this.endLive();
-		const warnings = await this.bridge.finish(modules, reason === "interrupted");
+		const unhandled = this.ctx.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors;
+		const warnings = await this.bridge.finish(modules, unhandled, reason === "interrupted");
 		this.printWarnings("reporters", hiddenWarnings(warnings, undefined));
 		super.onTestRunEnd(...run);
 	}

@@ -30,12 +30,14 @@ const SPECIFICATIONS = [
 	"fixtures/cli/slashes.yaml",
 	"fixtures/cli/runtime-types.proto",
 	"fixtures/cli/shared-oneofs.proto",
+	"fixtures/cli/stream-oneofs.proto",
 	"fixtures/no-operation-ids.yaml",
 	"fixtures/petstore-split/openapi.yaml",
 	"fixtures/petstore.yaml",
 	"proto/grpc-greeter-v1.proto",
 	"proto/grpc-greeter-v2.proto",
 	"proto/grpc-shapes.proto",
+	"proto/route_guide.proto",
 	"proto/test-service.proto",
 ];
 

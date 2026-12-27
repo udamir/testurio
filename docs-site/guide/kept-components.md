@@ -48,8 +48,10 @@ const subscribe = testCase('subscribe', (test) => {
 });
 
 try {
-  await scenario({ name: 'Users', components: [proxy, client] }).run(getUser);
-  await scenario({ name: 'Feed', components: [proxy, feed] }).run(subscribe); // the same proxy, still running
+  const users = await scenario({ name: 'Users', components: [proxy, client] }).run(getUser);
+  // The same proxy, still running
+  const live = await scenario({ name: 'Feed', components: [proxy, feed] }).run(subscribe);
+  if (!users.passed || !live.passed) process.exitCode = 1;
 } finally {
   await stopKept();
 }

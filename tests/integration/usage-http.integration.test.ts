@@ -134,22 +134,22 @@ describe("T-USE-61: waits and requests in the wrong order", () => {
 		expect(result.error).toContain('use onRequest(), or move waitRequest("g") behind step 2 request("g")');
 	});
 
-	it("waitRequest() after the request has arrived", async () => {
+	it("waitRequest() with strictOrder after the request has arrived", async () => {
 		const { server, client, components } = createPair();
 		const result = await runCase(components, (test) => {
 			test.use(client).request("g", G).onResponse();
 			test
 				.use(server)
-				.waitRequest("g", G)
+				.waitRequest("g", { ...G, strictOrder: true })
 				.mockResponse(() => ({ code: 200 }));
 		});
 		expect(result.failure?.code).toBe("ERR_STRICT_ORDER");
 		expect(result.error).toMatch(
-			/request "g" arrived \d+ ms before waitRequest\(\) of Server "srv"[\s\S]*use onRequest\(\)/
+			/request "g" arrived \d+ ms before waitRequest\(\) of Server "srv"[\s\S]*Fix: remove strictOrder/
 		);
 	});
 
-	it("waitResponse() with a slow and with a fast answer", async () => {
+	it("waitResponse() with strictOrder, with a slow and with a fast answer", async () => {
 		const run = (pause: number) => {
 			const { server, client, components } = createPair();
 			return runCase(components, (test) => {
@@ -161,7 +161,7 @@ describe("T-USE-61: waits and requests in the wrong order", () => {
 					.mockResponse(() => ({ code: 200 }));
 				api.request("g", G);
 				act(test, () => sleep(pause));
-				api.waitResponse("g");
+				api.waitResponse("g", { strictOrder: true });
 			});
 		};
 		const slow = await run(0);
@@ -169,7 +169,7 @@ describe("T-USE-61: waits and requests in the wrong order", () => {
 		const fast = await run(150);
 		expect(fast.failure?.code).toBe("ERR_STRICT_ORDER");
 		expect(fast.error).toMatch(
-			/response "g" arrived \d+ ms before waitResponse\(\) of Client "api"[\s\S]*use onResponse\(\)/
+			/response "g" arrived \d+ ms before waitResponse\(\) of Client "api"[\s\S]*Fix: remove strictOrder/
 		);
 	});
 });

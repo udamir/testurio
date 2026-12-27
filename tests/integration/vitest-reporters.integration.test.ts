@@ -60,7 +60,7 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 
 		it("T-50: writes the files that a reporter in the tests writes", () => {
 			const files = readAllure(now);
-			expect(files).toHaveLength(15);
+			expect(files).toHaveLength(16);
 			expect(files).toEqual(readAllure(before));
 			const text = files.join("\n");
 			// Payloads, a failed start and a failed stop
@@ -70,6 +70,9 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			expect(readable(text)).not.toContain("s3cret");
 			// F5: what toJSON() gives, not the fields of the class
 			expect(text).toContain("10.5 EUR");
+			// The other values of the body were sent, and are shown with their content
+			expect(text).toContain("refused: password=***");
+			expect(text).not.toContain("ERR_ENCODE");
 		});
 	});
 
@@ -304,6 +307,7 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 	it("T-116: a test during which the process ends is broken, and its scenario has not passed", async () => {
 		const run = await runReported(["reports/crash"], { env: { CRASH: "test" } });
 		const lost = "The process of the test file has ended before the scenario was over.";
+		const during = "The process of the test file has ended during a test.";
 
 		expect(run.exitCode).toBe(1);
 		expect(run.story("Before").at(-1)).toBe("onComplete Before");
@@ -313,10 +317,10 @@ describe("Reporters of testurio", { timeout: 120_000 }, () => {
 			"onTestCaseComplete First passed",
 			"onTestCaseStart Second",
 			"onTestCaseComplete Second broken",
-			`onError Error ${lost}`,
+			`onError Error ${during}`,
 			"onComplete Crash",
 		]);
-		expect(run.of("onTestCaseComplete").at(-1)?.error).toBe("The process of the test file has ended during this test.");
+		expect(run.of("onTestCaseComplete").at(-1)?.error).toBe(during);
 		expect(run.story("Later")).toEqual(["onStart Later", `onError Error ${lost}`, "onComplete Later"]);
 		expect(run.of("onComplete").map(({ name, passed }) => `${name} ${passed}`)).toEqual([
 			"Before true",

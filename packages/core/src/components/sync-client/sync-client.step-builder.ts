@@ -6,8 +6,8 @@
  *   request() -> onResponse()/waitResponse()
  *
  * Response handling methods:
- * - onResponse(): Non-strict - works regardless of timing (response can arrive before step starts)
- * - waitResponse(): Strict - must be waiting when response arrives (error if response arrives early)
+ * - onResponse() / waitResponse(): the response can arrive before or after the step starts
+ * - waitResponse() with strictOrder: it is an error when the response arrives before the step starts
  *
  * Per design:
  * - Contains NO logic, only step registration
@@ -27,6 +27,7 @@ import type { RetryOptions, RetryPredicate } from "../base/retry.types";
 import type { Step, ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
 import { stepOperation } from "../base/wait-message";
+import type { WaitOptions } from "../base/wait-options";
 import { DeclaredRequests } from "./declared-requests";
 import type { Client } from "./sync-client.component";
 import { SyncClientHookBuilder } from "./sync-client.hook-builder";
@@ -150,12 +151,12 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 * ```typescript
 	 * // Without chaining (existing pattern)
 	 * api.request("getUsers", { method: "GET", path: "/users" });
-	 * api.onResponse("getUsers").assert((res) => res.status === 200);
+	 * api.onResponse("getUsers").assert((res) => res.code === 200);
 	 *
 	 * // With chaining (new pattern)
 	 * api.request("getUsers", { method: "GET", path: "/users" })
 	 *    .onResponse()
-	 *    .assert((res) => res.status === 200);
+	 *    .assert((res) => res.code === 200);
 	 *
 	 * // With retry
 	 * api.request("getStatus", { method: "GET", path: "/status" })
@@ -187,10 +188,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	}
 
 	/**
-	 * Register a hook to handle response (NON-STRICT)
-	 *
-	 * Flexible timing - works regardless of whether response arrives before or after step starts.
-	 * Use this when step order might vary, or testing scenarios where timing is unpredictable.
+	 * Handle the response, whether it arrives before or after the step starts.
 	 *
 	 * It gets the response of the request with the same trace id. Without one: of the oldest request of this
 	 * operation above it that has no response step yet, or of the latest when all have one.
@@ -202,24 +200,26 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		messageType: K,
 		traceId?: string
 	): SyncClientHookBuilder<TResponse> {
-		return this.responseStep<TResponse>("onResponse", this.requestOf("onResponse", messageType, traceId), traceId);
+		return this.responseStep<TResponse>("onResponse", this.requestOf("onResponse", messageType, traceId), { traceId });
 	}
 
 	/**
-	 * Wait for response (STRICT)
-	 *
-	 * Must be waiting when response arrives - error if response arrives before step starts.
-	 * Use this when you want strict ordering enforced, fail-fast if test logic is wrong.
+	 * Wait for the response. One that has arrived already counts as well.
 	 * Which response it gets is the same as for `onResponse()`.
 	 *
 	 * @param messageType - Message type to match
-	 * @param traceId - Optional traceId for explicit correlation
+	 * @param traceIdOrOptions - Trace id for explicit correlation, alone or in the options. With
+	 *   `strictOrder: true` a response before this step is an error.
 	 */
 	waitResponse<K extends SyncOperationId<P>, TResponse = ExtractClientResponse<P, K>>(
 		messageType: K,
-		traceId?: string
+		traceIdOrOptions?: string | WaitResponseOptions
 	): SyncClientHookBuilder<TResponse> {
-		return this.responseStep<TResponse>("waitResponse", this.requestOf("waitResponse", messageType, traceId), traceId);
+		const options = typeof traceIdOrOptions === "string" ? { traceId: traceIdOrOptions } : (traceIdOrOptions ?? {});
+		this.argumentsOf("waitResponse").hookOptions(options, ["traceId", "strictOrder"]);
+		const { traceId, strictOrder } = options;
+		const request = this.requestOf("waitResponse", messageType, traceId);
+		return this.responseStep<TResponse>("waitResponse", request, { traceId, strictOrder });
 	}
 
 	private requestOf(method: ResponseStepType, operation: string, traceId?: string): Step {
@@ -242,7 +242,7 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	responseStep<TResponse>(
 		type: ResponseStepType,
 		request: Step,
-		traceId = (request.params as { traceId?: string }).traceId
+		{ traceId = (request.params as { traceId?: string }).traceId, strictOrder }: WaitResponseOptions = {}
 	): SyncClientHookBuilder<TResponse> {
 		const operation = stepOperation(request) ?? "";
 		const isWait = type === "waitResponse";
@@ -251,13 +251,18 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 			{
 				type,
 				description: `${isWait ? "Wait for response" : "Handle response for"} ${operation}${traceId ? ` (${traceId})` : ""}`,
-				params: { messageType: operation, traceId, request },
+				params: { messageType: operation, traceId, strictOrder, request },
 				handlers: [],
 				mode: isWait ? "wait" : "hook",
 			},
 			SyncClientHookBuilder<TResponse>
 		);
 	}
+}
+
+interface WaitResponseOptions extends WaitOptions {
+	/** Of the request whose response is waited for */
+	traceId?: string;
 }
 
 type ResponseStepType = "onResponse" | "waitResponse";

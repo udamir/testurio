@@ -34,6 +34,7 @@ const tc = testCase('publishes and receives a message', (test) => {
 });
 
 const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 ```
 
 Each test case has a consumer group of its own and subscribes to the topics of its hooks before the first step.

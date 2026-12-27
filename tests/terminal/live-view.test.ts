@@ -2,11 +2,14 @@
  * The live view in a terminal: real runs of Vitest, and what the window shows meanwhile.
  */
 
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { configFile, newFolder, projectConfig } from "../helpers/command-files";
 import { TerminalRun } from "../helpers/run-in-terminal";
-import { runVitest } from "../helpers/run-vitest";
+import { runVitest, TEMP } from "../helpers/run-vitest";
 
 const RUNNING = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
 const ESC = "\u001b";
@@ -541,6 +544,28 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		run.type("q");
 		await run.end();
 		expectClean(run, 0);
+	});
+
+	it("T-158: errors outside of the scenarios stand below the live view and in Allure", async () => {
+		const ALLURE_DIR = path.join(TEMP, randomUUID());
+		const env = { ALLURE_DIR, OUTSIDE: "load,reject" };
+		try {
+			const run = start(["reports/outside"], { reporters: ["./reports/reporter.ts"], rows: 40, env });
+			await run.end();
+			expectClean(run, 1);
+			expect(run.output).toMatch(MOVES);
+			expect(run.text()).toMatch(/Unhandled Rejection[\s\S]*nobody waits/);
+			const results = readdirSync(ALLURE_DIR).filter((file) => file.endsWith("-result.json"));
+			const broken = results
+				.map((file) => JSON.parse(readFileSync(path.join(ALLURE_DIR, file), "utf8")))
+				.filter(({ status }) => status === "broken");
+			expect(broken.map(({ name }) => name).sort()).toEqual([
+				"reports/outside/late.test.ts",
+				"reports/outside/load.test.ts",
+			]);
+		} finally {
+			rmSync(ALLURE_DIR, { recursive: true, force: true });
+		}
 	});
 });
 

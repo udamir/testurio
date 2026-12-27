@@ -187,6 +187,7 @@ const changeBothWays = testCase('change both directions', (test) => {
 });
 
 const jobResult = await jobs.run(changeBothWays);
+if (!jobResult.passed) process.exitCode = 1;
 ```
 
 Use `.drop()` for a message that must not reach the other side:

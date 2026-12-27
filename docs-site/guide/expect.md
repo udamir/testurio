@@ -1,6 +1,6 @@
 # Assertions with `expect()`
 
-`expect()` checks a value inside of `.assert()` and tells the expected and the received value when it fails. It is part of `testurio` and works with every test runner.
+`expect()` checks a value inside of `.assert()` and tells the expected and the received value when it fails. It is part of `testurio` and needs no test runner.
 
 <!-- snippet
 import { Client, ExpectAssertionError, HttpProtocol, expect, testCase } from 'testurio';

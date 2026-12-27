@@ -54,7 +54,7 @@ const wsClient = new AsyncClient('ws', {
 
 ## Automatic Validation
 
-With a schema every message is checked where it is sent and where it arrives. A message that does not fit fails the test case with `ERR_VALIDATION`. The check does not change the message: it is sent and handled as it is, without defaults or conversions of the schema.
+With a schema every message is checked where it is sent and where it arrives. A message that does not fit fails the test case with `ERR_VALIDATION`. The check does not change the message: it is sent and handled as it is, without defaults or conversions of the schema. The types are those of the result of the schema, so they are wrong for a field with `default()` or `z.coerce`: avoid both here.
 
 | Component | Checks | Switch |
 |---|---|---|

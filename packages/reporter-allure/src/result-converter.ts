@@ -21,7 +21,7 @@ import {
 	type StatusDetails,
 	type TestResultContainer,
 } from "allure-js-commons";
-import type { TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
+import type { EventRef, TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
 import { isSecretField, redactText, redactValue, safeStringify } from "testurio/internal";
 import type { AllureReporterOptions } from "./types";
 import type { AllureWriter } from "./writers/writer";
@@ -315,6 +315,41 @@ export function convertTestCase(
 		parameters: [],
 	};
 	return redactValue(result) as AllureTestResult;
+}
+
+/** The text of the run without the errors of its test cases: a failed start is in both */
+function ownError({ error, testCases }: TestResult): string {
+	let text = `\n${error ?? ""}\n`;
+	for (const testCase of testCases) {
+		if (testCase.error) text = text.replaceAll(`\n${testCase.error}\n`, () => "\n");
+	}
+	return text.trim();
+}
+
+/**
+ * A result for what failed outside of the test cases, for example stop() or a test file that did not load. Without it
+ * the report of a failed run could be green. Undefined when the test cases show everything.
+ */
+export function convertFailedRun(
+	run: TestResult & Partial<EventRef>,
+	options: AllureReporterOptions
+): AllureTestResult | undefined {
+	const { name, startTime, endTime, duration } = run;
+	const error = ownError(run) || undefined;
+	if (run.passed || (!error && run.failedTests > 0)) return undefined;
+	// It belongs to the first error
+	const stackTrace = error === run.error ? run.stackTrace : undefined;
+	const { id, file } = run.scenario ?? {};
+	const counts = { passedSteps: 0, failedSteps: 0, skippedSteps: 0, totalSteps: 0 };
+	const texts = { name: name || (id ?? "Test run"), error, stackTrace, warnings: [] };
+	const times = { startTime, endTime, duration };
+	return convertTestCase(
+		{ testCaseId: "", status: "broken", passed: false, steps: [], ...texts, ...times, ...counts },
+		options,
+		undefined,
+		// Only with a file the id is the same in every run. The name of such a run can be the file itself
+		file === undefined ? {} : { key: id, scenario: file === name ? undefined : file }
+	);
 }
 
 /**

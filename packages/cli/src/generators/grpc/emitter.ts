@@ -113,8 +113,8 @@ export function emitGrpcSchema(
 		for (const method of svc.methods) {
 			if (isUnary(method)) continue;
 			streamEntries.set(method, {
-				client: method.requestStreaming ? variants.entriesOf(method.requestType, "Client") : [],
-				server: method.responseStreaming ? variants.entriesOf(method.responseType, "Server") : [],
+				client: variants.entriesOf(method.requestType, "Client", method.name),
+				server: variants.entriesOf(method.responseType, "Server", method.name),
 			});
 		}
 	}
@@ -183,30 +183,15 @@ export function emitGrpcSchema(
 					.join("\n");
 
 				entries.push(`  ${propertyKey(method.name)}: {`);
-				if (clientFields) {
-					entries.push(`    clientMessages: {\n${clientFields}\n    };`);
-				}
-				if (serverFields) {
-					entries.push(`    serverMessages: {\n${serverFields}\n    };`);
-				}
+				entries.push(`    clientMessages: {\n${clientFields}\n    };`);
+				entries.push(`    serverMessages: {\n${serverFields}\n    };`);
 				entries.push(`  };`);
 			}
 
 			interfaceLines.push(`/**`);
-			interfaceLines.push(` * Schema-first (recommended, requires runtime validation support):`);
-			interfaceLines.push(` *   new GrpcStreamProtocol({`);
-			interfaceLines.push(` *     protoPath: ${protoPath},`);
-			interfaceLines.push(` *     schema: ${streamSchemaRef}.MethodName,`);
-			interfaceLines.push(` *     serviceName: '${svc.fullName}',`);
-			interfaceLines.push(` *     methodName: 'MethodName',`);
-			interfaceLines.push(` *   })`);
-			interfaceLines.push(` *`);
-			interfaceLines.push(` * Current usage (explicit generic, no runtime validation):`);
-			interfaceLines.push(` *   new GrpcStreamProtocol<${streamSvcName}['MethodName']>({`);
-			interfaceLines.push(` *     protoPath: ${protoPath},`);
-			interfaceLines.push(` *     serviceName: '${svc.fullName}',`);
-			interfaceLines.push(` *     methodName: 'MethodName',`);
-			interfaceLines.push(` *   })`);
+			interfaceLines.push(
+				...streamUsage(svc, streamMethods[0], { protoPath, schema: streamSchemaRef, type: streamSvcName })
+			);
 			interfaceLines.push(` */`);
 			interfaceLines.push(`export interface ${streamSvcName} {`);
 			interfaceLines.push(entries.join("\n"));
@@ -272,38 +257,19 @@ export function emitGrpcSchema(
 				const data = streamEntries.get(method);
 				if (!data) continue;
 
-				const methodParts: string[] = [];
-
-				if (data.client.length > 0) {
-					const clientFields = data.client.map((e) => `      ${propertyKey(e.key)}: ${e.schemaName},`).join("\n");
-					methodParts.push(`    clientMessages: {\n${clientFields}\n    },`);
-				}
-
-				if (data.server.length > 0) {
-					const serverFields = data.server.map((e) => `      ${propertyKey(e.key)}: ${e.schemaName},`).join("\n");
-					methodParts.push(`    serverMessages: {\n${serverFields}\n    },`);
-				}
-
-				methodEntries.push(`  ${propertyKey(method.name)}: {\n${methodParts.join("\n")}\n  }`);
+				const fieldsOf = (entries: StreamEntry[]) =>
+					entries.map((e) => `      ${propertyKey(e.key)}: ${e.schemaName},`).join("\n");
+				methodEntries.push(
+					`  ${propertyKey(method.name)}: {\n    clientMessages: {\n${fieldsOf(data.client)}\n    },\n    serverMessages: {\n${fieldsOf(data.server)}\n    },\n  }`
+				);
 			}
 
 			protocolSchemaLines.push(`/**`);
 			protocolSchemaLines.push(` * Protocol schema bridge for schema-first usage.`);
 			protocolSchemaLines.push(` *`);
-			protocolSchemaLines.push(` * Schema-first (recommended, requires runtime validation support):`);
-			protocolSchemaLines.push(` *   new GrpcStreamProtocol({`);
-			protocolSchemaLines.push(` *     protoPath: ${protoPath},`);
-			protocolSchemaLines.push(` *     schema: ${streamSchemaName}.MethodName,`);
-			protocolSchemaLines.push(` *     serviceName: '${svc.fullName}',`);
-			protocolSchemaLines.push(` *     methodName: 'MethodName',`);
-			protocolSchemaLines.push(` *   })`);
-			protocolSchemaLines.push(` *`);
-			protocolSchemaLines.push(` * Current usage (explicit generic, no runtime validation):`);
-			protocolSchemaLines.push(` *   new GrpcStreamProtocol<${streamSvcTypeName}['MethodName']>({`);
-			protocolSchemaLines.push(` *     protoPath: ${protoPath},`);
-			protocolSchemaLines.push(` *     serviceName: '${svc.fullName}',`);
-			protocolSchemaLines.push(` *     methodName: 'MethodName',`);
-			protocolSchemaLines.push(` *   })`);
+			protocolSchemaLines.push(
+				...streamUsage(svc, streamMethods[0], { protoPath, schema: streamSchemaName, type: streamSvcTypeName })
+			);
 			protocolSchemaLines.push(` */`);
 			protocolSchemaLines.push(`export const ${streamSchemaName} = {\n${methodEntries.join(",\n")},\n};`);
 			protocolSchemaLines.push("");
@@ -319,6 +285,30 @@ export function emitGrpcSchema(
 		serviceInterface: interfaceLines.join("\n"),
 		typeHelpers: typeHelperLines.join("\n"),
 	};
+}
+
+/** Lines of a comment: how to use the messages of a stream */
+function streamUsage(
+	service: ParsedService,
+	method: ParsedMethod,
+	{ protoPath, schema, type }: { protoPath: string; schema: string; type: string }
+): string[] {
+	const options = [
+		` *     protoPath: ${protoPath},`,
+		` *     serviceName: '${service.fullName}',`,
+		` *     methodName: '${method.name}',`,
+		` *   })`,
+	];
+	return [
+		` * With validation:`,
+		` *   new GrpcStreamProtocol({`,
+		` *     schema: ${schema}.${method.name},`,
+		...options,
+		` *`,
+		` * Types only:`,
+		` *   new GrpcStreamProtocol<${type}['${method.name}']>({`,
+		...options,
+	];
 }
 
 interface FieldSchema {
@@ -390,6 +380,9 @@ interface StreamEntries {
 
 /**
  * Emits envelope+variant schemas of stream messages. Methods with the same message share them.
+ *
+ * The keys are the names that the runtime gives to messages: the field of the first `oneof` that is set, otherwise the
+ * name of the method.
  */
 class StreamVariants {
 	private readonly entries = new Map<string, StreamEntry[]>();
@@ -399,9 +392,10 @@ class StreamVariants {
 		private readonly lines: string[]
 	) {}
 
-	entriesOf(messageType: string, direction: StreamDirection): StreamEntry[] {
+	entriesOf(messageType: string, direction: StreamDirection, methodName: string): StreamEntry[] {
 		const msg = this.context.messages.get(messageType);
 		if (!msg) return [];
+		if (msg.oneofs.length === 0) return [{ key: methodName, schemaName: this.context.names.schema(msg.fullName) }];
 
 		const key = `${direction} ${messageType}`;
 		const entries = this.entries.get(key) ?? this.emit(msg, direction);
@@ -411,26 +405,25 @@ class StreamVariants {
 
 	private emit(msg: ParsedMessage, direction: StreamDirection): StreamEntry[] {
 		const { context } = this;
-		if (msg.oneofs.length === 0) {
-			// No oneof — single message type, use message type name as key
-			return [{ key: msg.name, schemaName: context.names.schema(msg.fullName) }];
-		}
-
+		const fieldsOf = (names: string[]) => msg.fields.filter(({ name }) => names.includes(name));
 		const oneofFields = new Set(msg.oneofs.flatMap((oneof) => oneof.fields));
 		const envelope = msg.fields
 			.filter((field) => !oneofFields.has(field.name))
 			.map((field) => emitField(field, fieldToZod(field, context), context));
 
-		// For each oneof variant, generate envelope + variant schema
-		return msg.fields
-			.filter((field) => oneofFields.has(field.name))
-			.map((field) => {
+		return msg.oneofs.flatMap((oneof, index) => {
+			// With a field of an earlier group the message would have the name of that field
+			const later = fieldsOf(msg.oneofs.slice(index + 1).flatMap(({ fields }) => fields)).map((field) =>
+				emitField(field, optional(valueToZod(field, context)), context)
+			);
+			return fieldsOf(oneof.fields).map((field) => {
 				const schemaName = context.names.variantSchema(msg, field, direction);
-				const fields = [...envelope, emitField(field, valueToZod(field, context), context)];
+				const fields = [...envelope, emitField(field, valueToZod(field, context), context), ...later];
 				this.lines.push(`export const ${schemaName} = z.object({\n${fields.join("\n")}\n});`);
 				this.lines.push("");
 				return { key: field.name, schemaName };
 			});
+		});
 	}
 }
 

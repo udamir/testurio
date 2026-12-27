@@ -52,6 +52,7 @@ const join = testCase('join a room', (test) => {
 });
 
 const joined = await scenario.run(join);
+if (!joined.passed) process.exitCode = 1;
 ```
 
 ## Answer with an Error
@@ -70,6 +71,7 @@ const unknownRoom = testCase('unknown room', (test) => {
 });
 
 const refused = await scenario.run(unknownRoom);
+if (!refused.passed) process.exitCode = 1;
 ```
 
 ## The Server Sends First
@@ -89,6 +91,7 @@ const news = testCase('server sends first', (test) => {
 });
 
 const welcomed = await scenario.run(news);
+if (!welcomed.passed) process.exitCode = 1;
 ```
 
 ## Two Clients
@@ -123,6 +126,7 @@ const talk = testCase('a message reaches both', (test) => {
 });
 
 const talked = await chat.run(talk);
+if (!talked.passed) process.exitCode = 1;
 ```
 
 ## Path and Headers
@@ -155,6 +159,7 @@ const connected = await new TestScenario({
   name: 'Path and headers',
   components: [pathServer, pathClient],
 }).run(withHeaders);
+if (!connected.passed) process.exitCode = 1;
 ```
 
 A server accepts connections on every path. The matcher checks it.

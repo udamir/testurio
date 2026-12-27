@@ -2,9 +2,9 @@
  * AsyncClient Component - Async client for persistent connections (WebSocket, TCP, gRPC streams).
  *
  * Event handling modes:
- * - onEvent (non-strict): Works regardless of timing
- * - waitEvent (strict): Error if event arrives before step starts
- * - onDisconnect (non-strict) / waitDisconnect (strict): The same for the end of the connection
+ * - onEvent: Handles every event, whenever it arrives
+ * - waitEvent: Needs one event, which may have arrived before the step starts
+ * - onDisconnect / waitDisconnect: The same for the end of the connection
  *
  * Key features:
  * - Pre-generated connectionId available at design time
@@ -47,7 +47,6 @@ import {
 	checkEnvelope,
 	connectFailure,
 	describeEnding,
-	strictOrderError,
 	UnexpectedMessages,
 	unreadableMessage,
 } from "../base/connection-traffic";
@@ -342,10 +341,6 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 
 		const hook = this.hookOf(step);
 
-		// Strict ordering check - only without a matcher, as for waitEvent
-		if (hook.resolved && !getDisconnectMatcher(step)) {
-			throw strictOrderError(hook, this.place(), "onDisconnect");
-		}
 		if (!hook.resolved && !this.isInUse && this._ending === undefined) throw this.notConnected(step);
 
 		try {
@@ -395,20 +390,8 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	private async executeWaitEvent(step: Step, context?: StepContext): Promise<void> {
-		const params = step.params as {
-			eventType: string;
-			matcher?: (payload: unknown) => boolean;
-			timeout?: number;
-		};
-		const timeout = params.timeout ?? 5000;
-
+		const { timeout = 5000 } = step.params as { timeout?: number };
 		const hook = this.hookOf(step);
-
-		// Strict ordering check — only when no matcher is provided.
-		// With a matcher, pre-resolved hooks are expected (batch send + filtered wait pattern).
-		if (hook.resolved && !params.matcher) {
-			throw strictOrderError(hook, this.place(), "onEvent");
-		}
 
 		// An event that has arrived, or the error that it caused, comes first
 		if (!hook.taken && !this.isInUse) {
@@ -569,9 +552,9 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		const hooks = closedByTest
 			? [...this.hooks].filter((h) => h.testCaseId === undefined || closedByTest.testCaseIds.has(h.testCaseId))
 			: [...this.hooks];
-		const disconnectHooks = hooks.filter((h) => this.acceptsDisconnect(h, reason));
-
-		if (disconnectHooks.length === 0 && (!closedByTest || hooks.length > 0)) {
+		const disconnectHooks = this.hooksOfEnding(hooks, reason);
+		// Also when a wait takes it: a second one gets no ending then
+		if (disconnectHooks.every(({ pending }) => pending) && (!closedByTest || hooks.length > 0)) {
 			this.noteUnmatched("end of the connection");
 		}
 		if (reason.error && !closedByTest) {
@@ -612,13 +595,18 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 		});
 	}
 
-	/** Whether a disconnect hook takes this ending; one with a matcher takes one ending only. */
-	private acceptsDisconnect(hook: Hook, reason: DisconnectReason): boolean {
-		if (hook.step.type === "onDisconnect") return true;
-		if (hook.step.type !== "waitDisconnect") return false;
-
-		const matcher = getDisconnectMatcher(hook.step);
-		return !matcher || (!hook.resolved && this.acceptedBy(hook, matcher, reason));
+	/** Every onDisconnect(), and in each test case the first wait that accepts the ending and has none yet */
+	private hooksOfEnding(hooks: readonly Hook[], reason: DisconnectReason): Hook[] {
+		const taken = new Set<string | undefined>();
+		return hooks.filter((hook) => {
+			const { step, testCaseId } = hook;
+			if (step.type === "onDisconnect") return true;
+			if (step.type !== "waitDisconnect" || hook.taken || taken.has(testCaseId)) return false;
+			const matcher = getDisconnectMatcher(step);
+			if (matcher && !this.acceptedBy(hook, matcher, reason)) return false;
+			taken.add(testCaseId);
+			return true;
+		});
 	}
 
 	/** @internal */
@@ -664,10 +652,9 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 			hook.callCount = (hook.callCount ?? 0) + 1;
 
 			if (hook.step.type === "waitDisconnect") {
-				// Resolve the hook - executeWaitDisconnect will check hook.resolved for strict ordering
+				// Its step runs the handlers
 				this.resolveHook(hook, reason);
 			} else {
-				// onDisconnect (non-strict) - execute handlers immediately
 				this.executeHandlers(hook.step, reason).catch((error) => {
 					this.trackHookError(toError(error), hook);
 				});

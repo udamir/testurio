@@ -19,7 +19,8 @@ scenario.useConsoleReporter({ verbose: true });
 scenario.addReporter(new JsonReporter());
 scenario.addReporter(new AllureReporter({ resultsDir: 'allure-results' }));
 
-await scenario.run(tc);
+const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 ```
 
 | Reporter | Description |

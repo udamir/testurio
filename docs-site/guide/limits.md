@@ -3,6 +3,7 @@
 ## All Protocols
 
 - The start of a component has no limit of its own. The connection timeout of its protocol or adapter applies, for example `connectionTimeoutMillis` of PostgreSQL. A step or a stop that hangs is ended by `timeout` and `stopTimeout` of the [scenario](/guide/test-lifecycle#time-limits).
+- A server cannot tell which test case caused a request. A late request of one test case can complete a wait step of the next one, unless a matcher refuses it.
 - A proxy with a function as `targetAddress` that leads back to itself is not found before the start. Such a ring ends with the timeout of the test case.
 
 ## Vitest
@@ -25,8 +26,14 @@ With [`@testurio/vitest`](/guide/test-runner):
 ## HTTP
 
 - HTTP/1.1 only.
+- Server-Sent Events and other endless answers do not work. A `Client` waits for the end of the body and fails with `ERR_REQUEST_TIMEOUT`, and a mock can only send a whole body. A proxy sends an answer on when it has all of it, so the other side gets no event.
+- HTTP and WebSocket cannot share one port. A proxy with `HttpProtocol` does not pass a WebSocket connection on, and an `AsyncServer` answers an ordinary request with the status 426. Put a router such as nginx before two components.
 - Redirects are returned, not followed.
 - Compressed bodies are not decoded. Without your own `Accept-Encoding` header servers normally send none.
+- Received forms are not parsed: `multipart/form-data` arrives as bytes, `application/x-www-form-urlencoded` as text. See [Forms and Files](/examples/http#forms-and-files).
+- A schema of a server checks what arrived. `z.instanceof(FormData)` refuses the bytes of a form: write `z.instanceof(FormData).or(z.instanceof(Uint8Array))`.
+- A `ReadableStream` is sent as one body with a `Content-Length`, after it has been read to its end.
+- `FormData` and `Blob` of jsdom cannot be sent, only those of Node.
 - An address has no base path. Write the whole path in the requests and routes.
 - A path template is recognised in a schema object with one literal, `z.object({ path: z.literal('/users/{id}') })`, but not inside a `z.union()`.
 - A request schema that refuses unknown fields, such as `z.strictObject()`, also refuses the `timeout` of a request. Add `timeout: z.number().optional()` to it. This also applies to gRPC.
@@ -44,13 +51,15 @@ With [`@testurio/vitest`](/guide/test-runner):
 
 ## Message Queues
 
-- No step checks that nothing was published, or exactly N messages. See [Nothing Was Published](/examples/message-queues#nothing-was-published) for a way that works.
+- No step checks that nothing was published, or exactly N messages. See [Nothing Was Published](/examples/message-queues#nothing-was-published) for a way that works. A message that comes twice is a [warning](/examples/message-queues#exactly-one-message), but only until the last step has ended.
 - `Publisher` and `Subscriber` have no `lifetime`.
+- When the connection to the broker is lost, all waits of the test case fail, also those of later steps. To restart a broker in a test, use a test case whose only `Subscriber` has `autoSubscribe: false`, and call `subscribe()` after the restart. This works with Kafka and Redis.
 - Bytes that the codec cannot decode fail the test case with `ERR_DECODE`, but a wait step for this topic still waits until its limit.
 - Topics, queues and exchanges that a test has created stay on the broker, except queues that are [deleted with their last consumer](/api/adapter-rabbitmq#without-an-exchange). Old messages in a queue reach the next test.
 
 ### Kafka
 
+- Only messages without compression or with gzip can be read. With snappy, lz4 and zstd the wait fails with `ERR_CONNECTION_CLOSED`, and the text has `Snappy compression not implemented`.
 - There are no patterns for topics. Name them with `waitMessageFrom([...])`.
 - With a shared `groupId` each message reaches only one of the subscribers, and which one is not defined. Leave `groupId` out unless the test is about consumer groups.
 - With the default settings of Apache Kafka each test case waits 3 s for its consumer group, see [Kafka Broker for Tests](/guides/kafka-test-broker).

@@ -40,7 +40,7 @@ It can also be a class: `class MyReporter implements TestReporter`.
 | `onStepComplete` | A step has ended. Not for skipped steps | The [result of the step](#results-of-steps) |
 | `onTestCaseComplete` | A test case has ended | Its [result](/api/core#testcaseresult) |
 | `onComplete` | The run has ended | The [result of the run](/api/core#testresult) |
-| `onError` | An error outside of the test cases: start and stop of components, `init()`, `stop()` | The error, and the `scenario` as the second argument |
+| `onError` | An error outside of the test cases: start and stop of components, `init()`, `stop()`. With Vitest also [errors of a test file](#with-vitest) | The error, and the `scenario` as the second argument |
 
 All events are optional. Each argument also has
 
@@ -114,19 +114,20 @@ Without the declaration the component works as well, but a comparison with an un
 - `scenario.file` is the path of the test file from the root of its project, always with `/`: `tests/users.test.ts`. A project with a name stands before it: `api: tests/users.test.ts`. `scenario.id` is the same in every run and has a number when two scenarios of a file have the same name.
 - The name of a test case has the names of its groups in the scenario before it: `Admin > Get user`.
 - All events of a test case come together when it has ended, and only for its last try. With `repeats` it is the last failed one.
-- An error in a hook of Vitest, such as `beforeAll()`, fails its scenario and comes as `onError`. So does a process that ends before its test file. An `afterAll()` around the `describe()` of the scenario runs later and belongs to Vitest only.
+- An error in a hook of Vitest, such as `beforeAll()`, fails its scenario and comes as `onError`. So does a process that ends before its test file.
+- Other errors that fail the run come after all scenarios, as a run without test cases that has the name of the test file: `onStart`, `onError` for each error, `onComplete`. Examples are a file that does not load, an error in `describe()`, an unhandled rejection, and an `afterAll()` around the scenario. When Vitest does not know the file, the name is `Errors without a test file`.
 - Values in `metadata` and `assertions` are copies: an object of a class is what its `toJSON()` returns, or a plain object, and a function is a text. Payloads are there only with `needsPayloads: true`.
 - `failure.error` is a new `Error` with the name, the text and the stack of the original one.
 - Skipped tests have no events.
 
 ## Publishing
 
-Name a package `testurio-reporter-*` and make `testurio` a peer dependency:
+Name a package `testurio-reporter-*` and make `testurio` a peer dependency. Name each version that you have tested: `^0.9.0` alone does not include 0.10.
 
 ```json
 {
   "peerDependencies": {
-    "testurio": "^0.9.0"
+    "testurio": "^0.9.0 || ^0.10.0"
   }
 }
 ```

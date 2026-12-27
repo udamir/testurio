@@ -81,7 +81,9 @@ npm install @testurio/reporter-allure
 
 ## Test Runner
 
-`scenario.run()` works in every test runner. For [Vitest](https://vitest.dev) 5 there is a package that makes each test case a test:
+`scenario.run()` was tested in plain Node scripts, `node:test`, Mocha 11, Playwright Test 1.66 and Jest 30. Your test has to [check the result](/guide/test-lifecycle#results). Jest needs `NODE_OPTIONS=--experimental-vm-modules`: without it, it cannot load `path-to-regexp`, which is only an ES module.
+
+For [Vitest](https://vitest.dev) 5 there is a package that makes each test case a test:
 
 ```bash
 npm install @testurio/vitest vitest --save-dev

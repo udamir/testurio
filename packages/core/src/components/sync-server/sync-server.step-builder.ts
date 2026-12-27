@@ -6,6 +6,7 @@ import { isObject } from "../../errors/checks";
 import type { ISyncProtocol, SyncOperationId } from "../../protocols/base";
 import type { ITestCaseContext } from "../base/base.types";
 import { BaseStepBuilder } from "../base/step-builder";
+import type { WaitOptions } from "../base/wait-options";
 import type { ServerHookParams } from "./request-matcher";
 import type { Server } from "./sync-server.component";
 import { needsTarget, SyncServerHookBuilder } from "./sync-server.hook-builder";
@@ -20,8 +21,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	}
 
 	/**
-	 * Handle incoming request (non-strict).
-	 * Works regardless of timing - request can arrive before or after step executes.
+	 * Handle every incoming request, whenever it arrives.
 	 *
 	 * @param options - For HTTP `method` and `path`, unless the schema of the protocol has them.
 	 *   `matcher` gets the request and decides whether the hook takes it.
@@ -44,12 +44,16 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	}
 
 	/**
-	 * Wait for incoming request (strict).
-	 * Error if request arrives before this step starts executing.
+	 * Wait for one incoming request.
+	 *
+	 * A request that arrived earlier in the test case counts as well. The handlers run when it arrives, so its
+	 * sender gets the answer at once. Every wait step needs its own request.
+	 *
+	 * @param options - As for `onRequest()`. With `strictOrder: true` a request before this step is an error.
 	 */
 	waitRequest<K extends SyncOperationId<P>>(
 		messageType: K,
-		...[options]: ServerHookArguments<P, K>
+		...[options]: ServerHookArguments<P, K, WaitOptions>
 	): SyncServerHookBuilder<ExtractServerRequest<P, K>, MockAnswer<P, K>> {
 		const params = this.hookParams("waitRequest", messageType, options);
 		return this.registerStep(
@@ -65,7 +69,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	}
 
 	/**
-	 * Handle response from target (proxy mode, non-strict).
+	 * Handle response from target (proxy mode).
 	 *
 	 * @param options - The same as for the request of the response; `matcher` gets that request
 	 */
@@ -92,7 +96,11 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 		check.name("messageType", messageType);
 		if (method === "onResponse" && !this.server.isProxy) throw needsTarget(check);
 		if (options !== undefined && !isObject(options)) throw check.invalid("options", "an object", options);
-		const { matcher, ...route } = options ?? {};
+		const { matcher, strictOrder, ...route }: Record<string, unknown> = { ...options };
+		if (strictOrder !== undefined && method !== "waitRequest") {
+			throw check.invalid("options.strictOrder", "an option of waitRequest() only", strictOrder);
+		}
+		check.strictOrder(strictOrder);
 		if (matcher !== undefined && typeof matcher !== "function") {
 			throw check.invalid("options.matcher", "a function", matcher);
 		}
@@ -100,6 +108,7 @@ export class SyncServerStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 			messageType,
 			options: Object.keys(route).length > 0 ? route : undefined,
 			matcher: matcher as ServerHookParams["matcher"],
+			strictOrder: strictOrder === true,
 		};
 		this.server.checkOperation(method, params);
 		return params;

@@ -5,8 +5,8 @@
  * Implements the declarative sequential pattern for message/event handling.
  *
  * Message handling methods:
- * - onMessage(): Non-strict - works regardless of timing
- * - waitMessage(): Strict - must be waiting when message arrives
+ * - onMessage(): Handles every message, whenever it arrives
+ * - waitMessage(): Needs one message. It can arrive before the step starts, unless the step has strictOrder.
  *
  * Event sending methods:
  * - sendEvent(): Send to specific connection
@@ -28,6 +28,7 @@ import type {
 } from "../../protocols/base";
 import type { ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
+import type { WaitOptions } from "../base/wait-options";
 import type { AsyncServer } from "./async-server.component";
 import { AsyncServerHookBuilder } from "./async-server.hook-builder";
 import type { ExtractEventPayload, ExtractMessagePayload } from "./async-server.types";
@@ -53,7 +54,9 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * srv.onConnection("client1");
 	 *
 	 * // Link with matcher (protocol-specific context)
-	 * srv.onConnection("local", { matcher: (ctx) => ctx.remoteAddress?.includes("127.0.0.1") });
+	 * srv.onConnection("local", {
+	 *   matcher: (context) => (context as TcpConnectionContext).remoteAddress === "127.0.0.1",
+	 * });
 	 * ```
 	 */
 	onConnection(
@@ -78,17 +81,18 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Wait for a client to connect (STRICT).
+	 * Wait for a client to connect.
 	 *
-	 * Must be waiting when connection arrives - error if connection arrives before step starts.
+	 * A connection that was made earlier in the test case counts as well, one from before the test case does not.
 	 * Links the connection to the specified linkId when it arrives.
 	 *
 	 * @param linkId - The string identifier to link this connection to
 	 * @param options.matcher - Optional filter by protocol context (metadata, headers, etc.)
+	 * @param options.strictOrder - A connection before the step started is an error
 	 *
 	 * @example
 	 * ```typescript
-	 * // Wait for first connection (strict ordering)
+	 * // Wait for first connection
 	 * srv.waitConnection("client1").timeout(2000);
 	 *
 	 * // Wait with matcher
@@ -97,13 +101,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 */
 	waitConnection(
 		linkId: string,
-		options?: {
-			matcher?: (protocolContext: unknown) => boolean;
-		}
+		options?: { matcher?: (protocolContext: unknown) => boolean } & WaitOptions
 	): AsyncServerHookBuilder<unknown> {
 		const check = this.argumentsOf("waitConnection");
 		check.name("linkId", linkId);
-		check.hookOptions(options);
+		check.hookOptions(options, ["matcher", "strictOrder"]);
 		return this.registerStep(
 			{
 				type: "waitConnection",
@@ -111,6 +113,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				params: {
 					linkId,
 					matcher: options?.matcher,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",
@@ -147,7 +150,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Expect that the backend of a proxy ends connections with an error (NON-STRICT).
+	 * Expect that the backend of a proxy ends connections with an error.
 	 *
 	 * Without it, such an ending fails the test case, unless a disconnect hook of an AsyncClient
 	 * behind the proxy expects it. The client of the proxy sees the ending in both cases.
@@ -177,11 +180,12 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Wait for a linked connection to disconnect (STRICT).
+	 * Wait for a linked connection to disconnect.
 	 *
-	 * Must be waiting when disconnect happens - error if disconnect happens before step starts.
+	 * An ending earlier in the test case counts as well. One ending is for one waitDisconnect().
 	 *
 	 * @param linkId - The link ID to wait for disconnect
+	 * @param options.strictOrder - An ending before the step started is an error
 	 *
 	 * @example
 	 * ```typescript
@@ -191,14 +195,17 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * srv.waitDisconnect("client").timeout(1000);
 	 * ```
 	 */
-	waitDisconnect(linkId: string): AsyncServerHookBuilder<void> {
-		this.argumentsOf("waitDisconnect").name("linkId", linkId);
+	waitDisconnect(linkId: string, options?: WaitOptions): AsyncServerHookBuilder<void> {
+		const check = this.argumentsOf("waitDisconnect");
+		check.name("linkId", linkId);
+		check.hookOptions(options, ["strictOrder"]);
 		return this.registerStep(
 			{
 				type: "waitDisconnect",
 				description: `Wait for disconnect ${linkId}`,
 				params: {
 					linkId,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",
@@ -208,10 +215,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Handle incoming message from client (NON-STRICT).
-	 *
-	 * Flexible timing - works regardless of whether message arrives before or after step starts.
-	 * Use this when step order might vary, or testing scenarios where timing is unpredictable.
+	 * Handle every message from a client, whether it arrives before or after the step starts.
 	 *
 	 * @param messageType - Message type to match
 	 * @param options.linkId - Filter to only handle messages from this linked connection
@@ -241,22 +245,23 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Wait for incoming message from client (STRICT).
+	 * Wait for a message from a client.
 	 *
-	 * Must be waiting when message arrives - error if message arrives before step starts.
-	 * Use this when you want strict ordering enforced, fail-fast if test logic is wrong.
+	 * A message that arrived earlier in the test case counts as well. The handlers run when it arrives, so the
+	 * client gets its answer at once. Every wait step needs its own message.
 	 *
 	 * @param messageType - Message type to match
 	 * @param options.linkId - Filter to only match messages from this linked connection
 	 * @param options.matcher - Filter by payload content
+	 * @param options.strictOrder - A message before the step started is an error
 	 */
 	waitMessage<K extends AsyncClientMessageType<P>, TPayload = ExtractMessagePayload<P, K>>(
 		messageType: K,
-		options?: { linkId?: string; matcher?: (payload: TPayload) => boolean }
+		options?: { linkId?: string; matcher?: (payload: TPayload) => boolean } & WaitOptions
 	): AsyncServerHookBuilder<TPayload> {
 		const check = this.argumentsOf("waitMessage");
 		check.name("messageType", messageType);
-		check.hookOptions(options, ["matcher", "linkId"]);
+		check.hookOptions(options, ["matcher", "linkId", "strictOrder"]);
 		return this.registerStep(
 			{
 				type: "waitMessage",
@@ -265,6 +270,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 					messageType,
 					linkId: options?.linkId,
 					matcher: options?.matcher,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",
@@ -351,7 +357,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Handle event from backend (PROXY MODE, non-strict).
+	 * Handle event from backend (PROXY MODE).
 	 *
 	 * Used to intercept/transform events from backend before forwarding to client.
 	 * Only applicable when server is in proxy mode (has targetAddress).
@@ -377,21 +383,23 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	}
 
 	/**
-	 * Wait for event from backend (PROXY MODE, STRICT).
+	 * Wait for event from backend (PROXY MODE).
 	 *
-	 * Must be waiting when event arrives - error if event arrives before step starts.
+	 * An event that arrived earlier in the test case counts as well. The handlers run when it arrives, so it
+	 * goes on to the client at once. Every wait step needs its own event.
 	 * Only applicable when server is in proxy mode (has targetAddress).
 	 *
 	 * @param eventType - Event type to match
 	 * @param options.matcher - Optional filter by payload content
+	 * @param options.strictOrder - An event before the step started is an error
 	 */
 	waitEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
 		eventType: K,
-		options?: { matcher?: (payload: TPayload) => boolean }
+		options?: { matcher?: (payload: TPayload) => boolean } & WaitOptions
 	): AsyncServerHookBuilder<TPayload> {
 		const check = this.argumentsOf("waitEvent");
 		check.name("eventType", eventType);
-		check.hookOptions(options);
+		check.hookOptions(options, ["matcher", "strictOrder"]);
 		return this.registerStep(
 			{
 				type: "waitEvent",
@@ -399,6 +407,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				params: {
 					eventType,
 					matcher: options?.matcher,
+					strictOrder: options?.strictOrder,
 				},
 				handlers: [],
 				mode: "wait",

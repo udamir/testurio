@@ -217,8 +217,8 @@ export const ERRORS = {
 	ERR_STRICT_ORDER: {
 		type: "UsageError",
 		text: [
-			'Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started.',
-			"  Fix: use {alternative}() to accept it at any time, or move {method}() directly after the step that causes it.",
+			'Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started, and the step has strictOrder: true.',
+			"  Fix: remove strictOrder to accept it, or move {method}() directly after the step that causes it.",
 		],
 	},
 	ERR_STEP_TIMEOUT: {
@@ -296,6 +296,7 @@ export const ERRORS = {
 		text: [
 			'Failed to encode "{operation}" with {codec} codec on {componentType} "{component}": {reason}',
 			"  Value: {actual}",
+			"  Fix: {hint}",
 		],
 	},
 	ERR_DECODE: {
