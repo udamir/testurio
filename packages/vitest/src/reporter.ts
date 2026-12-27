@@ -51,6 +51,7 @@ import { isLive, type ReporterView, VIEWS } from "./live/view";
 import { hiddenWarnings, type ResultMessage } from "./messages";
 import { oneProcessProject } from "./processes";
 import { reporterStates } from "./reporter-options";
+import { RunOrder } from "./run-order";
 import { checkVersion } from "./version";
 
 export interface TesturioReporterOptions {
@@ -94,6 +95,7 @@ export class TesturioReporter extends VerboseReporter {
 	private ended = new WeakSet<TestCase>();
 	/** For the summary: each text of a test counts once */
 	private warningCount = 0;
+	private readonly order = new RunOrder();
 	/** Set when the live view was chosen and has not failed */
 	private output?: Output;
 	/** Only during a run */
@@ -138,7 +140,13 @@ export class TesturioReporter extends VerboseReporter {
 	}
 
 	/** Vitest waits for it before it starts the tests */
-	override async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
+	override onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
+		return this.order.start(this.ctx, () => this.startRun(specifications));
+	}
+
+	private async startRun(specifications: readonly TestSpecification[]): Promise<void> {
+		// That of a run whose end nobody has told
+		this.endLive();
 		const state = reporterStates.get(this);
 		await state?.beforeTests?.(specifications);
 		super.onTestRunStart(specifications);
@@ -222,11 +230,15 @@ export class TesturioReporter extends VerboseReporter {
 
 	override async onTestRunEnd(...run: EndArguments): Promise<void> {
 		const [modules, unhandledErrors, reason] = run;
-		this.endLive();
-		const unhandled = this.ctx.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors;
-		const warnings = await this.bridge.finish(modules, unhandled, reason === "interrupted");
-		this.printWarnings("reporters", hiddenWarnings(warnings, undefined));
-		super.onTestRunEnd(...run);
+		try {
+			this.endLive();
+			const unhandled = this.ctx.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors;
+			const warnings = await this.bridge.finish(modules, unhandled, reason === "interrupted");
+			this.printWarnings("reporters", hiddenWarnings(warnings, undefined));
+			super.onTestRunEnd(...run);
+		} finally {
+			this.order.end();
+		}
 	}
 
 	override reportTestSummary(...summary: SummaryArguments): void {

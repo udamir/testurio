@@ -168,6 +168,26 @@ describe("LiveScreen", () => {
 		expect(await window.shown()).toEqual(["a"]);
 	});
 
+	it("T-104: joined characters that the terminal shows wider than they are counted leave no copy", async () => {
+		const window = new Window(40).start();
+		const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466}";
+		window.write("a\n");
+		for (const time of ["0.1s", "0.2s", "0.3s"]) {
+			window.lines = [`${family.repeat(12)}  ${time}`, "two"];
+			const shown = await window.drawn();
+			expect(shown).toHaveLength(4);
+			expect([shown[0], shown[1], shown[3]]).toEqual(["a", "", "two"]);
+		}
+		// Only while it is drawn
+		const long = "-".repeat(50);
+		window.write(`${long}\n`);
+		expect((await window.drawn()).slice(0, 3)).toEqual(["a", "-".repeat(40), "-".repeat(10)]);
+		window.stop();
+		window.write(`${long}\n`);
+		const line = ["-".repeat(40), "-".repeat(10)];
+		expect(await window.shown()).toEqual(["a", ...line, ...line]);
+	});
+
 	it("keys of the user move the cursor", async () => {
 		const window = new Window().start();
 		window.lines = ["one"];

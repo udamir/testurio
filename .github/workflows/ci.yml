@@ -157,20 +157,16 @@ jobs:
       - name: Tests with the sources
         run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/types tests/unit/source-frame tests/unit/vitest-paths
 
-      # The tests in a real terminal also show what Ctrl+C does on Windows
       - name: Tests with the built packages
-        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept tests/terminal/interrupt tests/terminal/watch
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept
         env:
           TESTURIO_DIST: "1"
 
-      # The terminal of Windows writes its codes itself, so only what the window shows is compared there
-      - name: Terminal tests on Windows
-        if: ${{ !matrix.vitest }}
-        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/terminal -t T-126
-
+      # The live view, watch mode and Ctrl+C. The tests themselves name what does not run on Windows
       - name: Terminal tests
-        if: ${{ matrix.vitest }}
         run: pnpm test:terminal
+        env:
+          TESTURIO_DIST: "1"
 
       # Projects with this version of Vitest
       - name: Package tests

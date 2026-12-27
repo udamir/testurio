@@ -3,6 +3,7 @@
  */
 
 import { setTimeout as delay } from "node:timers/promises";
+import cliCursor from "cli-cursor";
 import type { Vitest } from "vitest/node";
 
 const EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
@@ -38,6 +39,8 @@ export class RunSignals {
 		// Vitest sets its own code at the end of a run
 		process.once("exit", () => {
 			process.exitCode = this.exitCode ?? process.exitCode;
+			// Vitest hides it first of all, and shows it again only when it has read its config
+			cliCursor.show(process.stdout);
 		});
 	}
 

@@ -255,9 +255,11 @@ export async function runNode(
 /** Lines that record() of the fixtures has written */
 export function readRecords(file: string, { keep = false } = {}): Array<{ event: string; pid: number }> {
 	if (!existsSync(file)) return [];
-	const lines = readFileSync(file, "utf8").trim().split("\n");
+	const text = readFileSync(file, "utf8");
 	if (!keep) rmSync(file);
-	return lines.map((line) => JSON.parse(line));
+	// The process may still write its last line
+	const lines = (keep ? text.slice(0, text.lastIndexOf("\n") + 1) : text).trim().split("\n");
+	return lines.filter((line) => line !== "").map((line) => JSON.parse(line));
 }
 
 /** The first line of the user in an error */

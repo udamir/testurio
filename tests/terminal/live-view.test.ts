@@ -9,13 +9,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { configFile, newFolder, projectConfig } from "../helpers/command-files";
 import { TerminalRun } from "../helpers/run-in-terminal";
-import { runVitest, TEMP } from "../helpers/run-vitest";
+import { readRecords, runVitest, TEMP } from "../helpers/run-vitest";
 
 const RUNNING = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
 const ESC = "\u001b";
 /** Codes that move the cursor or erase */
 const MOVES = new RegExp(`${ESC}\\[\\d*[A-HJK]`);
 const COLORS = new RegExp(`${ESC}\\[[\\d;]*m`);
+
+/**
+ * On Windows the terminal between the process and the window writes the codes itself: it draws the window anew, also
+ * after each change of the size. So only tests that read the text of the window run there, not those that compare
+ * bytes, colours, each drawing or what has left the window at its top.
+ */
+const isWindows = process.platform === "win32";
+const itOnUnix = it.runIf(!isWindows);
 
 const runs: TerminalRun[] = [];
 
@@ -95,7 +103,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 			expect(count(run.text(), `> ${name} `), name).toBe(1);
 	});
 
-	it("T-104: names that are long, wide, or have codes and secrets", async () => {
+	itOnUnix("T-104: names that are long, wide, or have codes and secrets", async () => {
 		const run = start(["live/names"], { rows: 24, columns: 45, env: { PAUSE: "600" } });
 		const lines = lastPart(await run.until("all names", (screen) => count(screen, "→ 3") === 4 && isWhole(screen)));
 		// One line of the window for each, with its time
@@ -163,7 +171,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		});
 	}
 
-	it.each<[string, string[], number[]]>([
+	itOnUnix.each<[string, string[], number[]]>([
 		["tries, `skip`, a flow, ordinary tests", ["live/states", "--retry=1"], [8, 8, 3]],
 		["a filter", ["live/states", "live/slow", "-t", "Checkout|Find"], [3, 3, 1]],
 		["files one after another", ["live/slow", "live/parallel-2", "--no-file-parallelism"], [4, 4, 0]],
@@ -182,7 +190,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.text()).not.toMatch(/\d+ of \d+ done/);
 	});
 
-	it("T-128: equal names have their file, until only one of them runs", async () => {
+	itOnUnix("T-128: equal names have their file, until only one of them runs", async () => {
 		const run = start(["live/equal-names"], { env: { PAUSE: "1000" } });
 		const lines = lastPart(await run.until("both", (screen) => count(screen, "→ 3") === 2 && isWhole(screen)));
 		const names = [0, 4].map((index) => lines[index].slice(3).replace(/ {2}[\d.]+s$/, ""));
@@ -193,7 +201,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expectClean(run, 0);
 	});
 
-	it("T-128, T-134: the same file in two projects", async () => {
+	itOnUnix("T-128, T-134: the same file in two projects", async () => {
 		const run = start(["live/equal-names"], { config: "live/projects.config.ts", columns: 60 });
 		const lines = lastPart(await run.until("both", (screen) => count(screen, "→ 3") === 2 && isWhole(screen)));
 		const names = [0, 4].map((index) => lines[index].slice(3).replace(/ {2}[\d.]+s$/, ""));
@@ -203,7 +211,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expectClean(run, 0);
 	});
 
-	it("T-134: one project of several", async () => {
+	itOnUnix("T-134: one project of several", async () => {
 		const run = start(["live/equal-names", "--project", "one"], { config: "live/projects.config.ts" });
 		const lines = lastPart(await run.until("the test case", (screen) => screen.includes("→ 3") && isWhole(screen)));
 		expect(lines[0]).toMatch(/^ \S Users of the shop > Get user {2}[\d.]+s$/);
@@ -211,7 +219,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expectClean(run, 0);
 	});
 
-	it("T-113: components that start and stop slowly or not at all", async () => {
+	itOnUnix("T-113: components that start and stop slowly or not at all", async () => {
 		const run = start(["live/components"], { rows: 40, env: { FAIL: "1" } });
 		await run.until("a start", (screen) => /\S Slow {2}starting components {2}0\.[2-7]s/.test(screen));
 		await run.until("a stop", (screen) => /\S Slow {2}stopping components {2}0\.[2-7]s/.test(screen));
@@ -226,7 +234,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.text()).toContain("still in use");
 	});
 
-	it("T-114: what is printed meanwhile", async () => {
+	itOnUnix("T-114: what is printed meanwhile", async () => {
 		const run = start(["live/printing"], { config: "live/setup.config.ts" });
 		await run.until("a text above the live part", (screen) => /\nline 1\n[\s\S]*\n\n \S Printing/.test(screen));
 
@@ -255,7 +263,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 			expect(count(text, `✓ live/printing.test.ts > Printing > ${name} `), name).toBe(1);
 	});
 
-	it("T-114: what tests write leaves no copy of the live part", async () => {
+	itOnUnix("T-114: what tests write leaves no copy of the live part", async () => {
 		const run = await start(["live/printing", "-t", "Prints (lines|no line end|an error)"]).end();
 		expectClean(run, 0);
 		expect(run.text().match(/(?<!Prints )no line end/g)).toHaveLength(1);
@@ -273,7 +281,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.exitCode).not.toBe(0);
 	});
 
-	it("T-115, T-122: Ctrl+C in watch mode: the stop is visible, the second one ends at once", async () => {
+	itOnUnix("T-115, T-122: Ctrl+C in watch mode: the stop is visible, the second one ends at once", async () => {
 		const run = start(["live/components"], {
 			watch: true,
 			config: "live/watch.config.ts",
@@ -291,14 +299,14 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expectClean(run, 130);
 	});
 
-	it("T-115: Vitest does not start", async () => {
+	itOnUnix("T-115: Vitest does not start", async () => {
 		const run = start(["live/slow"], { config: "live/setup.config.ts", env: { FAIL: "1" } });
 		await run.end();
 		expectClean(run, 1);
 		expect(run.text()).toContain("the setup has failed");
 	});
 
-	it.each([
+	itOnUnix.each([
 		["init", 0],
 		["start", 0],
 		["event", 0],
@@ -319,7 +327,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.exitCode).toBe(0);
 	});
 
-	it("T-116: the view does not start again in the next run", async () => {
+	itOnUnix("T-116: the view does not start again in the next run", async () => {
 		const reporters = ["./live/broken-reporter.ts"];
 		const env = { BROKEN: "start", PAUSE: "100" };
 		const run = start(["live/slow"], { watch: true, config: "live/watch.config.ts", reporters, env });
@@ -336,7 +344,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.exitCode).toBe(0);
 	});
 
-	it.each(["0", "NaN"])("T-133: a terminal that tells the size %s during the run", async (SIZE) => {
+	itOnUnix.each(["0", "NaN"])("T-133: a terminal that tells the size %s during the run", async (SIZE) => {
 		const run = start(["live/slow"], { reporters: ["./live/broken-reporter.ts"], env: { SIZE, PAUSE: "1000" } });
 		await run.until("later drawings", (screen) => /Pay an order {2}0\.[5-9]s/.test(screen));
 		await run.end();
@@ -351,7 +359,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		await run.until(`the size ${columns} x ${rows}`, isRight, Date.now() + 300);
 	}
 
-	it("T-117: the window changes its size while tests run", async () => {
+	itOnUnix("T-117: the window changes its size while tests run", async () => {
 		const run = start(["live/slow"], { env: { PAUSE: "4000" } });
 		await run.until("a running step", (screen) => screen.includes("→ 3"));
 		const isRight = (screen: string) =>
@@ -368,7 +376,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(count(run.text(), "Pay an order")).toBe(1);
 	});
 
-	it("T-117: lines that the terminal wraps when the window gets narrower", async () => {
+	itOnUnix("T-117: lines that the terminal wraps when the window gets narrower", async () => {
 		const run = start(["live/names"], { columns: 120, rows: 40, env: { PAUSE: "3000" } });
 		await run.until("all names", (screen) => count(screen, "→ 3") === 4);
 		const isRight = (screen: string) => count(screen, "→ 3") === 4 && count(screen, "\n") === 39;
@@ -386,7 +394,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		).toBeLessThanOrEqual(4);
 	});
 
-	it("T-117: a window with 4 rows has one line", async () => {
+	itOnUnix("T-117: a window with 4 rows has one line", async () => {
 		const run = start(["live/slow"], { env: { PAUSE: "2500" } });
 		await run.until("a running step", (screen) => screen.includes("→ 3"));
 		await resize(
@@ -406,7 +414,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 	});
 
 	describe("T-119: colours", () => {
-		it("none with NO_COLOR, but all signs", async () => {
+		itOnUnix("none with NO_COLOR, but all signs", async () => {
 			const run = start(["live/slow"], { env: { NO_COLOR: "1", PAUSE: "500" } });
 			await run.until("steps", (screen) => /✓ 1 Request work[\s\S]*→ 3 Handle/.test(screen));
 			await run.end();
@@ -414,13 +422,19 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 			expect(run.output).not.toMatch(COLORS);
 		});
 
-		it("in a terminal", async () => {
+		itOnUnix("in a terminal", async () => {
 			const run = start(["live/slow"], { env: { PAUSE: "500" } });
 			await run.end();
 			expect(run.output).toContain("\u001b[36m→ 3 Handle response for work\u001b[39m");
 		});
 
-		it("in a pipe with FORCE_COLOR, and no live view", async () => {
+		itOnUnix.each(["false", "0"])("in a terminal with CI=%s", async (CI) => {
+			const run = start(["live/slow"], { env: { PAUSE: "500", CI } });
+			await run.end();
+			expect(run.output).toContain("\u001b[36m→ 3 Handle response for work\u001b[39m");
+		});
+
+		itOnUnix("in a pipe with FORCE_COLOR, and no live view", async () => {
 			const env = { FORCE_COLOR: "1", NO_COLOR: undefined, PAUSE: "200" };
 			const { output } = await runVitest(["live/slow"], { env, reporter: "@testurio/vitest/reporter" });
 			expect(output).toMatch(COLORS);
@@ -428,24 +442,23 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		});
 	});
 
-	it.each([
-		["live/states"],
-		["live/components"],
-		["live/states", "--retry=1", "-t", "Second try|steps"],
-	])("T-120: the lines that stay are those of the plain view: %s", async (...args) => {
-		const env = { FAIL: "1", PAUSE: "300" };
-		const [live, plain] = [
-			await start(args, { env }).end(),
-			await start(args, { env, reporters: ["./live/plain-reporter.ts"] }).end(),
-		];
-		expect(live.output).toMatch(RUNNING);
-		expect(plain.output).not.toMatch(RUNNING);
-		expect(plain.output).not.toMatch(MOVES);
-		expect(withoutTimes(live.text())).toBe(withoutTimes(plain.text()));
-		expect(live.exitCode).toBe(plain.exitCode);
-	});
+	itOnUnix.each([["live/states"], ["live/components"], ["live/states", "--retry=1", "-t", "Second try|steps"]])(
+		"T-120: the lines that stay are those of the plain view: %s",
+		async (...args) => {
+			const env = { FAIL: "1", PAUSE: "300" };
+			const [live, plain] = [
+				await start(args, { env }).end(),
+				await start(args, { env, reporters: ["./live/plain-reporter.ts"] }).end(),
+			];
+			expect(live.output).toMatch(RUNNING);
+			expect(plain.output).not.toMatch(RUNNING);
+			expect(plain.output).not.toMatch(MOVES);
+			expect(withoutTimes(live.text())).toBe(withoutTimes(plain.text()));
+			expect(live.exitCode).toBe(plain.exitCode);
+		}
+	);
 
-	it("T-121: `default` beside it", async () => {
+	itOnUnix("T-121: `default` beside it", async () => {
 		const run = start(["live/slow"], { reporters: ["@testurio/vitest/reporter", "default"], env: { PAUSE: "300" } });
 		await run.end();
 		expect(count(run.text(), 'TesturioReporter: remove "default" from reporters, both write to the terminal.')).toBe(1);
@@ -453,7 +466,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.exitCode).toBe(0);
 	});
 
-	it.each([
+	itOnUnix.each([
 		["after", 1],
 		["before", 1],
 		// It looks like any other path
@@ -469,7 +482,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(count(run.text(), "✓ live/slow.test.ts > Orders > Pay an order")).toBe(1);
 	});
 
-	it.each([
+	itOnUnix.each([
 		["exit", 3],
 		["error", 1],
 		["rejection", 1],
@@ -497,7 +510,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(run.exitCode).toBe(exitCode);
 	});
 
-	it("T-131: a text in pieces looks as in the plain view", async () => {
+	itOnUnix("T-131: a text in pieces looks as in the plain view", async () => {
 		const [live, plain] = [
 			await start(["live/pieces"]).end(),
 			await start(["live/pieces"], { reporters: ["./live/plain-reporter.ts"] }).end(),
@@ -507,7 +520,7 @@ describe("live view in a terminal", { timeout: 60_000 }, () => {
 		expect(withoutTimes(live.text())).toBe(withoutTimes(plain.text()));
 	});
 
-	it.each([
+	itOnUnix.each([
 		["tests", {}, "Killed > Create user"],
 		["the start of a scenario", { DIE_AT_START: "1" }, "Killed  starting components"],
 	])("T-137: a process that is killed does not run any more: %s", async (_, more, name) => {
@@ -617,6 +630,7 @@ base.test.reporters = ["dot", new Own()];`;
 		["run.view wins over the option of the class", { config: "live", reporter: extended("plain") }, true],
 		["the flag wins over the option of the class", { flag: "plain", reporter: extended("live") }, false],
 		["CI", { env: { CI: "1" } }, false],
+		["a CI that is switched off", { env: { CI: "0" } }, true],
 		["--view live in CI", { flag: "live", env: { CI: "1" } }, true],
 	])("T-109: which value counts: %s", async (_, { flag, config, reporter, env }, isLive) => {
 		const args = ["live/slow", ...(flag ? ["--view", flag] : [])];
@@ -625,7 +639,7 @@ base.test.reporters = ["dot", new Own()];`;
 		const run = await openRun(args, { ...options, env: { PAUSE: "400", ...env } }).end();
 		expectClean(run, 0);
 		expect(RUNNING.test(run.output), run.text()).toBe(isLive);
-		expect(MOVES.test(run.output)).toBe(isLive);
+		if (!isWindows) expect(MOVES.test(run.output)).toBe(isLive);
 		expect(run.text()).not.toContain("remove ");
 		expect(count(run.text(), "✓ live/slow.test.ts > Orders > Pay an order")).toBe(1);
 	});
@@ -639,7 +653,7 @@ base.test.reporters = ["dot", new Own()];`;
 		expect(run.text()).toMatch(/Tests {2}2 passed/);
 	});
 
-	it.each([
+	itOnUnix.each([
 		["live", {}],
 		["plain", {}],
 		["live", WATCH],
@@ -670,7 +684,7 @@ base.test.reporters = ["dot", new Own()];`;
 		expect(run.text()).not.toMatch(/\^C|stopping components|of 1 done/);
 	});
 
-	it.each([
+	itOnUnix.each([
 		["", {}, STOPPING],
 		["in watch mode", WATCH, "Cancelling test run. Press CTRL+c again to exit forcefully."],
 	])("T-115: Ctrl+C while components start %s", async (_, options, text) => {
@@ -702,7 +716,7 @@ base.test.reporters = ["dot", new Own()];`;
 		expect(run.text()).not.toMatch(/stopping components|of 1 done/);
 	});
 
-	it.runIf(process.platform !== "win32").each([
+	itOnUnix.each([
 		["Ctrl+C that npm sends once more", "SIGINT", {}, 130],
 		["SIGTERM", "SIGTERM", {}, 143],
 		["SIGTERM in watch mode", "SIGTERM", WATCH, 143],
@@ -719,5 +733,92 @@ base.test.reporters = ["dot", new Own()];`;
 		await run.end();
 		expectClean(run, exitCode);
 		expect(count(run.text(), STOPPING)).toBe(1);
+	});
+
+	describe("T-138: a key while the first run gets ready starts a second one", () => {
+		const PARALLEL = "live/parallel-*.test.ts";
+		const open = (FILES: string, args: string[] = [], env: Record<string, string> = {}) => {
+			const RECORD = path.join(newFolder(), "records.jsonl");
+			const options = { watch: true, config: "live/overlap.config.ts", rows: 50, env: { RECORD, FILES, ...env } };
+			const run = openRun(args, options);
+			const events = () => readRecords(RECORD, { keep: true }).map(({ event }) => event);
+			const until = (event: string, times = 1) =>
+				expect
+					.poll(() => events().filter((one) => one === event).length, { timeout: 40_000 })
+					.toBeGreaterThanOrEqual(times);
+			return { run, events, until };
+		};
+		const close = async (run: TerminalRun, exitCode = 0) => {
+			// The one of the first run stands above the lines of the second one
+			await expect.poll(() => lastPart(run.screen()).join("\n"), { timeout: 20_000 }).toContain("press q to quit");
+			run.type("q");
+			await run.end();
+			expectClean(run, exitCode);
+		};
+		const NAMES = ["Create an order", "Pay an order", "Cancel an order", "Log in", "Log out"];
+
+		itOnUnix.each([
+			["live", ["--view", "live"]],
+			["plain", ["--view", "plain"]],
+			["beside --reporter dot", ["--reporter", "dot"]],
+		])("no result is lost: %s", async (view, flags) => {
+			const { run, events, until } = open(PARALLEL, flags);
+			await until("run 1 gets ready");
+			run.type("\r");
+			await until("run ends", 2);
+			await close(run);
+
+			// The reporters of testurio get the first run to its end, then the second one
+			const reports = events().filter((event) => event.includes("report"));
+			const [first, second] = [reports.slice(0, 4), reports.slice(4)].map((list) => list.sort());
+			expect(first).toEqual(["end of report Orders", "end of report Users", "report Orders", "report Users"]);
+			expect(second).toEqual(first);
+			if (view === "beside --reporter dot") return;
+			for (const name of NAMES) expect(count(run.text(), `> ${name} `), name).toBe(2);
+			const isSecond = (screen: string) => RUNNING.test(screen) && count(screen, " ✓ live/") >= NAMES.length;
+			expect(run.screens.some(({ screen }) => isSecond(screen.join("\n")))).toBe(view === "live");
+		});
+
+		itOnUnix("Ctrl+C in the first run", async () => {
+			const { run, events, until } = open("live/components.test.ts", [], { PAUSE: "20000" });
+			await until("run 1 gets ready");
+			run.type("\r");
+			await run.until("a running step", hasStep);
+			run.type("\u0003");
+			await run.end();
+			expectClean(run, 130);
+			const times = (name: string) => events().filter((event) => event === name).length;
+			expect(times("start slow")).toBe(times("stop slow"));
+			expect(times("begin get user")).toBe(1);
+		});
+
+		itOnUnix("the first run fails before its first test: the next one does not wait forever", async () => {
+			const { run, until } = open(PARALLEL, [], { START_FAILS: "1" });
+			await run.until("the error", (screen) => screen.includes("Nobody can be reached"));
+			run.type("\r");
+			await until("run ends");
+			await close(run, 1);
+			for (const name of NAMES) expect(count(run.text(), `> ${name} `), name).toBe(1);
+		});
+	});
+
+	it.each<[string, string[], RegExp]>([
+		["a broken vitest.config.ts", [], /my config is broken/],
+		["a wrong filter", ["-t", "["], /Invalid regular expression/],
+		["a wrong project", ["--", "--project", "nobody"], /No projects matched/],
+	])("T-139: an error before the start leaves no hidden cursor: %s", async (_, args, text) => {
+		const broken = projectConfig(newFolder(), 'throw new Error("my config is broken");');
+		const run = await openRun(["live/slow", ...args], args.length === 0 ? { config: broken } : {}).end();
+		expect(run.text()).toMatch(text);
+		expectClean(run, 1);
+	});
+
+	itOnUnix("T-139: Ctrl+C while the config loads leaves no hidden cursor", async () => {
+		const RECORD = path.join(newFolder(), "records.jsonl");
+		const run = openRun(["live/slow"], { config: "interrupt/slow.config.ts", env: { RECORD, HANGS: "config" } });
+		await expect.poll(() => readRecords(RECORD, { keep: true }).length, { timeout: 40_000 }).toBe(1);
+		run.type("\u0003");
+		await run.end();
+		expectClean(run, 130);
 	});
 });

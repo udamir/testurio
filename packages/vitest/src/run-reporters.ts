@@ -18,6 +18,7 @@ import { oneProcessProject } from "./processes";
 import { TesturioReporter, type TesturioReporterOptions } from "./reporter";
 import { reporterStates } from "./reporter-options";
 import { RunError } from "./run-error";
+import { RunOrder } from "./run-order";
 
 type Entry = Extract<NonNullable<TestUserConfig["reporters"]>, readonly unknown[]>[number];
 
@@ -122,6 +123,11 @@ function joinOptions(
 	};
 }
 
+/** `testurio run` has it already */
+export function isOwnName(name: string): boolean {
+	return name === OWN_NAME;
+}
+
 export function isTerminalName(name: string): boolean {
 	return TERMINAL.some((terminal) => terminal === name);
 }
@@ -143,7 +149,7 @@ function ownReporter(entry: Entry): TesturioReporter | undefined {
 	const { name, options } = splitEntry(entry);
 	if (name === undefined) return entry instanceof TesturioReporter ? entry : undefined;
 	// Checks the options, as Vitest does when it creates it
-	return name === OWN_NAME ? new TesturioReporter(options) : undefined;
+	return isOwnName(name) ? new TesturioReporter(options) : undefined;
 }
 
 class HookReporter implements Reporter {
@@ -166,6 +172,7 @@ class HookReporter implements Reporter {
 class SilentReporter implements Reporter {
 	private vitest?: Vitest;
 	private bridge = new Bridge([]);
+	private readonly order = new RunOrder();
 
 	constructor(
 		private readonly options: TesturioReporterOptions,
@@ -177,6 +184,10 @@ class SilentReporter implements Reporter {
 	}
 
 	async onTestRunStart(specifications: readonly TestSpecification[]): Promise<void> {
+		if (this.vitest) await this.order.start(this.vitest, () => this.startRun(specifications));
+	}
+
+	private async startRun(specifications: readonly TestSpecification[]): Promise<void> {
 		await this.beforeTests(specifications);
 		const { reporters = [] } = this.options;
 		const keepsPayloads = this.vitest?.config.reporters.some((entry) => splitEntry(entry).name === "blob");
@@ -204,8 +215,13 @@ class SilentReporter implements Reporter {
 		this.bridge.suiteEnded(module);
 	}
 
-	async onTestRunEnd(...[modules, , reason]: Parameters<NonNullable<Reporter["onTestRunEnd"]>>): Promise<void> {
-		const warnings = await this.bridge.finish(modules, reason === "interrupted");
-		for (const text of hiddenWarnings(warnings, undefined)) console.warn(text);
+	async onTestRunEnd(...[modules, errors, reason]: Parameters<NonNullable<Reporter["onTestRunEnd"]>>): Promise<void> {
+		try {
+			const unhandled = this.vitest?.config.dangerouslyIgnoreUnhandledErrors ? [] : errors;
+			const warnings = await this.bridge.finish(modules, unhandled, reason === "interrupted");
+			for (const text of hiddenWarnings(warnings, undefined)) console.warn(text);
+		} finally {
+			this.order.end();
+		}
 	}
 }

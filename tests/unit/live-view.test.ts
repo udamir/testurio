@@ -2,11 +2,12 @@
  * When the live view is used, and what stands between it and the terminal.
  */
 
+import { WriteStream } from "node:tty";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DefaultReporter, DotReporter, JUnitReporter, TapFlatReporter, VerboseReporter } from "vitest/node";
 import { secondReporter } from "../../packages/vitest/src/live/second-reporter";
 import { StepSender } from "../../packages/vitest/src/live/step-sender";
-import { isLive, type ReporterView, type TerminalSize } from "../../packages/vitest/src/live/view";
+import { hasColor, isLive, type ReporterView, type TerminalSize } from "../../packages/vitest/src/live/view";
 import type { StepMessage } from "../../packages/vitest/src/messages";
 
 const TERMINAL = { isTTY: true, rows: 24, columns: 80 };
@@ -20,6 +21,7 @@ describe("choice of the view", () => {
 		["CI", "auto", TERMINAL, { CI: "1" }, false],
 		["CI=true", "auto", TERMINAL, { CI: "true" }, false],
 		["CI=false", "auto", TERMINAL, { CI: "false" }, true],
+		["CI=0", "auto", TERMINAL, { CI: "0" }, true],
 		["an empty CI", "auto", TERMINAL, { CI: "" }, true],
 		["a terminal that moves no cursor", "auto", TERMINAL, { TERM: "dumb" }, false],
 		["the smallest window", "auto", { isTTY: true, rows: 5, columns: 30 }, {}, true],
@@ -36,6 +38,21 @@ describe("choice of the view", () => {
 		["plain in a pipe", "plain", PIPE, {}, false],
 	])("T-108: %s", (_, view, terminal, env, expected) => {
 		expect(isLive(view, terminal, env)).toBe(expected);
+	});
+
+	it.each<[NodeJS.ProcessEnv, boolean]>([
+		[{}, true],
+		[{ CI: "false" }, true],
+		[{ CI: "0" }, true],
+		[{ CI: "" }, true],
+		[{ CI: "true" }, false],
+		[{ CI: "1" }, false],
+		[{ CI: "true", FORCE_COLOR: "1" }, true],
+		[{ CI: "false", NO_COLOR: "1" }, false],
+		[{ CI: "false", TERM: "dumb" }, false],
+	])("T-119: colours in a terminal with %j", (env, expected) => {
+		const { getColorDepth } = WriteStream.prototype;
+		expect(hasColor({ ...TERMINAL, getColorDepth }, { TERM: "xterm-256color", ...env })).toBe(expected);
 	});
 
 	it.each<[string | undefined, Array<string | object>]>([

@@ -56,6 +56,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "cli-cursor": "5.0.0",
     "cli-truncate": "6.2.1",
     "log-update": "8.0.0"
   },

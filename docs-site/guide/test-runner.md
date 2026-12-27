@@ -209,7 +209,7 @@ In a terminal `testurio run`, and `vitest` with `TesturioReporter`, show the tes
 - Components that start or stop have a line too: `Users  starting components  2.3s`. Those with `lifetime: 'run'` stop after the live view has ended.
 - Tests without `scenarioTest()` have their name and time, but no steps.
 
-In CI, in a pipe, with `TERM=dumb` and in a window with fewer than 5 rows or 30 columns there are only the lines of finished tests. Decide it yourself with a flag, in `testurio.config.ts` or in `vitest.config.ts`. The first one that is set counts:
+In CI (`CI` is set, but not to `false` or `0`), in a pipe, with `TERM=dumb` and in a window with fewer than 5 rows or 30 columns there are only the lines of finished tests. Decide it yourself with a flag, in `testurio.config.ts` or in `vitest.config.ts`. The first one that is set counts:
 
 ```bash
 npx testurio run --view plain
@@ -304,6 +304,7 @@ Time limits are off while a debugger is attached. What has no button is listed i
 |---|---|
 | `testurio run`, then Ctrl+C or SIGTERM | Everything. The live view shows the scenarios whose components stop. The command ends when the cleanup is done or its limits are over |
 | `testurio run`, then Ctrl+C twice | As `vitest run` |
+| `testurio run`, then its terminal is closed (SIGHUP), or the reader of its output ends (EPIPE), for example `testurio run \| head` | As `vitest run` |
 | `vitest run`, then Ctrl+C | Processes and ports. `after()`, `stop` and the end of kept components do not run, so test data stay behind |
 | `vitest` (watch mode), then Ctrl+C | Everything |
 | A failure, a time limit or `--bail` | Everything |

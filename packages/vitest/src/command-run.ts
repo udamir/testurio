@@ -14,6 +14,7 @@ import {
 	type CliOptions,
 	createCLI,
 	startVitest,
+	type TestCase,
 	type TestModule,
 	type TestProject,
 	type TestSpecification,
@@ -25,7 +26,7 @@ import type { ReporterView } from "./live/view";
 import type { CommandSettings } from "./messages";
 import { shareProcesses } from "./processes";
 import { RunError } from "./run-error";
-import { chooseReporters, isTerminalName, type OutputFile, type RunHooks } from "./run-reporters";
+import { chooseReporters, isOwnName, isTerminalName, type OutputFile, type RunHooks } from "./run-reporters";
 import { RunSignals } from "./run-signals";
 
 export interface RunFlags {
@@ -164,6 +165,8 @@ class CommandRun implements RunHooks {
 	/** Those that the reporters have shown */
 	private shownErrors = 0;
 	private hasRunTests = false;
+	/** Of the tests that the filter keeps none has run */
+	private hasSkippedTests = false;
 
 	constructor(
 		private readonly run: RunTestsOptions,
@@ -177,7 +180,7 @@ class CommandRun implements RunHooks {
 		const { flags, config } = run;
 		const { reporter, fileParallelism, ...others } = passed;
 		this.named = [...new Set([...(flags.reporter ?? []), ...[reporter ?? []].flat()])].filter(
-			(name) => typeof name === "string"
+			(name) => typeof name === "string" && !isOwnName(name)
 		);
 		const terminal = this.named.find(isTerminalName);
 		if (flags.view && terminal) {
@@ -275,10 +278,17 @@ class CommandRun implements RunHooks {
 	afterTests(modules: readonly TestModule[]): void {
 		this.signals.end();
 		this.shownErrors = this.vitest?.state.getUnhandledErrors().length ?? 0;
-		this.hasRunTests = modules.some((module) =>
-			[...module.children.allTests()].some((test) => ["passed", "failed"].includes(test.result().state))
-		);
+		const tests = modules.flatMap((module) => [...module.children.allTests()]);
+		this.hasRunTests = tests.some((test) => ["passed", "failed"].includes(test.result().state));
+		this.hasSkippedTests = !this.hasRunTests && tests.some((test) => this.isKept(test));
 		if (this.vitest && !this.vitest.config.watch) this.watchKept(this.vitest);
+	}
+
+	/** By the filter. Of a test that `skip` leaves out nobody tells whether its tags match */
+	private isKept({ fullName, options }: TestCase): boolean {
+		if (options.mode === "run") return true;
+		const pattern = this.vitest?.getGlobalTestNamePattern();
+		return pattern !== undefined && fullName.match(pattern) !== null && !this.vitest?.config.tagsFilter?.length;
 	}
 
 	/** From the end of the tests to the end of the command */
@@ -326,14 +336,18 @@ class CommandRun implements RunHooks {
 
 		const isFailed = isLost || lateTexts.length + unhandled.length > 0;
 		const exitCode = Number(process.exitCode ?? 0) || Number(isFailed);
-		const { testNamePattern: pattern, tagsFilter = [], passWithNoTests } = config;
+		const { testNamePattern: pattern, tagsFilter = [], passWithNoTests, shard, watch } = config;
 		const filters = [
 			...(pattern ? [`-t "${this.options.testNamePattern ?? pattern}"`] : []),
 			...tagsFilter.map((filter) => `--tagsFilter "${filter}"`),
 		];
-		// Without a filter all tests are skipped by the code
-		const isEmpty = filters.length > 0 && !this.hasRunTests && !passWithNoTests && !config.watch;
+		// Without a filter all tests are skipped by the code. One shard does not know the tests of the others
+		const isEmpty = filters.length > 0 && !this.hasRunTests && !passWithNoTests && !watch && !shard;
 		if (exitCode !== 0 || !isEmpty) return { exitCode };
+		if (this.hasSkippedTests) {
+			const problem = `All tests that match ${filters.join(" and ")} are skipped. --pass-with-no-tests accepts it.`;
+			return { exitCode: 1, problem };
+		}
 		const fix = pattern ? 'Fix: names are joined with " > ", as in the output. ' : "";
 		const problem = `No test matches ${filters.join(" and ")}. ${fix}--pass-with-no-tests accepts an empty run.`;
 		return { exitCode: 1, problem };

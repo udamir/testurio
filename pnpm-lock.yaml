@@ -680,6 +680,9 @@ importers:
 
   packages/vitest:
     dependencies:
+      cli-cursor:
+        specifier: 5.0.0
+        version: 5.0.0
       cli-truncate:
         specifier: 6.2.1
         version: 6.2.1

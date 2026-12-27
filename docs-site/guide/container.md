@@ -70,7 +70,7 @@ describe('Orders', () => {
   test('an order is paid', (t) => {
     t.use(orders).request('order', { method: 'POST', path: '/orders', body: { amount: 10 } });
     t.use(payments)
-      .onRequest('pay', { method: 'POST', path: '/payments' })
+      .waitRequest('pay', { method: 'POST', path: '/payments' })
       .assert((req) => req.body.amount === 10)
       .mockResponse(() => ({ code: 201, body: { paid: true } }));
     t.use(orders).onResponse('order').assert((res) => res.body.status === 'paid');

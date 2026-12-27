@@ -198,7 +198,7 @@ describe("Errors outside of the scenarios", { timeout: 120_000 }, () => {
 		const [blobs, bailed] = [newFolder(), newFolder()];
 		const blob = (folder: string, name: string) => ["--reporter=blob", `--outputFile.blob=${path.join(folder, name)}`];
 		const args = ["reports/red-runs", FOLDER, "--bail=1", "--no-file-parallelism"];
-		const run = await runReported([...args, ...blob(bailed, "bail.json")]);
+		const run = await runReported([...args, ...blob(bailed, "bail.json")], { config: "reports/red-first.config.ts" });
 		cpSync(bailed, blobs, { recursive: true });
 		await runReported([fileOf("load"), ...blob(blobs, "killed.json")], { env: { OUTSIDE: "kill" } });
 

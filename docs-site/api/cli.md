@@ -37,7 +37,7 @@ Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). 
 | `--reporter <name>` | One more reporter of Vitest: `junit`, `json`, `html`, `blob`. Can be repeated. `default`, `dot` and others that print replace the output |
 | `--output-file <path>` | File for one `--reporter` of `junit`, `json` or `blob`. For several: `-- --outputFile.junit=<path>` |
 | `--fail-on-warnings` | Warnings fail their test |
-| `--pass-with-no-tests` | A run without a test file, or with a filter that matches no test, is no error |
+| `--pass-with-no-tests` | A run without a test file, or with a filter for which no test runs, is no error |
 | `--verbose` | Print the steps of all tests and what they have sent and received |
 | `--view <view>` | [Live view](/guide/test-runner#live-view) of the running tests: `auto` (default), `live` or `plain`. Not beside a `--reporter` that prints |
 | `--env-file <path>` | Read environment variables. Can be repeated: the last file wins, but not over variables that are set |
@@ -47,8 +47,10 @@ Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). 
 | Exit code | Result |
 |---|---|
 | `0` | All tests have passed or are skipped |
-| `1` | A test, a start, a `stop` or the stop of a component failed or did not end, an error outside of tests, a wrong option, no test file, no test for `-t` or `-- --tagsFilter`, `.only` in CI |
+| `1` | A test, a start, a `stop` or the stop of a component failed or did not end, an error outside of tests, a wrong option, no test file, no test that runs for `-t` or `-- --tagsFilter`, `.only` in CI |
 | `130`, `143` | Ctrl+C, SIGTERM |
+
+With `--shard` a filter for which no test runs is no error, because the test may be in another shard.
 
 ### `testurio init`
 
