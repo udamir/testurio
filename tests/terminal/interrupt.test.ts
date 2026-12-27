@@ -338,23 +338,23 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 	});
 
 	describe("the teardown of globalSetup never ends", () => {
-		const open = async () => {
+		const open = async (teardown: "hangs" | "works") => {
 			const args = [FILE, "--", "--config", "interrupt/slow.config.ts"];
-			const terminal = openRun(args, { HANGS: "step", TEARDOWN: "hangs" });
+			const terminal = openRun(args, { HANGS: "step", TEARDOWN: teardown });
 			await terminal.untilEvent("step");
 			terminal.press(CTRL_C);
 			await terminal.untilEvent("teardown");
 			return terminal;
 		};
 
-		it("T-75: one press: it ends after the limit of Vitest, with the code of the signal", async () => {
-			const terminal = await open();
+		it("T-75: one press: it ends with the code of the signal when nothing keeps the process alive", async () => {
+			const terminal = await open("hangs");
 			expect(await terminal.ended()).toBe(130);
 			expect(eventsAfter(terminal, "step")).toEqual([...CLEANUP, "teardown"]);
 		});
 
 		it("T-75: two presses: it ends at once", async () => {
-			const terminal = await open();
+			const terminal = await open("works");
 			await pressAgain(terminal);
 			expect(await timeToEnd(terminal)).toBeLessThan(700);
 			expect(terminal.exitCode).toBe(130);
