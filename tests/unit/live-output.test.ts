@@ -179,7 +179,8 @@ describe("Output", () => {
 		output.canvas.write("live part");
 		for (const text of kept) Reflect.apply(write, terminal, [text]);
 		output.end();
-		expect(written).toEqual(["out:live part", "out:a\n"]);
+		// The live part does not wrap
+		expect(written).toEqual(["out:\u001b[?7llive part\u001b[?7h", "out:a\n"]);
 	});
 
 	it("tells an error of the stream", () => {

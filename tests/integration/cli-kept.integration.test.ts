@@ -152,7 +152,7 @@ describe("T-99: kept components of the command", { timeout: 90_000 }, () => {
 			["thrown", "Not even an error"],
 		];
 		for (const [kind, text] of kinds) {
-			const result = await run(["command/last-stop", "--", "--pool", pool], { env: { LAST_STOP: kind } });
+			const result = await run(["command/last-cleanup", "--", "--pool", pool], { env: { LAST_STOP: kind } });
 			expect(result.exitCode, result.output).toBe(1);
 			expect(result.named("passed")).toEqual(["Kept > Work"]);
 			expect(result.output.split(text)).toHaveLength(2);
@@ -161,14 +161,14 @@ describe("T-99: kept components of the command", { timeout: 90_000 }, () => {
 
 	it("a process that ends during the last stop fails the run, without the minute that Vitest waits", async () => {
 		const start = Date.now();
-		const result = await run(["command/last-stop"], { env: { LAST_STOP: "killed" } });
+		const result = await run(["command/last-cleanup"], { env: { LAST_STOP: "killed" } });
 		expect(Date.now() - start).toBeLessThan(30_000);
 		expect(result.exitCode, result.output).toBe(1);
 		expect(result.output.match(/^Not stopped, because the process .*: Server "kept server"\.$/gm)).toHaveLength(1);
 	});
 
 	it("the last stop goes well", async () => {
-		const result = await run(["command/last-stop"]);
+		const result = await run(["command/last-cleanup"]);
 		expect(result.exitCode).toBe(0);
 		expect(result.output).not.toContain("Not stopped");
 	});

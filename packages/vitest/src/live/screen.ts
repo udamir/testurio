@@ -3,13 +3,12 @@
  */
 
 import { clearScreenDown, cursorTo, moveCursor } from "node:readline";
-import { styleText } from "node:util";
 import cliTruncate from "cli-truncate";
 import { createLogUpdate } from "log-update";
 import { oneLine } from "../one-line";
 import type { RenderOptions } from "./render";
 import type { Output } from "./streams";
-import { MIN_ROWS } from "./view";
+import { hasColor, MIN_ROWS } from "./view";
 
 /** Time between two drawings (ms) */
 const INTERVAL = 100;
@@ -35,7 +34,7 @@ export class LiveScreen {
 	constructor(private readonly options: ScreenOptions) {
 		const { output } = options;
 		this.update = createLogUpdate(output.canvas, { showCursor: true });
-		this.color = styleText("red", "x", { stream: output.terminal }) !== "x";
+		this.color = hasColor(output.terminal, process.env);
 		this.timer = setInterval(() => {
 			try {
 				this.draw();

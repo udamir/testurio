@@ -64,8 +64,9 @@ describe("package.json", () => {
 			},
 			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.1" },
 		});
-		// For the live view. Exact versions: they draw what the tests compare
-		expect(manifest.dependencies).toEqual({ "cli-truncate": "6.2.1", "log-update": "8.0.0" });
+		// For the terminal. Exact versions: they draw what the tests compare
+		const drawing = { "cli-cursor": "5.0.0", "cli-truncate": "6.2.1", "log-update": "8.0.0" };
+		expect(manifest.dependencies).toEqual(drawing);
 	});
 
 	it("T-64: the command line works without vitest", () => {

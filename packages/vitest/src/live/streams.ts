@@ -136,6 +136,12 @@ export class Output {
 	}
 }
 
+/**
+ * No line wraps meanwhile. A terminal may show joined characters wider than they are counted, and the part of a line
+ * that has wrapped would stay when the live part is erased.
+ */
+const [NO_WRAP, WRAP] = ["\u001b[?7l", "\u001b[?7h"];
+
 /** The terminal as `log-update` needs it: with a size that is never 0 */
 class Canvas extends Writable {
 	readonly isTTY = true;
@@ -147,7 +153,7 @@ class Canvas extends Writable {
 		super({
 			decodeStrings: false,
 			write(text, _encoding, done) {
-				write(text);
+				write(`${NO_WRAP}${text}${WRAP}`);
 				done();
 			},
 		});

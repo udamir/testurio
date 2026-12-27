@@ -323,6 +323,19 @@ base.test.reporters = [new Chat({ reporters: [{ name: "chat", onTestCaseComplete
 		expect((await command(["basic", "--view", "plain", "--reporter", "github-actions"])).exitCode).toBe(0);
 	});
 
+	it.each([["plain"], ["live"]])("T-65: --reporter @testurio/vitest/reporter is there already: %s", async (view) => {
+		for (const args of [
+			["--reporter", "@testurio/vitest/reporter"],
+			["--", "--reporter", "@testurio/vitest/reporter"],
+		]) {
+			const { exitCode, output } = await command(["basic", "--view", view, ...args]);
+			expect(exitCode, output).toBe(0);
+			expect(output.match(/✓ basic\.test\.ts > Users > Get user/g)).toHaveLength(1);
+			expect(output.match(/Test Files/g)).toHaveLength(1);
+			expect(output).not.toContain("remove ");
+		}
+	});
+
 	it("T-65: one Allure report, or an error when both config files name one", async () => {
 		const folder = newFolder();
 		const results = path.join(folder, "allure");
@@ -526,6 +539,8 @@ describe("Exit codes", { timeout: 90_000 }, () => {
 	const NAMES = 'Fix: names are joined with " > ", as in the output. ';
 	const noMatch = (filter: string, fix = NAMES) =>
 		`error [CLI_RUN]: No test matches ${filter}. ${fix}--pass-with-no-tests accepts an empty run.\n`;
+	const onlySkipped = (filter: string) =>
+		`error [CLI_RUN]: All tests that match ${filter} are skipped. --pass-with-no-tests accepts it.\n`;
 
 	it.each<[string, string[], number, (RegExp | string)?]>([
 		["passed", ["basic"], 0],
@@ -535,19 +550,18 @@ describe("Exit codes", { timeout: 90_000 }, () => {
 		["no file", ["nobody"], 1, /No test files found/],
 		["no file is accepted", ["nobody", "--pass-with-no-tests"], 0],
 		["no match", ["basic", "-t", "nobody"], 1, noMatch('-t "nobody"')],
-		["no match but a skipped test", ["command/skipped", "-t", "Not ready"], 1, noMatch('-t "Not ready"')],
+		["a match that `skip` leaves out", ["command/skipped", "-t", "Not ready"], 1, onlySkipped('-t "Not ready"')],
+		["a match that leaves itself out", ["command/skipped", "-t", "Skips"], 1, onlySkipped('-t "Skips"')],
+		["only skipped tests are accepted", ["command/skipped", "-t", "Not ready", "--pass-with-no-tests"], 0],
+		["no match but a skipped test", ["command/skipped", "-t", "nobody"], 1, noMatch('-t "nobody"')],
 		["no match behind --", ["basic", "--", "-t", "nobody"], 1, noMatch('-t "nobody"')],
 		["tags that nobody knows", ["basic", "--", "--tagsFilter", "nobody"], 1, /cannot apply "nobody" tag pattern/],
 		["no match is accepted", ["basic", "-t", "nobody", "--pass-with-no-tests"], 0],
 		["a file that cannot be loaded", ["command/broken"], 1, /This file cannot be loaded/],
 		["an error outside of tests", ["command/outside"], 1, /Nobody has caught this/],
 		["a failed stop", ["stop.test.ts"], 1, /the port stays open/],
-		[
-			"a shard with files that do not match",
-			["basic", "order.test", "--shard", "1/2", "-t", "At the top"],
-			1,
-			noMatch('-t "At the top"'),
-		],
+		["a shard without the test", ["basic", "order.test", "--shard", "1/2", "-t", "At the top"], 0],
+		["the shard with the test", ["basic", "order.test", "--shard", "2/2", "-t", "At the top"], 0],
 	])("T-69: %s", async (_, args, code, text = /^/) => {
 		const { exitCode, output } = await command(args);
 		expect(exitCode, output).toBe(code);
