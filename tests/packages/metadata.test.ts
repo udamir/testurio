@@ -62,7 +62,7 @@ describe("package.json", () => {
 				},
 				"./package.json": "./package.json",
 			},
-			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.1" },
+			peerDependencies: { testurio: "workspace:^", vitest: "^5.1.2" },
 		});
 		// For the terminal. Exact versions: they draw what the tests compare
 		const drawing = { "cli-cursor": "5.0.0", "cli-truncate": "6.2.1", "log-update": "8.0.0" };
@@ -71,7 +71,7 @@ describe("package.json", () => {
 
 	it("T-64: the command line works without vitest", () => {
 		const { peerDependencies, peerDependenciesMeta } = manifestOf("cli");
-		expect(peerDependencies).toMatchObject({ "@testurio/vitest": "workspace:^", vitest: "^5.1.1" });
+		expect(peerDependencies).toMatchObject({ "@testurio/vitest": "workspace:^", vitest: "^5.1.2" });
 		expect(peerDependenciesMeta).toEqual({ "@testurio/vitest": { optional: true }, vitest: { optional: true } });
 	});
 

@@ -126,7 +126,7 @@ jobs:
         include:
           - { name: Windows, os: windows-latest }
           # The first version of "peerDependencies", and the newest one of the same major version
-          - { name: oldest supported Vitest, os: ubuntu-latest, vitest: 5.1.1 }
+          - { name: oldest supported Vitest, os: ubuntu-latest, vitest: 5.1.2 }
           - { name: newest Vitest 5, os: ubuntu-latest, vitest: 5 }
     steps:
       - name: Checkout
@@ -151,19 +151,23 @@ jobs:
         run: pnpm -r update vitest@${{ matrix.vitest }} @vitest/coverage-v8@${{ matrix.vitest }}
 
       - name: Build
+        id: build
         run: pnpm build
 
       # The matrix of the job "test" has the containers
       - name: Tests with the sources
         run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/types tests/unit/source-frame tests/unit/vitest-paths
 
+      # What fails in one step does not hide what the next ones find
       - name: Tests with the built packages
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept
         env:
           TESTURIO_DIST: "1"
 
       # The live view, watch mode and Ctrl+C. The tests themselves name what does not run on Windows
       - name: Terminal tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm test:terminal
         env:
           TESTURIO_DIST: "1"

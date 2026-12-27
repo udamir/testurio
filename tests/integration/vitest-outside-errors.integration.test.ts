@@ -146,8 +146,12 @@ describe("Errors outside of the scenarios", { timeout: 120_000 }, () => {
 
 		const killed = await runReported([fileOf("load"), fileOf("late")], { env: { OUTSIDE: "kill" } });
 		expect(killed.exitCode).toBe(1);
+		// Windows has no signals: there the process ends with code 1
 		expect(outside(killed)).toEqual([
-			[fileOf("load"), expect.stringMatching(/^Unhandled Error: .*Worker .*\n {2}Caused by: .*signal SIGKILL/)],
+			[
+				fileOf("load"),
+				expect.stringMatching(/^Unhandled Error: .*Worker .*\n {2}Caused by: .*(signal SIGKILL|exit code 1 )/),
+			],
 		]);
 		expect(resultsOf(killed)).toHaveLength(3);
 	});
