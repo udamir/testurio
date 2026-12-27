@@ -40,6 +40,7 @@ With [`@testurio/vitest`](/guide/test-runner):
 
 ## gRPC
 
+- A message that a test sends on a stream as its very last step can be lost, because the stream is closed right after it. If it must arrive, wait for the reaction of the server.
 - A stream proxy does not pass on the initial metadata of the backend, nor the trailers of a stream that ends with `OK`.
 - A unary proxy forwards the methods of one service: `serviceName`, or the first one of the `.proto` files.
 - The key `false` of a `map<bool, ...>` is sent as `true`. This comes from protobufjs and also applies to `@testurio/codec-protobuf`.
