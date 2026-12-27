@@ -18,7 +18,7 @@ import type {
 	Message,
 	ServerProtocolConfig,
 } from "testurio";
-import { createError, formatAddress, generateId } from "testurio/internal";
+import { createError, formatAddress, generateId, patience } from "testurio/internal";
 import { createClientCredentials, targetNameOptions } from "./credentials";
 import { describeStatus } from "./message-checks";
 import { createGrpcMetadata, extractGrpcMetadata } from "./metadata";
@@ -358,7 +358,7 @@ export class GrpcStreamClientAdapter extends StreamConnection implements IAsyncC
 		const metadata = createGrpcMetadata(params?.metadata);
 		const credentials = createClientCredentials(tls);
 		const client = new grpc.Client(address, credentials, { ...targetNameOptions(tls), ...channelOptions });
-		if (!(await isReached(client, timeout > 0 ? Date.now() + timeout : Number.POSITIVE_INFINITY))) {
+		if (!(await isReached(client, patience(timeout) ? Date.now() + timeout : Number.POSITIVE_INFINITY))) {
 			client.close();
 			throw createError("ERR_CONNECT_TIMEOUT", { address, timeout, phase: "connect" });
 		}

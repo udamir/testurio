@@ -1,6 +1,6 @@
 /**
- * What a server notes about a test case that does not fail it: requests that no hook answered, and
- * mocks that can never answer.
+ * What a server notes about a test case that does not fail it: requests that no hook answered, mocks that
+ * can never answer, and answers whose stream did not end.
  */
 
 import { createWarning, type TestWarning } from "../../errors/create-error";
@@ -24,6 +24,8 @@ interface Unexpected {
 interface Findings {
 	unexpected: Map<string, Unexpected>;
 	unreachable: TestWarning[];
+	/** Operations by an answer whose body is still a stream that is read */
+	open: Map<object, string>;
 }
 
 export class RequestFindings {
@@ -35,7 +37,7 @@ export class RequestFindings {
 	private of(testCaseId: string): Findings {
 		let findings = this.byTestCase.get(testCaseId);
 		if (!findings) {
-			findings = { unexpected: new Map(), unreachable: [] };
+			findings = { unexpected: new Map(), unreachable: [], open: new Map() };
 			this.byTestCase.set(testCaseId, findings);
 		}
 		return findings;
@@ -72,6 +74,18 @@ export class RequestFindings {
 		);
 	}
 
+	/**
+	 * The body of an answer is a stream, which may never end.
+	 *
+	 * @returns Call it when it has ended
+	 */
+	noteStream(answer: object, operation: string, testCaseIds: readonly string[]): () => void {
+		for (const id of testCaseIds) this.of(id).open.set(answer, operation);
+		return () => {
+			for (const id of testCaseIds) this.byTestCase.get(id)?.open.delete(answer);
+		};
+	}
+
 	warnings(testCaseId: string): TestWarning[] {
 		const findings = this.byTestCase.get(testCaseId);
 		if (!findings) return [];
@@ -85,7 +99,10 @@ export class RequestFindings {
 				nearest: nearest ?? "none",
 			})
 		);
-		return [...findings.unreachable, ...unexpected];
+		const open = [...new Set(findings.open.values())].map((operation) =>
+			createWarning("WARN_OPEN_STREAM", { ...this.place, operation })
+		);
+		return [...findings.unreachable, ...unexpected, ...open];
 	}
 
 	clear(testCaseId?: string): void {

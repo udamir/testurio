@@ -1,6 +1,6 @@
 # Errors and Warnings
 
-Every error has a stable `code`, the values of its text in `details` and, if there is one, the original error in `cause`. Compare the code: the texts may change between versions.
+Every error has a stable `code`, the values of its text in `details` and, if there is one, the original error in `cause`. Compare the code: the texts may change between versions. A comparison with a code that does not exist does not compile.
 
 <!-- snippet
 import { Client, HttpProtocol, TestScenario, testCase } from 'testurio';
@@ -12,6 +12,7 @@ const tc = testCase('get a user', () => {});
 
 ```typescript
 const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 const failure = result.testCases[0].failure;
 
 if (failure?.code === 'ERR_WAIT_TIMEOUT') {
@@ -27,7 +28,7 @@ A line of a text is left out when its values are missing.
 
 ### ERR_INVALID_OPTION
 
-An option of a component, protocol, adapter, codec, reporter or scenario is missing, has the wrong type or range, or contradicts another one. Thrown by the constructor.
+An option of a component, protocol, adapter, codec, reporter or scenario is missing, has the wrong type or range, or contradicts another one. Thrown by the constructor. For the options of `publish()` and the entries of `publishBatch()` it is thrown while the test runs, and nothing is sent.
 
 ```text
 Invalid option "{path}" for {owner}: expected {expected}, received {received}.
@@ -38,7 +39,7 @@ Class `UsageError`, thrown when the test is defined.
 
 ### ERR_INVALID_ARGUMENT
 
-An argument of a step, hook or helper is missing or has the wrong type: a predicate that is no function, an empty topic, an exec() without callback, a NaN timeout, run(undefined).
+An argument of a step, hook or helper is missing or has the wrong type: a predicate that is no function, an empty topic, an exec() without callback, a NaN timeout, run(undefined). While the test runs: the payload `undefined` of publish(), and an own adapter that does not [pass on the names of a pattern](/advanced/custom-adapter#an-adapter-around-another-one).
 
 ```text
 {method}() of {owner}: argument "{argument}" must be {expected}, received {received}.
@@ -198,6 +199,17 @@ targetAddress of a proxy is its own listenAddress, or the proxies of a scenario 
 ```text
 Proxy "{component}" would send its traffic back to itself: {ring}.
   Fix: set targetAddress to the real backend.
+```
+
+Class `UsageError`, thrown when the scenario starts.
+
+### ERR_KEPT_TARGET
+
+An `AsyncClient` keeps its connection, but the server it connects to, directly or through proxies, stops earlier.
+
+```text
+{componentType} "{component}" has lifetime "{lifetime}", but {targetType} "{target}" ({address}), to which it connects, has lifetime "{targetLifetime}". The connection would end with each {targetLifetime}.
+  Fix: use the same lifetime for both.
 ```
 
 Class `UsageError`, thrown when the scenario starts.
@@ -392,11 +404,11 @@ Class `TimeoutError`, thrown while the test runs.
 
 ### ERR_STRICT_ORDER
 
-The message arrived before its wait step began.
+The message arrived before its wait step began, and the step has [`strictOrder: true`](/guide/matching-and-waiting#strict-order).
 
 ```text
-Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started.
-  Fix: use {alternative}() to accept it at any time, or move {method}() directly after the step that causes it.
+Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started, and the step has strictOrder: true.
+  Fix: {hint}
 ```
 
 Class `UsageError`, thrown while the test runs.
@@ -467,10 +479,10 @@ Class `ExpectAssertionError`, thrown while the test runs.
 
 ### ERR_VALIDATION
 
-A payload does not pass its schema: automatic, or by validate().
+A payload does not pass its schema: automatic, or by validate(). For a message queue the text names the pattern when its schema was used.
 
 ```text
-{kind} failed: {direction} "{operation}" of {componentType} "{component}" does not match its schema.
+{kind} failed: {direction} "{operation}" ({schemaOf}) of {componentType} "{component}" does not match its schema.
   {issues}
   Received: {actual}
 ```
@@ -525,18 +537,19 @@ Class `UsageError`, thrown while the test runs.
 
 ### ERR_ENCODE
 
-A payload cannot be encoded: circular, BigInt, codec returns undefined, codec throws.
+A payload cannot be encoded: circular, BigInt, codec returns undefined, codec throws. In an HTTP body also a `Map`, a `Set` or another object that JSON would turn into `{}`, and a [stream](/api/core#bodies) that has been read already.
 
 ```text
 Failed to encode "{operation}" with {codec} codec on {componentType} "{component}": {reason}
   Value: {actual}
+  Fix: {hint}
 ```
 
 Class `CodecError`, thrown while the test runs.
 
 ### ERR_DECODE
 
-Received bytes cannot be decoded. Later messages still arrive.
+Received bytes cannot be decoded. Later messages still arrive. Also a message that is not in the form of `envelope: true` of [Redis](/api/adapter-redis#keys-and-headers).
 
 ```text
 Failed to decode a message with {codec} codec on {componentType} "{component}": {reason}
@@ -651,7 +664,7 @@ Class `UsageError`, thrown while the test runs.
 
 ### ERR_PUBLISH
 
-A publish or one entry of publishBatch() is refused by the broker or cannot be routed.
+A publish or one entry of publishBatch() is refused by the broker, gets no answer, or names a partition that does not exist.
 
 ```text
 Publisher "{component}": publishing to "{topic}" failed: {reason}{entries}.
@@ -680,6 +693,108 @@ Subscriber "{component}": consumer group "{groupId}" was not joined within {time
 ```
 
 Class `ConsumerJoinTimeoutError`, thrown while the test runs.
+
+## Vitest
+
+Codes of the package [`@testurio/vitest`](/api/vitest).
+
+### ERR_LATE_TEST
+
+`test()`, `test.describe()`, `scenarioTest()` or `scenarioTests()` of `@testurio/vitest` is called when the tests run already, for example inside of a test or in a promise that nobody awaits.
+
+```text
+{method}("{name}") was called after its file was loaded, so it cannot run.
+  Fix: call it directly in the file or in a describe(), and await what comes before it.
+```
+
+Class `UsageError`, thrown while the test runs.
+
+### ERR_TEST_OUTSIDE_SCENARIO
+
+`test()` or `test.describe()` stands in a `describe()` that does not hold the `scenarioTest()` call it comes from.
+
+```text
+{method}("{name}") is outside of {suite}, where its scenarioTest() was called.
+  Fix: move the test there, or call scenarioTest() in this describe().
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_SCENARIO_SUITE
+
+Two scenarios are declared in the same `describe()`, or both directly in one file.
+
+```text
+Scenario "{scenario}" is in the same describe() as scenario "{otherScenario}".
+  Fix: give each its own describe().
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_NESTED_DESCRIBE
+
+A `describe()` or `test.describe()` stands inside of a `test.describe()`.
+
+```text
+"{name}" is inside of test.describe("{outer}").
+  Fix: put it beside it.
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_VITEST_VERSION
+
+`@testurio/vitest` is used with a version of Vitest that it does not support.
+
+```text
+@testurio/vitest needs Vitest 5.1.2 or later of version 5, found {found}.
+  Fix: install vitest@5
+```
+
+Class `UsageError`, thrown when the package is loaded.
+
+### ERR_KEPT_ISOLATED
+
+A component is to run for all test files, but Vitest gives each file its own process.
+
+```text
+{componentType} "{component}" has lifetime "run", but each test file runs in its own process, so it would start again for each file.
+  Fix: {fix}, or use lifetime: "file".
+    {parallelism}
+    {isolation}
+    {pool}
+```
+
+The fix is [`testurio run`](/guide/kept-components#testurio-run), or `fileParallelism: false` and `isolate: false` in `vitest.config.ts`. `testurio run` needs a setting only when the config has `isolate: true` or the lifetime comes from a variable. The pools `vmForks` and `vmThreads` also need `pool: "forks"`.
+
+Class `UsageError`, thrown when the scenario starts.
+
+### ERR_KEPT_PARALLEL
+
+A component is to run for all test files, but the files run at the same time.
+
+```text
+{componentType} "{component}" has lifetime "run", but test files run at the same time, each in its own process.
+  Fix: {fix}, or use lifetime: "file".
+    {parallelism}
+    {isolation}
+    {pool}
+```
+
+The fix is `--no-parallel` for `testurio run`, and the same lines as above for Vitest.
+
+Class `UsageError`, thrown when the scenario starts.
+
+### ERR_KEPT_PROCESSES
+
+A component is to run for all test files, but Vitest needs several processes for them. Found by [`TesturioReporter`](/api/vitest#testurioreporter).
+
+```text
+{componentType} "{component}" has lifetime "run", but the test files of this run need more than one process: they are in several projects with `isolate: false`, or have different environments.
+  Fix: put the files that use it in one project with one environment, or use lifetime: "file".
+```
+
+Class `UsageError`, thrown when the scenario starts.
 
 ## Command line
 
@@ -750,6 +865,21 @@ Cannot write {output}: {reason}.
 
 Class `CliError`, exit code `1`.
 
+### CLI_RUN
+
+`testurio run` cannot start the tests: a package is missing, or a flag or an option of Vitest is wrong. Or no test has run, because of `-t` or `--tagsFilter`.
+
+```text
+testurio run needs @testurio/vitest and vitest.
+  Fix: pnpm add -D @testurio/vitest vitest
+```
+
+```text
+No test matches -t "Usres > Get user". Fix: names are joined with " > ", as in the output. --pass-with-no-tests accepts an empty run.
+```
+
+Class `CliError`, exit code `1`.
+
 ## Warnings
 
 ### WARN_UNUSED_HOOK
@@ -765,7 +895,7 @@ Reported while the test runs.
 
 ### WARN_UNEXPECTED_MESSAGE
 
-A request or message reached a component and no hook matched it. A proxy that forwards it does not warn.
+A request or message reached a component and no hook matched it. A proxy that forwards it does not warn. For a `Subscriber`: a wait step accepts the message, but [has one already](/examples/message-queues#exactly-one-message).
 
 ```text
 {componentType} "{component}": {count} unexpected {kind} "{operation}"{answer}.
@@ -784,6 +914,17 @@ A second mock of one test case for the same route or type, while the first has n
 ```
 
 Reported when the test is defined.
+
+### WARN_OPEN_STREAM
+
+A mock or a `transform()` of a proxy returned a `ReadableStream` that was still open when the client closed the connection, or when the test case ended.
+
+```text
+{componentType} "{component}": the body of the answer to "{operation}" is a stream that did not end in time, so nobody got the answer.
+  Fix: close the stream. A body is sent when all of it has been read.
+```
+
+Reported at the end of the test case.
 
 ### WARN_NO_STEPS
 
@@ -807,7 +948,7 @@ Reported when the test is defined.
 
 ### WARN_NO_RECEIVER
 
-broadcast() reaches no connection, or a publish returns 0 receivers on Redis Pub/Sub.
+broadcast() reaches no connection, or a published message no subscriber of Redis Pub/Sub or no queue of RabbitMQ.
 
 ```text
 {componentType} "{component}": {method}("{operation}") reached nobody.
@@ -825,9 +966,20 @@ A gRPC message has fields that are not in the .proto file.
 
 Reported while the test runs.
 
+### WARN_KEPT_RECONNECTED
+
+An `AsyncClient` with a `lifetime` lost its connection between two test cases.
+
+```text
+{componentType} "{component}" keeps its connection, but it had ended ({reason}). A new connection was opened.
+  What belonged to the old one is gone: login, subscriptions.
+```
+
+Reported while the test runs.
+
 ### WARN_REPORTER_FAILED
 
-A method of a reporter throws or rejects, or takes longer than 10 s.
+A method of a reporter throws or rejects, or takes longer than 10 s. The reporter `runner` is the test runner that drives the scenario.
 
 ```text
 Reporter "{reporter}" failed in {method}(): {reason}. The result of the run is not affected.

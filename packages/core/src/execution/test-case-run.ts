@@ -2,7 +2,6 @@
  * One execution of a test case: declares its steps, runs them and collects what went wrong.
  */
 
-import { setImmediate } from "node:timers/promises";
 import type { Component } from "../components/base/base.types";
 import { createError, createWarning, type TestWarning } from "../errors/create-error";
 import type { TestPlace } from "../errors/place";
@@ -12,13 +11,14 @@ import { StepRun, summarizeStepResults, toTestStepResult } from "./step-executor
 import type { DeclarationError, TestCase } from "./test-case";
 import type { TestCaseBuilder } from "./test-case-builder";
 import { type DescribedError, describeError, errorText, joinTexts, plainMessage } from "./test-failure";
-import { DEFAULT_STOP_TIMEOUT, DRAIN_LIMIT, withLimit } from "./time-limit";
+import { DEFAULT_STOP_TIMEOUT, withLimit } from "./time-limit";
 import { UnhandledErrors } from "./unhandled-errors";
 import { unusedHooks } from "./unused-hooks";
 
 export interface TestCaseRunOptions {
 	/** Default true */
 	failFast?: boolean;
+	/** Cancels the test case: its after() steps still run */
 	abortSignal?: AbortSignal;
 	/** Limit for the steps, and again for those of after() (ms). undefined or 0: no limit */
 	timeout?: number;
@@ -30,7 +30,7 @@ export interface TestCaseRunOptions {
 	onBeforeExecute?: () => void | Promise<void>;
 	/** Called when the steps have ended, to undo `onBeforeExecute`. Returned errors fail the test case. */
 	onAfterExecute?: () => Promise<Error[]>;
-	/** Limit for clearing the hooks of one component (ms). Default 5000, 0: no limit */
+	/** Limit for clearing the hooks of one component, and for the after() steps after a cancel (ms). Default 5000, 0: no limit */
 	stopTimeout?: number;
 	/** The TestScenario object */
 	scenario?: object;
@@ -83,9 +83,11 @@ export class TestCaseRun {
 			failFast: options.failFast,
 			abortSignal: options.abortSignal,
 			timeout: options.timeout,
+			stopTimeout: options.stopTimeout,
 			scenario: options.scenario,
 			common: options.common,
 			name,
+			testCaseId: id,
 			cleanupFrom: builder.cleanupFrom,
 			locate: (step) => builder.locate(step),
 			components: () => builder.getComponents(),
@@ -105,7 +107,7 @@ export class TestCaseRun {
 			await run.registerHooks(id);
 		}
 		await run.execute();
-		await this.drain(run, components);
+		await run.drain();
 		run.end();
 
 		const outside = unhandled
@@ -117,21 +119,6 @@ export class TestCaseRun {
 		// After a failed declaration a step that comes too late is only a consequence
 		outside.push(...others.map((error) => describeError(error, { testCase: name })));
 		return this.compose(run, this.summarizeErrors(run, failed[0], outside), warnings);
-	}
-
-	/** Wait for handlers that still run: they may find an error */
-	private async drain(run: StepRun, components: readonly Component[]): Promise<void> {
-		if (run.timedOut) return;
-		const endsAt = performance.now() + Math.min(DRAIN_LIMIT, run.remaining);
-		for (;;) {
-			const watched = [...run.watch.running, ...(this.options.common?.running ?? [])].map(({ done }) => done);
-			const running = [...watched, ...components.flatMap((component) => component.runningHandlers?.(this.id) ?? [])];
-			const left = endsAt - performance.now();
-			if (running.length === 0 || left <= 0) return;
-			await withLimit(Promise.allSettled(running), left, () => new Error("still running")).catch(() => {});
-			// The component gets the result a little later
-			await setImmediate();
-		}
 	}
 
 	private collectWarnings(run: StepRun, components: readonly Component[], isDeclared: boolean): TestWarning[] {

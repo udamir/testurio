@@ -34,6 +34,7 @@ const result = await scenario.run(tc);
 for (const { name, status, failure } of result.testCases) {
   if (failure) console.log(name, status, failure.code, failure.step, failure.component);
 }
+if (!result.passed) process.exitCode = 1;
 ```
 
 `failure.error` is the original error object, `failure.expected` and `failure.actual` are the values of a check.
@@ -45,8 +46,9 @@ A warning tells that a test probably does not test what it seems to. It does not
 | Code | Example |
 |---|---|
 | `WARN_UNUSED_HOOK` | A mock was never asked |
-| `WARN_UNEXPECTED_MESSAGE` | A request arrived that no hook wanted |
+| `WARN_UNEXPECTED_MESSAGE` | A request arrived that no hook wanted, or a queue message that came [twice](/examples/message-queues#exactly-one-message) |
 | `WARN_UNREACHABLE_MOCK` | A mock before it answers every call |
+| `WARN_OPEN_STREAM` | The stream that a mock returned as `body` never ended |
 | `WARN_NO_STEPS` | A test case or a run is empty |
 | `WARN_DUPLICATE_TEST_NAME` | Two test cases of a run have one name |
 | `WARN_NO_RECEIVER` | A published message or a broadcast reached nobody |
@@ -58,6 +60,8 @@ They are in `warnings` of the test case and of the run:
 ```typescript
 for (const { code, message } of result.warnings) console.warn(code, message);
 ```
+
+With [`@testurio/vitest`](/guide/test-runner) you see them in the output, also those of a passed test. [`TesturioReporter`](/guide/test-runner#reports) shows them below their tests.
 
 ### Fail on Warnings
 
@@ -78,6 +82,8 @@ Error messages, their details, warnings and the payloads of results show `***` i
 - fields and headers named `password`, `passphrase`, `secret`, `token`, `apiKey`, `authorization`, `cookie`, `set-cookie` or `privateKey`, also as the end of a longer name such as `accessToken`,
 - private keys in PEM form,
 - passwords in URLs.
+
+The same goes for bytes, whose first 100 are printed as hex. Secrets in compressed or encrypted bytes and in binary formats, such as Protobuf or MessagePack, are not recognized.
 
 Your handlers and the other side always get the real values. A secret under another name, for example in a field `pin`, is not recognized.
 

@@ -1,15 +1,16 @@
 # Roadmap
 
-Ideas for later versions, without dates.
+Plans, without dates. They can change.
 
-## CLI Test Runner
+## Before 1.0
 
-`testurio run` would find and run test files, with the options of `testurio.config.ts`, several reporters and exit codes for CI. Until then use a test runner such as [Vitest](/getting-started/quick-start).
+- **Clear failures:** the output of a failed test names the cause first, and a test that checks nothing is reported.
+- **Exact types:** generated types and service types describe the values that arrive.
+- **Counts:** a test checks that a message does not arrive, or arrives an exact number of times.
+- **Faults:** a test expects refused connections, sends broken answers and goes on after an outage of its message broker.
+- **Diagrams:** the messages of a test case as a sequence diagram.
 
-## Live Progress
+## Later
 
-A console reporter that would show the steps while they run, with a plain text form for CI.
-
-## AsyncAPI
-
-The CLI would generate schemas for WebSocket services and message queues from AsyncAPI documents, as it does from OpenAPI and `.proto` files.
+- **AsyncAPI:** the CLI generates schemas for WebSocket services and message queues, as it does from OpenAPI and `.proto` files.
+- **HTML report:** the messages of a test run in one file for the browser.

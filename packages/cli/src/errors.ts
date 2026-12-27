@@ -4,7 +4,8 @@ export type CliErrorCode =
 	| "CLI_PARSE"
 	| "CLI_INVALID_SPEC"
 	| "CLI_NAME_CONFLICT"
-	| "CLI_OUTPUT";
+	| "CLI_OUTPUT"
+	| "CLI_RUN";
 
 /**
  * An error that the user can correct. The command prints it as `error [CODE]: text`.
@@ -86,4 +87,9 @@ export function nameConflictError(
 
 export function outputError(output: string, reason: string, cause?: unknown): CliError {
 	return new CliError("CLI_OUTPUT", `Cannot write ${output}: ${reason}.`, { output, reason }, cause);
+}
+
+/** The tests cannot run */
+export function runError(message: string, cause?: unknown): CliError {
+	return new CliError("CLI_RUN", message, {}, cause);
 }

@@ -15,6 +15,9 @@ export type HookDecision<T> =
 	| { decision: "answer"; answer: unknown }
 	| { decision: "drop" };
 
+/** Result of the hooks of a message. `failed` when an error in one of them did not decide, but was recorded. */
+export type HookOutcome<T> = HookDecision<T> & { failed?: boolean };
+
 export interface DispatchOptions {
 	/** Only hooks of this test case and of init(). Without it the test case of the message is not known. */
 	testCaseId?: string;
@@ -22,6 +25,10 @@ export interface DispatchOptions {
 	exclusive?: boolean;
 	/** A transform decides as well, because its result is sent on. Default false. */
 	proxy?: boolean;
+	/** Names that a hook can use for the message, when these are others than its type */
+	names?: readonly string[];
+	/** When the message arrived, on the clock of performance.now(), if it had to wait since then. Default: now. */
+	arrivedAt?: number;
 	/** Further condition of the component, for example the connection */
 	accepts?: (hook: Hook) => boolean;
 }

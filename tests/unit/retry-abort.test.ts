@@ -61,16 +61,18 @@ describe("runWithRetry", () => {
 	});
 
 	it("T-HOK-25: interval 0 lets timers run", async () => {
-		let ticks = 0;
-		const ticker = setInterval(() => ticks++, 10);
-		try {
-			await expect(runWithRetry(forever(0, 100), async () => 1, "op")).rejects.toMatchObject({
-				code: "ERR_RETRY_TIMEOUT",
-			});
-		} finally {
-			clearInterval(ticker);
-		}
-		expect(ticks).toBeGreaterThanOrEqual(5);
+		let hasTimerRun = false;
+		setTimeout(() => {
+			hasTimerRun = true;
+		}, 1);
+		// A loop that lets no timer run never ends by its limit. Counted, because a busy machine changes every time.
+		let attempts = 0;
+		const attempt = async () => {
+			if (++attempts > 1_000_000) throw new Error("no timer has run");
+		};
+		const policy = normalizeRetryPolicy<unknown>(() => true, { timeout: 20, interval: 0, retryOnError: false });
+		await expect(runWithRetry(policy, attempt, "op")).rejects.toMatchObject({ code: "ERR_RETRY_TIMEOUT" });
+		expect(hasTimerRun).toBe(true);
 	});
 
 	it("T-HOK-26: a hanging attempt ends at the limit", async () => {

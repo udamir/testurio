@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [master]
+  # A new version of Vitest 5 may change what @testurio/vitest needs
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ concurrency:
 jobs:
   test:
     name: Node ${{ matrix.node }}
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -56,6 +60,16 @@ jobs:
       - name: Package tests
         run: pnpm test:packages
 
+      # The live view of @testurio/vitest in a terminal of node-pty
+      - name: Terminal tests
+        run: pnpm test:terminal
+
+      - name: Cost of the live view (report only)
+        continue-on-error: true
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/terminal/live-cost
+        env:
+          LIVE_COST: "1"
+
       # Shows which limits are missed, but does not fail the job
       - name: Benchmarks (report only)
         continue-on-error: true
@@ -67,6 +81,7 @@ jobs:
 
   coverage:
     name: Coverage
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -87,6 +102,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The coverage of child processes comes from the built packages
+      - name: Build
+        run: pnpm build
+
       - name: Tests with coverage
         run: pnpm test:coverage
 
@@ -97,8 +116,70 @@ jobs:
           name: coverage
           path: coverage
 
+  vitest-package:
+    name: "@testurio/vitest: ${{ matrix.name }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          # The first version of "peerDependencies", and the newest one of the same major version
+          - { name: oldest supported Vitest, os: ubuntu-latest, vitest: 5.1.2 }
+          - { name: newest Vitest 5, os: ubuntu-latest, vitest: 5 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Vitest ${{ matrix.vitest }}
+        if: ${{ matrix.vitest }}
+        run: pnpm -r update vitest@${{ matrix.vitest }} @vitest/coverage-v8@${{ matrix.vitest }}
+
+      - name: Build
+        id: build
+        run: pnpm build
+
+      # The matrix of the job "test" has the containers
+      - name: Tests with the sources
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/types tests/unit/source-frame tests/unit/vitest-paths
+
+      # What fails in one step does not hide what the next ones find
+      - name: Tests with the built packages
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/integration/vitest- tests/integration/cli-run tests/integration/cli-kept
+        env:
+          TESTURIO_DIST: "1"
+
+      # The live view, watch mode and Ctrl+C. The tests themselves name what does not run on Windows
+      - name: Terminal tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm test:terminal
+        env:
+          TESTURIO_DIST: "1"
+
+      # Projects with this version of Vitest
+      - name: Package tests
+        if: ${{ matrix.vitest }}
+        run: pnpm exec vitest run --config tests/no-containers.config.ts tests/packages/packaging.test.ts
+
   audit:
     name: Dependency audit
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

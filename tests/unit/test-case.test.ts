@@ -5,7 +5,7 @@
  */
 
 import { TestCase, testCase } from "testurio";
-import { type Component, type ITestCaseContext, type Step, TestCaseBuilder } from "testurio/internal";
+import { type Component, type ITestCaseContext, placeOf, type Step, TestCaseBuilder } from "testurio/internal";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -291,4 +291,11 @@ describe("TestCase", () => {
 			expect(metadata.feature).toBe("Feature");
 		});
 	});
+});
+
+it("placeOf() is the line that calls testCase()", () => {
+	const here = new Error().stack?.split("\n")[1] ?? "";
+	const made = testCase("made here", () => {});
+	const line = Number(/:(\d+):\d+\)?$/.exec(here)?.[1]);
+	expect(placeOf(made)).toMatchObject({ file: import.meta.filename, line: line + 1, column: expect.any(Number) });
 });

@@ -2,10 +2,22 @@
  * Types of the public interface. `pnpm typecheck` is the test, the bodies only have to run.
  */
 
-import type { TlsConfig } from "testurio";
-import { expect as texpect } from "testurio";
+import {
+	Client,
+	type ClientOptions,
+	DataSource,
+	HttpProtocol,
+	type Lifetime,
+	Publisher,
+	stopKept,
+	type TesturioError,
+	type TlsConfig,
+	expect as texpect,
+} from "testurio";
 import { describe, expect, it } from "vitest";
 import { idleComponents } from "../helpers/all-components";
+import { createFakeAdapter } from "../mocks/fakeDSAdapter";
+import { createFakeMQAdapter } from "../mocks/fakeMQAdapter";
 
 describe("expect()", () => {
 	it("T-TYP-02: .not has every matcher of the type", () => {
@@ -102,5 +114,28 @@ describe("TlsConfig", () => {
 			{ enabled: true, certPath: "./server.crt" },
 		];
 		expect(configs).toHaveLength(4);
+	});
+});
+
+describe("lifetime", () => {
+	it("T-94: is one of three values, and unknown to a Publisher", async () => {
+		const options: ClientOptions<HttpProtocol> = {
+			protocol: new HttpProtocol(),
+			targetAddress: { host: "h", port: 1 },
+		};
+		const lifetimes: Lifetime[] = ["scenario", "file", "run"];
+		for (const lifetime of lifetimes) {
+			expect(new Client("api", { ...options, lifetime }).lifetime).toBe(lifetime);
+			expect(new DataSource("db", { adapter: createFakeAdapter(), lifetime }).lifetime).toBe(lifetime);
+		}
+		// @ts-expect-error not a lifetime
+		expect(() => new Client("api", { ...options, lifetime: "test" })).toThrow();
+		// @ts-expect-error unknown option
+		expect(() => new Publisher("pub", { adapter: createFakeMQAdapter(), lifetime: "run" })).toThrow();
+
+		const errors: TesturioError[] = await stopKept("file");
+		expect(errors).toEqual([]);
+		// @ts-expect-error nothing is kept for a scenario
+		await expect(stopKept("scenario")).rejects.toThrow();
 	});
 });

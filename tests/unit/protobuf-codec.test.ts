@@ -18,12 +18,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PROTO_PATH = path.resolve(__dirname, "../proto/mq-events.proto");
 
-interface OrderEvent {
-	orderId: string;
-	amount: number;
-	status: string;
-}
-
 describe("ProtobufCodec", () => {
 	describe("matcher kinds", () => {
 		it("resolves via exact-string matcher", () => {
@@ -33,7 +27,7 @@ describe("ProtobufCodec", () => {
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 42, status: "NEW" }, "orders.v1");
 			expect(bytes).toBeInstanceOf(Uint8Array);
-			expect(codec.decode<OrderEvent>(bytes, "orders.v1")).toEqual({
+			expect(codec.decode(bytes, "orders.v1")).toEqual({
 				orderId: "o-1",
 				amount: 42,
 				status: "NEW",
@@ -46,7 +40,7 @@ describe("ProtobufCodec", () => {
 				bindings: [{ match: /^orders\.v\d+$/, type: "testurio.mq.OrderEvent" }],
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.v42");
-			expect(codec.decode<OrderEvent>(bytes, "orders.v42")).toMatchObject({ orderId: "o-1" });
+			expect(codec.decode(bytes, "orders.v42")).toMatchObject({ orderId: "o-1" });
 		});
 
 		it("resolves via predicate matcher", () => {
@@ -60,7 +54,7 @@ describe("ProtobufCodec", () => {
 				],
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.created");
-			expect(codec.decode<OrderEvent>(bytes, "orders.created")).toMatchObject({ orderId: "o-1" });
+			expect(codec.decode(bytes, "orders.created")).toMatchObject({ orderId: "o-1" });
 		});
 	});
 
@@ -75,7 +69,7 @@ describe("ProtobufCodec", () => {
 			});
 			// Decoding via OrderEvent must succeed for "orders.priority".
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.priority");
-			expect(codec.decode<OrderEvent>(bytes, "orders.priority")).toMatchObject({ orderId: "o-1" });
+			expect(codec.decode(bytes, "orders.priority")).toMatchObject({ orderId: "o-1" });
 		});
 
 		it("predicate that throws is treated as no-match; scan continues", () => {
@@ -92,7 +86,7 @@ describe("ProtobufCodec", () => {
 				],
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.v1");
-			expect(codec.decode<OrderEvent>(bytes, "orders.v1")).toMatchObject({ orderId: "o-1" });
+			expect(codec.decode(bytes, "orders.v1")).toMatchObject({ orderId: "o-1" });
 		});
 
 		it("R7: when all predicates throw and no entry matches, the last throw is reachable via CodecError.cause chain", () => {
@@ -255,7 +249,7 @@ describe("ProtobufCodec", () => {
 				});
 				const bytes = codec.encode({ inner: { id: "x-1" } }, "wrapper");
 				expect(bytes).toBeInstanceOf(Uint8Array);
-				expect(codec.decode<{ inner: { id: string } }>(bytes, "wrapper")).toEqual({
+				expect(codec.decode(bytes, "wrapper")).toEqual({
 					inner: { id: "x-1" },
 				});
 			});
@@ -269,7 +263,7 @@ describe("ProtobufCodec", () => {
 				bindings: [{ match: "orders.v1", type: "testurio.mq.OrderEvent" }],
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.v1");
-			expect(codec.decode<OrderEvent>(bytes, "orders.v1")).toEqual({
+			expect(codec.decode(bytes, "orders.v1")).toEqual({
 				orderId: "o-1",
 				amount: 1,
 				status: "NEW",
@@ -283,7 +277,7 @@ describe("ProtobufCodec", () => {
 				bindings: [{ match: "orders.v1", type: "testurio.mq.OrderEvent" }],
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.v1");
-			expect(codec.decode<OrderEvent>(bytes, "orders.v1")).toEqual({
+			expect(codec.decode(bytes, "orders.v1")).toEqual({
 				orderId: "o-1",
 				amount: 1,
 				status: "NEW",
@@ -297,7 +291,7 @@ describe("ProtobufCodec", () => {
 				bindings: [{ match: "orders.v1", type: "testurio.mq.OrderEvent" }],
 			});
 			const bytes = codec.encode({ order_id: "o-1", amount: 1, status: "NEW" }, "orders.v1");
-			expect(codec.decode<{ order_id: string; amount: number; status: string }>(bytes, "orders.v1")).toEqual({
+			expect(codec.decode(bytes, "orders.v1")).toEqual({
 				order_id: "o-1",
 				amount: 1,
 				status: "NEW",
@@ -311,7 +305,7 @@ describe("ProtobufCodec", () => {
 				bindings: [{ match: "orders.v1", type: "testurio.mq.OrderEvent" }],
 			});
 			const bytes = codec.encode({ orderId: "o-1", amount: 1, status: "NEW" }, "orders.v1");
-			expect(codec.decode<{ order_id: string; amount: number; status: string }>(bytes, "orders.v1")).toEqual({
+			expect(codec.decode(bytes, "orders.v1")).toEqual({
 				order_id: "",
 				amount: 1,
 				status: "NEW",
@@ -335,9 +329,9 @@ describe("ProtobufCodec", () => {
 				},
 				"redis"
 			);
-			const decoded = codec.decode<{ payload: unknown }>(bytes, "redis");
-			expect(decoded.payload).toBeInstanceOf(Uint8Array);
-			expect(Array.from(decoded.payload as Uint8Array)).toEqual([1, 2, 3, 4, 5]);
+			const decoded = codec.decode(bytes, "redis");
+			expect(decoded).toMatchObject({ payload: expect.any(Uint8Array) });
+			expect(decoded).toMatchObject({ payload: { ...payload } });
 		});
 	});
 
@@ -347,7 +341,7 @@ describe("ProtobufCodec", () => {
 			const codec = new ProtobufCodec({ proto: PROTO_PATH, bindings: [{ match, type: "testurio.mq.OrderEvent" }] });
 			for (let message = 0; message < 4; message++) {
 				const bytes = codec.encode({ orderId: `${message}` }, "a.b");
-				expect(codec.decode<OrderEvent>(bytes, "a.b").orderId).toBe(`${message}`);
+				expect(codec.decode(bytes, "a.b")).toMatchObject({ orderId: `${message}` });
 			}
 			expect(() => codec.encode({}, "b.a")).toThrow(CodecError);
 			expect(match.lastIndex).toBe(1);

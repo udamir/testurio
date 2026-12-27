@@ -187,6 +187,7 @@ const changeBothWays = testCase('change both directions', (test) => {
 });
 
 const jobResult = await jobs.run(changeBothWays);
+if (!jobResult.passed) process.exitCode = 1;
 ```
 
 Use `.drop()` for a message that must not reach the other side:
@@ -260,6 +261,10 @@ const follower = new Client('follower', {
   targetAddress: () => anyPort.address,
 });
 ```
+
+## Keep a Proxy Running
+
+A proxy that other systems use during all tests can stay up between the scenarios, see [Keep Components Running](/guide/kept-components).
 
 ## TLS
 

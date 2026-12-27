@@ -13,9 +13,9 @@ message UserEvent {
   string action  = 2;
 }
 
-// Envelope used by the Redis Pub/Sub adapter, which wraps every published
-// payload with key + headers + timestamp metadata. Binary codecs running
-// over Redis must encode this whole envelope (with the inner protobuf
+// Envelope of the Redis Pub/Sub adapter with `envelope: true`, which wraps every
+// published payload with key + headers + timestamp metadata. Binary codecs
+// must then encode this whole envelope (with the inner protobuf
 // payload as raw bytes in the `payload` field).
 message RedisEnvelope {
   bytes  payload    = 1;

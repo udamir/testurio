@@ -5,7 +5,7 @@
 import { createError } from "../../errors/create-error";
 import type { UsageError } from "../../errors/testurio-error";
 import type { Address } from "../../protocols/base/base.types";
-import type { Component, ComponentRole } from "./base.types";
+import type { Component, ComponentRole, Lifetime } from "./base.types";
 
 /** Names of the own machine; a server on one of them is reached through each of the others */
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "::"]);
@@ -14,6 +14,18 @@ export function roleOf(component: Component): ComponentRole {
 	if (component.role) return component.role;
 	if ("isProxy" in component) return component.isProxy ? "proxy" : "server";
 	return "targetAddress" in component ? "client" : "resource";
+}
+
+/** From the shortest to the longest */
+export const LIFETIMES: readonly Lifetime[] = ["scenario", "file", "run"];
+
+export function lifetimeOf(component: Component): Lifetime {
+	return component.lifetime ?? "scenario";
+}
+
+/** Whether it runs on when its scenario ends */
+export function isKept(component: Component): boolean {
+	return lifetimeOf(component) !== "scenario";
 }
 
 /** Fixed addresses only: port 0 stands for a port that is chosen at the start */
@@ -68,6 +80,32 @@ function routeOf(first: Component, proxies: readonly Component[]): Component[] {
 function nextProxy(proxy: Component, proxies: readonly Component[]): Component | undefined {
 	const target = proxy.getAddresses?.().target;
 	return proxies.find((other) => isSameAddress(target, other.getAddresses?.().listen));
+}
+
+/**
+ * ERR_KEPT_TARGET when a kept AsyncClient connects to something that stops before it, also through proxies.
+ * Only as far as the addresses are known: one that a function returns is not.
+ */
+export function findKeptTarget(components: Iterable<Component>): UsageError | undefined {
+	const all = [...components];
+	const servers = all.filter((component) => ["server", "proxy"].includes(roleOf(component)));
+	for (const client of all) {
+		// Every other client opens a connection when it needs one
+		if (!isKept(client) || !("connectionId" in client)) continue;
+		const [, ...targets] = routeOf(client, servers);
+		const target = targets.find((next) => LIFETIMES.indexOf(lifetimeOf(next)) < LIFETIMES.indexOf(lifetimeOf(client)));
+		if (!target) continue;
+		return createError("ERR_KEPT_TARGET", {
+			componentType: client.kind,
+			component: client.name,
+			lifetime: lifetimeOf(client),
+			targetType: target.kind,
+			target: target.name,
+			address: formatAddress(target.getAddresses?.().listen),
+			targetLifetime: lifetimeOf(target),
+		});
+	}
+	return undefined;
 }
 
 /** ERR_PROXY_LOOP when the traffic of a proxy would come back to it */

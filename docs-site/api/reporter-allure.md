@@ -39,9 +39,21 @@ scenario.addReporter(
 
 A wrong or unknown option throws `ERR_INVALID_OPTION`.
 
+With [`@testurio/vitest`](/guide/test-runner#reports) give it to `TesturioReporter` in `vitest.config.ts`.
+
+## Ordinary Tests of Vitest
+
+`AllureReporter` writes the test cases of testurio. For ordinary tests there is [`allure-vitest`](https://allurereport.org/docs/vitest/). It writes every test of its run, so in one run with both the test cases of testurio would be there twice, also when the tests are in separate projects. Use two runs with one folder:
+
+```bash
+vitest run --config vitest.scenarios.config.ts   # TesturioReporter with AllureReporter
+vitest run --config vitest.unit.config.ts        # allure-vitest
+npx allure-commandline serve allure-results
+```
+
 ## Payloads
 
-Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`.
+Every payload is a file of its own: a text as text, bytes as they are, everything else as JSON. Passwords, tokens, cookies and keys are replaced by `***`, also in `environmentInfo`. In bytes there can be a `*` for each byte of the secret.
 
 | Component | Payloads |
 |---|---|
@@ -61,9 +73,17 @@ Every payload is a file of its own: a text as text, bytes as they are, everythin
 | `broken` | Any other error, for example a timeout or a refused connection |
 | `skipped` | A step that did not run because of an earlier error |
 
+What fails outside of the test cases is one `broken` result with the name of the scenario: `stop()`, the stop of a component, or a warning of the scenario with `failOnWarnings`. A failed start or `init()` is in the result of each test case instead. With `TesturioReporter` a test file that does not load and an unhandled rejection are also a `broken` result, with the name of the file.
+
 ## History
 
 Allure finds the earlier results of a test case by the names of its scenario and of the test case. Test cases with the same name in one scenario are told apart by their order.
+
+With `TesturioReporter` of [`@testurio/vitest`](/api/vitest#testurioreporter) the test file counts too, and the scenario has the names of all `describe()` calls around it: `v1 > Users`. So tests with equal names in two files, projects or `describe()` calls stay apart. Scenarios that still have equal names in one file get a number in their order: `tests/users.test.ts#2: Users`. A test in a group has the name of the group before its own: `Admin > Get user`. The history of a test starts again when
+
+- it moves from `scenario.run()` to `@testurio/vitest`,
+- its file or its project is renamed, or the file is moved,
+- one of the `describe()` or `test.describe()` calls around it is renamed.
 
 ## Create the Report
 
@@ -75,7 +95,7 @@ npx allure-commandline serve allure-results
 
 | File | Content |
 |---|---|
-| `{uuid}-result.json` | A test case |
+| `{uuid}-result.json` | A test case, or what failed outside of them |
 | `{uuid}-container.json` | The test cases of a scenario |
 | `{uuid}-attachment.{ext}` | A payload |
 | `environment.properties` | `environmentInfo` |

@@ -26,6 +26,7 @@ import {
 	encodeValue,
 	formatAddress,
 	generateId,
+	patience,
 	ServerSockets,
 	serverTls,
 	toError,
@@ -231,10 +232,9 @@ export class WsClientAdapter implements IAsyncClientAdapter<WsConnectionContext>
 			};
 			const onError = (error: Error) => fail(connectError(error, address));
 			// ws has a limit for the silence of the server only, not for the whole handshake
-			const timer =
-				timeout > 0
-					? setTimeout(() => fail(createError("ERR_CONNECT_TIMEOUT", { address, timeout })), timeout)
-					: undefined;
+			const timer = patience(timeout)
+				? setTimeout(() => fail(createError("ERR_CONNECT_TIMEOUT", { address, timeout })), timeout)
+				: undefined;
 
 			socket.on("error", onError);
 			socket.on("unexpected-response", (_, response) => fail(refusedHandshake(response, address)));

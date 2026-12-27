@@ -5,12 +5,12 @@
  */
 
 import type { Consumer, ConsumerConfig, EachMessagePayload, Kafka } from "kafkajs";
-import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import { createError, invalidOption } from "testurio/internal";
+import type { Codec, IMQSubscriberAdapter } from "testurio";
+import { createError, invalidOption, patience } from "testurio/internal";
 import { ConsumerJoinTimeoutError } from "./kafka.errors";
 import { ConsumerGroup, type GroupMember } from "./kafka.group";
 import { noteStarts, TopicCreation } from "./kafka.topics";
-import type { KafkaMessageMetadata, KafkaSubscribeParams } from "./kafka.types";
+import type { KafkaMessage, KafkaMessageMetadata, KafkaSubscribeParams, KafkaTopicParams } from "./kafka.types";
 import { textOf, untilReady } from "./util";
 
 /** A consumer that has joined its group asks for messages at once */
@@ -39,7 +39,7 @@ interface KnownTopic {
 	isActive: boolean;
 }
 
-export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage, KafkaSubscribeParams>, GroupMember {
+export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<KafkaMessage, KafkaTopicParams>, GroupMember {
 	readonly id: string;
 	/** Every topic of the consumer */
 	private readonly topics = new Map<string, KnownTopic>();
@@ -55,7 +55,7 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 	private abortStart?: (reason: Error) => void;
 	private _closing?: Promise<void>;
 
-	private messageHandler?: (topic: string, message: QueueMessage) => void;
+	private messageHandler?: (topic: string, message: KafkaMessage) => void;
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
 
@@ -163,7 +163,7 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 		return [...this.topics].filter(([, { isActive }]) => isActive).map(([name]) => name);
 	}
 
-	onMessage(handler: (topic: string, message: QueueMessage) => void): void {
+	onMessage(handler: (topic: string, message: KafkaMessage) => void): void {
 		this.messageHandler = handler;
 	}
 
@@ -277,6 +277,7 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 			await new Promise<void>((resolve, reject) => {
 				const limit = (timeout: number, isJoined: boolean) => {
 					clearTimeout(timer);
+					if (patience(timeout) === undefined) return;
 					timer = setTimeout(
 						() => reject(new ConsumerJoinTimeoutError({ groupId, topics, timeout, isJoined })),
 						timeout
@@ -333,7 +334,7 @@ export class KafkaSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage
 				payload: decodedPayload,
 				key: message.key?.toString(),
 				headers: Object.keys(headers).length > 0 ? headers : undefined,
-				timestamp: message.timestamp ? Number.parseInt(message.timestamp, 10) : undefined,
+				timestamp: Number.parseInt(message.timestamp, 10),
 				metadata,
 			});
 		} catch (error) {

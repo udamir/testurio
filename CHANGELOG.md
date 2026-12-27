@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-27
+
+- **Breaking:** wait steps accept earlier messages, queue messages have real topics and typed options, and generated gRPC names change; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).
+- **`@testurio/vitest`:** each test case is a test of Vitest 5, with filters, retries, flows and run buttons in VS Code.
+- **`testurio run`:** runs the tests with a live view of their steps and cleans up on Ctrl+C.
+- **Kept components:** with `lifetime: "run"` a proxy, server or client starts once for all scenarios.
+- **Message queues:** `publish()` takes options such as `correlationId` and `partition`, and a message that comes twice gives a warning.
+- **Fixes:** `FormData`, `Blob` and typed arrays are sent correctly, breakpoints cause no timeouts, and more secrets are hidden in reports.
+
 ## [0.9.1] - 2026-12-26
 
 - **TypeScript 7:** `testurio generate` reads `testurio.config.ts` in projects with TypeScript 7 or without TypeScript; an enum in the config still needs TypeScript 5 or 6.

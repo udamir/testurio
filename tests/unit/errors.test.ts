@@ -2,14 +2,16 @@
  * The error classes, their texts and what they hide.
  */
 
+import { inspect } from "node:util";
 import * as testurio from "testurio";
 import { TesturioError } from "testurio";
 import {
 	addPlace,
+	type CatalogueCode,
 	createError,
 	createWarning,
+	describeValue,
 	ERRORS,
-	type ErrorCode,
 	redactText,
 	redactValue,
 	WARNINGS,
@@ -30,7 +32,7 @@ const classes = {
 	TimeoutError,
 	RetryTimeoutError,
 };
-const codes = Object.keys(ERRORS) as ErrorCode[];
+const codes = Object.keys(ERRORS) as CatalogueCode[];
 const warnings = Object.keys(WARNINGS) as WarningCode[];
 
 /** A value for every field that the text of a code shows */
@@ -187,6 +189,33 @@ describe("secrets", () => {
 			message: { key: "order-1", url: "postgres://u:***@h/db" },
 		});
 		expect(value.options.password).toBe("s3cret-5");
+	});
+
+	it("T-HOK-36: hides them inside of Map, Set and Error, which stay what they are", () => {
+		const tls = new Map<unknown, unknown>([
+			["cert", "public"],
+			["key", "s3cret-1"],
+		]);
+		const cause = new Map([["token", "s3cret-2"]]);
+		const error = Object.assign(new RangeError("password=s3cret-3", { cause }), { config: { password: "s3cret-4" } });
+		const value = { tls, users: new Set([{ password: "s3cret-5" }]), error, plain: new Map([["key", "order-1"]]) };
+		const copy = redactValue(value);
+
+		expect(inspect(copy, { depth: 9 })).not.toContain("s3cret");
+		expect(copy).toMatchObject({
+			tls: new Map([
+				["cert", "public"],
+				["key", "***"],
+			]),
+			users: new Set([{ password: "***" }]),
+			plain: new Map([["key", "order-1"]]),
+			error: { name: "RangeError", message: "password=***", config: { password: "***" } },
+		});
+		expect(copy).toHaveProperty("error", expect.any(RangeError));
+		expect(copy).toHaveProperty("error.cause", new Map([["token", "***"]]));
+		expect(error.config.password).toBe("s3cret-4");
+		// A text shows no name for the value of an entry
+		expect(describeValue(tls)).not.toContain("s3cret");
 	});
 
 	it("T-HOK-36: messages, details and warnings show no secret", () => {

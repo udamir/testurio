@@ -52,6 +52,7 @@ const command = testCase('run a command', (test) => {
 });
 
 const ran = await scenario.run(command);
+if (!ran.passed) process.exitCode = 1;
 ```
 
 ## Answer with an Error
@@ -70,6 +71,7 @@ const unknown = testCase('unknown command', (test) => {
 });
 
 const refused = await scenario.run(unknown);
+if (!refused.passed) process.exitCode = 1;
 ```
 
 ## Length Field
@@ -100,4 +102,5 @@ const ping = testCase('ping with a length field', (test) => {
 });
 
 const pinged = await new TestScenario({ name: 'Length field', components: [framedServer, framedClient] }).run(ping);
+if (!pinged.passed) process.exitCode = 1;
 ```

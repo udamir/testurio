@@ -5,6 +5,7 @@
  * Steps contain NO execution logic.
  */
 
+import type { AssertionResult } from "../../execution/execution.types";
 import type { Component } from "./base.types";
 
 // =============================================================================
@@ -66,6 +67,74 @@ export interface Handler<TType extends string = string, TParams = unknown> {
 // =============================================================================
 
 /**
+ * Step types of your own components. Declare each one once, then a reporter can compare with it:
+ *
+ * @example
+ * ```typescript
+ * declare module "testurio" {
+ *   interface CustomStepTypes {
+ *     query: true;
+ *   }
+ * }
+ * ```
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: users add the fields
+export interface CustomStepTypes {}
+
+/** Steps of the components of testurio, and those of `CustomStepTypes` */
+export type StepType =
+	| "request"
+	| "onRequest"
+	| "waitRequest"
+	| "onResponse"
+	| "waitResponse"
+	| "connect"
+	| "disconnect"
+	| "onConnection"
+	| "waitConnection"
+	| "onDisconnect"
+	| "waitDisconnect"
+	| "onBackendDisconnect"
+	| "sendMessage"
+	| "onMessage"
+	| "waitMessage"
+	| "sendEvent"
+	| "broadcast"
+	| "onEvent"
+	| "waitEvent"
+	| "publish"
+	| "publishBatch"
+	| "subscribe"
+	| "unsubscribe"
+	| "exec"
+	| Extract<keyof CustomStepTypes, string>;
+
+/**
+ * What a step has sent and received, for reporters.
+ *
+ * A component of your own declares its further fields:
+ *
+ * @example
+ * ```typescript
+ * declare module "testurio" {
+ *   interface StepMetadata {
+ *     query?: string;
+ *   }
+ * }
+ * ```
+ */
+export interface StepMetadata {
+	/** Request of a client or server step; of `exec()` its description, or the text of its function */
+	request?: unknown;
+	/** Response of a client or server step, or the result of `exec()` */
+	response?: unknown;
+	/** Message or event, a list of them for `publishBatch()`, or the reason of a disconnect */
+	message?: unknown;
+	/** Parameters of `connect()` */
+	payload?: unknown;
+}
+
+/**
  * Step - pure data describing a test step
  *
  * Contains NO action function - Component executes based on `type` and `params`.
@@ -99,10 +168,9 @@ export interface Step<TType extends string = string, TParams = unknown> {
 	 * `@testurio/reporter-allure` with `includePayloads`) can render per-step
 	 * request / response payloads.
 	 *
-	 * Recognized keys (read by `AllureReporter.convertStep` via `extractPayload`):
-	 * `request`, `response`, `message`, `payload`, `data`, `body`.
+	 * `assertions` goes to its own field of the result.
 	 *
 	 * Use the {@link stampMetadata} helper to merge writes safely.
 	 */
-	metadata?: Record<string, unknown>;
+	metadata?: StepMetadata & { assertions?: AssertionResult[] };
 }

@@ -11,11 +11,12 @@ import {
 	checkOptions,
 	invalidOption,
 	isObject,
+	keyOfExecution,
 	type OptionCheck,
 	type OptionRules,
 	redactValue,
 } from "testurio/internal";
-import { convertStopError, convertTestCase, convertToContainer } from "./result-converter";
+import { convertFailedRun, convertStopError, convertTestCase, convertToContainer } from "./result-converter";
 import type { AllureReporterOptions } from "./types";
 import { FileSystemWriter } from "./writers/file-writer";
 import type { AllureWriter } from "./writers/writer";
@@ -78,6 +79,7 @@ const OPTION_RULES: OptionRules = {
  */
 export class AllureReporter implements TestReporter {
 	readonly name = "allure";
+	readonly needsPayloads: boolean;
 	private readonly options: AllureReporterOptions & { resultsDir: string };
 	private writer?: AllureWriter;
 	private isCustomWriter = false;
@@ -87,6 +89,7 @@ export class AllureReporter implements TestReporter {
 	constructor(options: AllureReporterOptions = {}) {
 		checkOptions("AllureReporter", options, OPTION_RULES);
 		this.options = { ...options, resultsDir: options.resultsDir ?? "allure-results" };
+		this.needsPayloads = Boolean(options.includePayloads);
 	}
 
 	/**
@@ -139,7 +142,11 @@ export class AllureReporter implements TestReporter {
 		const { scenario, testCaseId } = result;
 		const run = this.runs.get(scenario?.id);
 		const writer = this.getWriter();
-		const origin = { scenario: scenario?.name, index: run?.indexes.get(testCaseId) };
+		const index = run?.indexes.get(testCaseId);
+		// Only with a file the ids are the same in every run
+		const origin = scenario?.file
+			? { scenario: scenario.id, key: keyOfExecution(testCaseId) }
+			: { scenario: scenario?.name, index };
 		const allureResult = convertTestCase(result, this.options, writer, origin);
 		writer.writeTestResult(allureResult);
 		run?.testCaseUuids.push(allureResult.uuid);
@@ -154,6 +161,11 @@ export class AllureReporter implements TestReporter {
 		this.runs.delete(id);
 
 		const writer = this.getWriter();
+		const failure = convertFailedRun(result, this.options);
+		if (failure) {
+			writer.writeTestResult(failure);
+			testCaseUuids.push(failure.uuid);
+		}
 		writer.writeContainer(convertToContainer(result, testCaseUuids, afters));
 		const { environmentInfo } = this.options;
 		if (environmentInfo) writer.writeEnvironment(redactValue(environmentInfo) as typeof environmentInfo);

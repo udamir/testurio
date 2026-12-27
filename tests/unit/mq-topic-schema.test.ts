@@ -119,7 +119,7 @@ describe("Schema of a topic", () => {
 		expect(single.testCases[0].failure?.code).toBe("ERR_VALIDATION");
 
 		const batch = await run((test) =>
-			test.use(typed).publishBatch("orders", [{ payload: VALID, key: "k" }, { payload: INVALID }])
+			test.use(typed).publishBatch("orders", [{ payload: { ...VALID, note: "a" }, key: "k" }, { payload: invalid }])
 		);
 		const { failure } = batch.testCases[0];
 		expect(failure?.code).toBe("ERR_VALIDATION");

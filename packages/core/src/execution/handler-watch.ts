@@ -3,6 +3,7 @@
  */
 
 import type { Step } from "../components/base/step.types";
+import { awaitHandler, callHandler } from "../components/base/user-function";
 
 /** Calls a function of the user in its context, or throws when its test case is over */
 export type HandlerCall = <T>(step: Step, handler: string, call: () => T) => T;
@@ -28,7 +29,7 @@ export class HandlerWatch {
 			for (const [name, value] of Object.entries(fields)) {
 				if (typeof value !== "function") continue;
 				this.watched.add(step);
-				fields[name] = (...args: unknown[]) => this.call(step, type, () => value(...args));
+				fields[name] = (...args: unknown[]) => this.call(step, type, () => callHandler(() => value(...args)));
 			}
 		}
 	}
@@ -48,7 +49,7 @@ export class HandlerWatch {
 		const result = this.invoke(step, handler, call);
 		if (!isThenable(result)) return result;
 
-		const work = Promise.resolve(result);
+		const work = awaitHandler(result);
 		const entry: RunningFunction = { step, handler, done: work.catch(() => {}) };
 		this.active.add(entry);
 		entry.done.then(() => this.active.delete(entry));

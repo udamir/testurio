@@ -6,8 +6,31 @@
 
 import type { Redis } from "ioredis";
 import type { Codec, IMQPublisherAdapter, PublishOptions, PublishResult } from "testurio";
-import { createError, withLimit } from "testurio/internal";
+import {
+	checkBatch,
+	checkPublishOptions,
+	checkText,
+	createError,
+	describeEntries,
+	givenHeaders,
+	headersOf,
+	invalidOption,
+	type OptionCheck,
+	type OptionRules,
+	patience,
+	withLimit,
+} from "testurio/internal";
 import { commandFailure, isClosing, withoutSecrets } from "../connection";
+import type { RedisEnvelopeBatchMessage } from "./pubsub.types";
+
+const ADAPTER = "RedisPubSubAdapter";
+const ENVELOPE_RULES: OptionRules = { key: checkText, headers: headersOf("string") };
+
+const refuse: OptionCheck = (owner, path, value) => {
+	const hint = "remove it, or set envelope: true when a Subscriber of testurio reads the message.";
+	throw invalidOption(owner, path, "nothing, because Redis Pub/Sub has no keys and headers", value, hint);
+};
+const PLAIN_RULES: OptionRules = { key: refuse, headers: refuse };
 
 /** How long the server may take to answer (ms), unless the user has set commandTimeout */
 const ANSWER_LIMIT = 10_000;
@@ -17,17 +40,20 @@ const ANSWER_LIMIT = 10_000;
  *
  * Wraps ioredis PUBLISH to implement the IMQPublisherAdapter interface.
  *
- * Note: Redis Pub/Sub doesn't support message keys or headers natively.
- * These are encoded into the message payload.
+ * Redis Pub/Sub knows neither keys nor headers. With `envelope` they travel together with the payload.
  */
-export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
+export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter<PublishOptions, RedisEnvelopeBatchMessage> {
 	private isClosed = false;
 	private errorHandler?: (error: Error) => void;
+	private readonly rules: OptionRules;
 
 	constructor(
 		private readonly redis: Redis,
-		private readonly codec: Codec
-	) {}
+		private readonly codec: Codec,
+		private readonly envelope = false
+	) {
+		this.rules = envelope ? ENVELOPE_RULES : PLAIN_RULES;
+	}
 
 	get isConnected(): boolean {
 		return !this.isClosed && this.redis.status === "ready";
@@ -52,6 +78,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 	}
 
 	async publish<T = unknown>(topic: string, payload: T, options?: PublishOptions): Promise<PublishResult> {
+		checkPublishOptions(ADAPTER, options, this.rules);
 		const wire = await this.encode(topic, payload, options);
 		this.checkOpen(topic);
 		try {
@@ -61,14 +88,8 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 		}
 	}
 
-	async publishBatch<T = unknown>(
-		topic: string,
-		messages: Array<{
-			payload: T;
-			key?: string;
-			headers?: Record<string, string>;
-		}>
-	): Promise<PublishResult> {
+	async publishBatch<T = unknown>(topic: string, messages: RedisEnvelopeBatchMessage<T>[]): Promise<PublishResult> {
+		checkBatch(ADAPTER, messages, this.rules);
 		const pipeline = this.redis.pipeline();
 		for (const { payload, key, headers } of messages) {
 			pipeline.publish(topic, await this.encode(topic, payload, { key, headers }));
@@ -86,17 +107,18 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 		const failed = [...results.entries()].filter(([, [error]]) => error);
 		if (failed.length > 0) {
 			const [[, [cause]]] = failed;
-			const numbers = new Intl.ListFormat("en").format(failed.map(([index]) => String(index + 1)));
-			const word = failed.length === 1 ? "entry" : "entries";
-			throw this.publishError(topic, cause, ` (${word} ${numbers} of ${messages.length})`);
+			const indexes = failed.map(([index]) => index);
+			throw this.publishError(topic, cause, describeEntries(indexes, messages.length));
 		}
 		return { receivers: results.reduce((sum, [, receivers]) => sum + Number(receivers), 0) };
 	}
 
-	/** Redis knows neither keys nor headers, so they travel together with the payload */
 	private async encode(topic: string, payload: unknown, options?: PublishOptions): Promise<string | Buffer> {
-		const envelope = { payload, key: options?.key, headers: options?.headers, timestamp: Date.now() };
-		const encoded = await this.codec.encode(envelope, topic);
+		const { key, headers } = options ?? {};
+		const message = this.envelope
+			? { payload, key, headers: headers && givenHeaders(headers), timestamp: Date.now() }
+			: payload;
+		const encoded = await this.codec.encode(message, topic);
 		// Bytes of a binary codec go out as they are
 		return typeof encoded === "string" ? encoded : Buffer.from(encoded);
 	}
@@ -108,7 +130,7 @@ export class RedisPubSubPublisherAdapter implements IMQPublisherAdapter {
 	private inTime<T>(work: Promise<T>): Promise<T> {
 		// ioredis itself applies commandTimeout
 		const limit = this.redis.options.commandTimeout === undefined ? ANSWER_LIMIT : 0;
-		return withLimit(work, limit, () => new Error(`the server did not answer within ${limit} ms`));
+		return withLimit(work, patience(limit), () => new Error(`the server did not answer within ${limit} ms`));
 	}
 
 	private publishError(topic: string, cause: unknown, entries?: string): Error {

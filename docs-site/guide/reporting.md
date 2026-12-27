@@ -19,12 +19,13 @@ scenario.useConsoleReporter({ verbose: true });
 scenario.addReporter(new JsonReporter());
 scenario.addReporter(new AllureReporter({ resultsDir: 'allure-results' }));
 
-await scenario.run(tc);
+const result = await scenario.run(tc);
+if (!result.passed) process.exitCode = 1;
 ```
 
 | Reporter | Description |
 |---|---|
-| `ConsoleReporter({ verbose })` | Prints the test cases and the errors, with `verbose` also the steps. `useConsoleReporter()` adds one |
+| `ConsoleReporter({ verbose })` | Prints the test cases and the errors, with `verbose` also the steps. For scripts without a test runner: with Vitest use [`TesturioReporter`](/guide/test-runner#reports). `NO_COLOR` and `FORCE_COLOR` count. `useConsoleReporter()` adds one |
 | `JsonReporter({ prettyPrint })` | Prints the result as JSON. `getOutput()` returns the text. `prettyPrint` is `true` by default |
 | `SilentReporter()` | Prints nothing and keeps the results: `getResults()`, `getLastResult()` |
 | `CompositeReporter([a, b])` | Passes every event to several reporters |
@@ -33,6 +34,27 @@ await scenario.run(tc);
 An error in a reporter does not change the result. It gives a `WARN_REPORTER_FAILED` warning.
 
 You can also write [your own reporter](/advanced/custom-reporter).
+
+## With Vitest
+
+With [`@testurio/vitest`](/guide/test-runner) give the reporters to `TesturioReporter`. One object gets the results of all test files:
+
+```typescript
+// vitest.config.ts
+import { AllureReporter } from '@testurio/reporter-allure';
+import TesturioReporter from '@testurio/vitest/reporter';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    reporters: [new TesturioReporter({ reporters: [new AllureReporter()] })],
+  },
+});
+```
+
+A reporter that is added with `addReporter()` works too, but each test file has an object of its own.
+
+`testurio run` takes them from [`run.reporters`](/api/cli#options-of-run) of `testurio.config.ts`, and from `TesturioReporter`. The same reporter in both is an error.
 
 ## Allure
 

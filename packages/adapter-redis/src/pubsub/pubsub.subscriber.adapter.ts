@@ -5,21 +5,32 @@
  * Supports dynamic topic subscription via subscribe()/unsubscribe().
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Redis } from "ioredis";
-import type { Codec, IMQSubscriberAdapter, QueueMessage } from "testurio";
-import { createError } from "testurio/internal";
+import { type Codec, CodecError, type IMQSubscriberAdapter } from "testurio";
+import { createError, isObject } from "testurio/internal";
 import { closeClient, commandFailure, isClosing, withoutSecrets } from "../connection";
-import type { RedisPubSubMessageMetadata } from "./pubsub.types";
+import { PatternCopies } from "./pubsub.copies";
+import type { RedisEnvelopeMessage, RedisPubSubMessage, RedisPubSubMessageMetadata } from "./pubsub.types";
 
-/**
- * Message envelope structure used by publisher
- */
-interface MessageEnvelope {
-	payload: unknown;
-	key?: string;
-	headers?: Record<string, string>;
-	timestamp?: number;
+/** What a message of `envelope: true` holds */
+type Envelope = Omit<RedisEnvelopeMessage, "topic" | "metadata">;
+
+/** How long the report of a lost connection waits for the codec of the last message (ms) */
+const LAST_MESSAGE_LIMIT = 100;
+
+const isText = (value: unknown) => typeof value === "string";
+
+function isEnvelope(value: unknown): value is Omit<Envelope, "timestamp"> & { timestamp: number | string } {
+	if (!isObject(value) || !("payload" in value)) return false;
+	const { key = "", headers = {}, timestamp } = value;
+	// A binary codec reads an int64 as a text
+	const time = isText(timestamp) ? Number(timestamp || Number.NaN) : timestamp;
+	return isText(key) && isObject(headers) && Object.values(headers).every(isText) && Number.isFinite(time);
 }
+
+type AnyMessage = RedisEnvelopeMessage | RedisPubSubMessage;
+type MessageHandler = (topic: string, message: AnyMessage, subscriptions: readonly string[]) => void;
 
 /**
  * Redis Pub/Sub subscriber adapter implementation.
@@ -27,20 +38,26 @@ interface MessageEnvelope {
  * Wraps ioredis SUBSCRIBE/PSUBSCRIBE to implement the IMQSubscriberAdapter interface.
  * Topics are subscribed dynamically via subscribe()/unsubscribe().
  */
-export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueMessage> {
+export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<AnyMessage, undefined> {
 	readonly id: string;
 	private isClosed = false;
-	private messageHandler?: (topic: string, message: QueueMessage) => void;
+	private messageHandler?: MessageHandler;
 	private errorHandler?: (error: Error) => void;
 	private disconnectHandler?: () => void;
 	private subscribedTopics: Set<string> = new Set();
+	/** With patterns */
+	private readonly copies?: PatternCopies;
 
 	constructor(
 		private readonly redis: Redis,
 		private readonly codec: Codec,
-		private readonly usePatterns: boolean = false
+		usePatterns: boolean = false,
+		private readonly envelope: boolean = false
 	) {
 		this.id = `redis-sub-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+		if (usePatterns) {
+			this.copies = new PatternCopies(redis, (channel, content, names) => this.handleMessage(channel, content, names));
+		}
 	}
 
 	get isConnected(): boolean {
@@ -54,9 +71,10 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		// Set up message handler — use the `*Buffer` event variants so the codec
 		// receives raw payload bytes. Wire-format normalization (text vs binary)
 		// is the codec's responsibility, not the adapter's.
-		if (this.usePatterns) {
+		const { copies } = this;
+		if (copies) {
 			this.redis.on("pmessageBuffer", (pattern: Buffer, channel: Buffer, message: Buffer) => {
-				void this.handleMessage(channel.toString("utf8"), message, pattern.toString("utf8"));
+				copies.add(pattern.toString("utf8"), channel.toString("utf8"), message);
 			});
 		} else {
 			this.redis.on("messageBuffer", (channel: Buffer, message: Buffer) => {
@@ -80,8 +98,15 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		this.redis.on("close", () => {
 			if (this.isClosed || isClosing(this.redis) || isLost) return;
 			isLost = true;
-			this.disconnectHandler?.();
+			void this.handleLoss();
 		});
+	}
+
+	/** The loss ends all waits, so a message whose copies were still arriving comes before it, if its codec is fast */
+	private async handleLoss(): Promise<void> {
+		if (this.copies)
+			await Promise.race([this.copies.disconnected(), sleep(LAST_MESSAGE_LIMIT, undefined, { ref: false })]);
+		if (!this.isClosed) this.disconnectHandler?.();
 	}
 
 	/**
@@ -94,7 +119,7 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		for (const t of inputTopics) {
 			if (this.subscribedTopics.has(t)) continue;
 			try {
-				await (this.usePatterns ? this.redis.psubscribe(t) : this.redis.subscribe(t));
+				await (this.copies ?? this.redis).subscribe(t);
 			} catch (cause) {
 				throw createError("ERR_SUBSCRIBE", { topics: [t], reason: commandFailure(this.redis, cause) }, { cause });
 			}
@@ -109,11 +134,7 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		const inputTopics = Array.isArray(topic) ? topic : [topic];
 		for (const t of inputTopics) {
 			if (!this.subscribedTopics.has(t)) continue;
-			if (this.usePatterns) {
-				await this.redis.punsubscribe(t);
-			} else {
-				await this.redis.unsubscribe(t);
-			}
+			await (this.copies ?? this.redis).unsubscribe(t);
 			this.subscribedTopics.delete(t);
 		}
 	}
@@ -142,15 +163,17 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 		return channel;
 	}
 
-	private async handleMessage(channel: string, rawMessage: Buffer, pattern?: string): Promise<void> {
+	/** @param patterns - Those that match, none without the option `usePatterns` */
+	private async handleMessage(channel: string, rawMessage: Buffer, patterns: readonly string[] = []): Promise<void> {
 		if (!this.messageHandler || this.isClosed) {
 			return;
 		}
 
+		const [pattern] = patterns;
 		try {
-			// Decode envelope — pass raw bytes to the codec; the codec normalizes.
+			// Pass raw bytes to the codec; the codec normalizes.
 			// R1: the dispatch key is the CONCRETE channel, never `pattern ?? channel`.
-			const envelope = (await this.codec.decode(rawMessage, this.keyForCodec(channel, pattern))) as MessageEnvelope;
+			const decoded = await this.codec.decode(rawMessage, this.keyForCodec(channel, pattern));
 
 			// Build Redis-specific metadata
 			const metadata: RedisPubSubMessageMetadata = {
@@ -159,25 +182,25 @@ export class RedisPubSubSubscriberAdapter implements IMQSubscriberAdapter<QueueM
 				isPattern: pattern !== undefined,
 			};
 
-			const queueMessage: QueueMessage = {
-				topic: channel,
-				payload: envelope.payload,
-				key: envelope.key,
-				headers: envelope.headers,
-				timestamp: envelope.timestamp,
-				metadata,
-			};
+			const content = this.envelope ? this.contentOf(decoded) : { payload: decoded };
+			const message = { topic: channel, ...content, metadata };
 
-			// Pass pattern as topic for pattern subscriptions, channel otherwise
-			// Adapter normalizes topic to what was subscribed (pattern or exact channel)
-			const topic = pattern ?? channel;
-			this.messageHandler(topic, queueMessage);
+			this.messageHandler(channel, message, pattern === undefined ? [channel] : patterns);
 		} catch (error) {
 			this.errorHandler?.(error instanceof Error ? error : new Error(String(error)));
 		}
 	}
 
-	onMessage(handler: (topic: string, message: QueueMessage) => void): void {
+	private contentOf(decoded: unknown): Envelope {
+		if (!isEnvelope(decoded)) {
+			const reason = "the message is not in the form { payload, key, headers, timestamp } of envelope: true";
+			throw CodecError.decodeError(this.codec.name, new Error(reason), decoded);
+		}
+		const { payload, key, headers, timestamp } = decoded;
+		return { payload, key, headers, timestamp: Number(timestamp) };
+	}
+
+	onMessage(handler: MessageHandler): void {
 		this.messageHandler = handler;
 	}
 

@@ -133,7 +133,8 @@ describe("convertStep — string payload (e.g. DataSource request)", () => {
 
 describe("convertStep — no recognized keys", () => {
 	it("emits no payload attachments when metadata has only unknown keys", () => {
-		const step = makeStep({ metadata: { custom: "anything" } });
+		const metadata = { request: undefined, custom: "anything" };
+		const step = makeStep({ metadata });
 		const writer = makeRecordingWriter();
 
 		const result = convertStep(step, 0, { ...baseOptions, includePayloads: "attachments" }, writer);

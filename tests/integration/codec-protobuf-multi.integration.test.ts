@@ -17,7 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { KafkaAdapter } from "@testurio/adapter-kafka";
 import { ProtobufCodec } from "@testurio/codec-protobuf";
-import { Publisher, type QueueMessage, Subscriber, TestScenario, testCase } from "testurio";
+import { Publisher, Subscriber, TestScenario, testCase } from "testurio";
 import { describe, expect, it } from "vitest";
 import { getKafkaConfig, isKafkaAvailable } from "../containers";
 
@@ -61,7 +61,7 @@ describe.skipIf(!isKafkaAvailable())("ProtobufCodec multi-binding (Kafka)", () =
 		});
 
 		const pub = new Publisher<MyTopics>("pub", { adapter, codec });
-		const sub = new Subscriber<MyTopics, QueueMessage>("sub", { adapter, codec, autoSubscribe: true });
+		const sub = new Subscriber<MyTopics>("sub", { adapter, codec, autoSubscribe: true });
 
 		const scenario = new TestScenario({ name: "pb-multi", components: [sub, pub] });
 

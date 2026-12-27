@@ -1,0 +1,75 @@
+{
+  "name": "@testurio/vitest",
+  "version": "0.10.0",
+  "description": "Testurio test cases as tests of Vitest",
+  "keywords": [
+    "testurio",
+    "vitest",
+    "testing",
+    "e2e",
+    "integration"
+  ],
+  "author": "Damir Yusipov",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/udamir/testurio.git",
+    "directory": "packages/vitest"
+  },
+  "type": "module",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.ts",
+        "require": "./dist/require.d.ts"
+      },
+      "default": "./dist/index.js"
+    },
+    "./reporter": {
+      "types": {
+        "import": "./dist/reporter.d.ts",
+        "require": "./dist/reporter.require.d.ts"
+      },
+      "default": "./dist/reporter.js"
+    },
+    "./run": {
+      "types": {
+        "import": "./dist/run.d.ts",
+        "require": "./dist/run.require.d.ts"
+      },
+      "default": "./dist/run.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/reporter.ts src/run.ts --format esm --splitting --dts --sourcemap --clean && node require-types.mjs",
+    "test": "vitest run",
+    "lint": "biome check src",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "cli-cursor": "5.0.0",
+    "cli-truncate": "6.2.1",
+    "log-update": "8.0.0"
+  },
+  "peerDependencies": {
+    "testurio": "workspace:^",
+    "vitest": "^5.1.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.7",
+    "@types/node": "^24.19.5",
+    "testurio": "workspace:*",
+    "tsup": "^8.5.1",
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
+  }
+}

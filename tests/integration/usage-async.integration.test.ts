@@ -188,7 +188,10 @@ describe("order of the steps", () => {
 		expect(errorOf(result, "event")).toContain('move waitEvent("pong") behind step 4 sendMessage("ping")');
 	});
 
-	it.each([false, true])("T-USE-62: waitConnection() after the connection, autoConnect: %s", async (autoConnect) => {
+	it.each([
+		false,
+		true,
+	])("T-USE-62: waitConnection() with strictOrder after the connection, autoConnect: %s", async (autoConnect) => {
 		const address = await newAddress();
 		const server = newServer("srv", address);
 		const client = newClient("cli", address, { autoConnect });
@@ -198,13 +201,15 @@ describe("order of the steps", () => {
 			testCase("too late", (test) => {
 				if (!autoConnect) test.use(client).connect();
 				pause(test, 50);
-				test.use(server).waitConnection("l").timeout(100);
+				test.use(server).waitConnection("l", { strictOrder: true }).timeout(100);
 			})
 		);
 
 		expect(result.testCases[0].failure?.code).toBe("ERR_STRICT_ORDER");
 		expect(errorOf(result)).toContain("Strict ordering violation");
-		expect(errorOf(result)).toContain("use onConnection() to accept it");
+		expect(errorOf(result)).toContain(
+			autoConnect ? "Fix: a connection was open before the test case." : "Fix: remove strictOrder"
+		);
 	});
 
 	it("T-USE-66: a second wait for one message names the step that took it", async () => {

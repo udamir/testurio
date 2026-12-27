@@ -3,7 +3,7 @@
  * to `msg.fields.routingKey`.
  *
  * The codec dispatch key MUST be the broker-delivered routing key, never a
- * subscription pattern, never `findMatchingPattern(routingKey)`, never an
+ * subscription pattern, never one of `subscriptionsFor(routingKey)`, never an
  * AMQP wildcard string like `"orders.*"`. This test pins that contract.
  */
 

@@ -7,13 +7,14 @@
  * - Phase 3: Cleanup (call component.clearHooks for each component)
  */
 
+import { setImmediate } from "node:timers/promises";
 import type { Component } from "../components/base/base.types";
 import type { Hook } from "../components/base/hook.types";
-import type { Step } from "../components/base/step.types";
+import type { Step, StepMetadata, StepType } from "../components/base/step.types";
 import { stepOperation } from "../components/base/wait-message";
 import { createError } from "../errors/create-error";
 import type { TestPlace } from "../errors/place";
-import { redactValue } from "../errors/redact";
+import { redactPair, redactValue } from "../errors/redact";
 import type { TimeoutError } from "../errors/testurio-error";
 import type {
 	AssertionResult,
@@ -27,7 +28,7 @@ import { HandlerWatch } from "./handler-watch";
 import { runInContext } from "./run-context";
 import { stepName } from "./step-names";
 import { describeError, errorText } from "./test-failure";
-import { Deadline } from "./time-limit";
+import { DEFAULT_STOP_TIMEOUT, Deadline, DRAIN_LIMIT, limitAfterCancel, patience, withLimit } from "./time-limit";
 
 // =============================================================================
 // Types
@@ -43,8 +44,10 @@ export interface StepExecutionOptions {
 	cleanupFrom?: number;
 	/** Limit for all steps before `cleanupFrom` together, and again for the others (ms). undefined or 0: no limit */
 	timeout?: number;
-	/** Abort signal for cancellation */
+	/** Ends the steps before `cleanupFrom`. The others run, but not longer than `stopTimeout` from then on. */
 	abortSignal?: AbortSignal;
+	/** Limit for the steps from `cleanupFrom` on after `abortSignal` (ms), 0: no limit. Default 5000 */
+	stopTimeout?: number;
 	/** Callback before each step that is run */
 	onStepStart?: (step: TestStepStart, index: number) => void;
 	/** Callback after each step that was run */
@@ -55,6 +58,8 @@ export interface StepExecutionOptions {
 export interface StepRunOptions extends StepExecutionOptions {
 	/** Name of the test case, for messages */
 	name?: string;
+	/** For `drain()`. undefined for the steps of init() and stop() */
+	testCaseId?: string;
 	/** Instead of a name: the steps are those of the scenario */
 	phase?: "init" | "stop";
 	/** The TestScenario object */
@@ -65,6 +70,8 @@ export interface StepRunOptions extends StepExecutionOptions {
 	locate?: (step: Step) => string | undefined;
 	/** Handlers of init(), which work for every test case */
 	common?: HandlerWatch;
+	/** Its end gives up what the steps wait for, but aborts nothing: their hooks live on */
+	waitLimit?: Deadline;
 }
 
 interface Activity {
@@ -126,11 +133,17 @@ export class StepRun {
 	private readonly numbers = new Map<Step, number>();
 	/** Steps whose hook is being registered */
 	private readonly pendingHooks = new Set<Step>();
+	/** Registrations for after() that have not ended when they were needed last */
+	private readonly openHooks = new Map<Step, Promise<Hook | undefined>>();
+	/** Phase 1.5 of these components, while the time has ended before it began */
+	private prepare?: (components: Iterable<Component>) => Promise<unknown>[];
 	private readonly cleanupFrom: number;
 	/** Of the steps before after() */
 	private readonly main: Deadline;
 	/** Of the after() steps, from the first of them on */
 	private cleanup?: Deadline;
+	/** What was running when the steps that clean up began */
+	private earlier: ReadonlySet<Promise<unknown>> = new Set();
 	private activity: Activity = { name: "the setup", since: performance.now() };
 	private failed = false;
 
@@ -140,7 +153,7 @@ export class StepRun {
 	) {
 		this.components = new Set(steps.map((step) => step.component));
 		this.cleanupFrom = options.cleanupFrom ?? steps.length;
-		this.main = this.startDeadline();
+		this.main = options.phase === "stop" ? this.startCleanup() : this.startDeadline(options.abortSignal);
 		this.watch = new HandlerWatch((step, handler, call) => {
 			this.deadlineOf(step).signal.throwIfAborted();
 			return this.inContext(`${this.nameWithNumber(step)}, in ${handler}()`, call);
@@ -159,7 +172,7 @@ export class StepRun {
 
 	/**
 	 * Phases 1 and 1.5. All hooks are registered at once. An error belongs to the step of the hook, and
-	 * then only the after() steps will run.
+	 * then only the after() steps will run. When the time ends here, `prepareCleanup()` does the rest for them.
 	 *
 	 * @param testCaseId - undefined for hooks of init() and stop()
 	 */
@@ -167,30 +180,85 @@ export class StepRun {
 		const hookSteps = this.steps.filter((step) => step.mode !== "action");
 		const startTime = Date.now();
 		await Promise.all(
-			hookSteps.map(async (step) => {
-				try {
-					this.pendingHooks.add(step);
-					const hook = await this.main.race(() => step.component.registerHook(step));
-					if (hook) this.hooks.set(step, hook);
-				} catch (error) {
-					// At the end of the time one step stands for all that were still busy
-					if (!this.failed || !this.main.signal.aborted) this.fail(step, error, startTime);
-				} finally {
-					this.pendingHooks.delete(step);
-				}
+			hookSteps.map((step) => {
+				this.pendingHooks.add(step);
+				const register = async () => step.component.registerHook(step);
+				if (!this.isCleanup(step)) return this.awaitHook(step, this.main, register, startTime);
+				// Goes on when the time of the other steps is over
+				const registration = register();
+				registration.catch(() => {});
+				this.openHooks.set(step, registration);
+				return this.awaitHook(step, this.main, () => registration, startTime);
 			})
 		);
-		// When the test case is cancelled already, its first step reports that
-		if (this.failed || testCaseId === undefined || this.main.signal.aborted) return;
-
+		if (testCaseId === undefined) return;
 		// Phase 1.5: setup that needs all hooks, for example the subscription to their topics
+		const prepare = (components: Iterable<Component>) =>
+			[...components].map(async (component) => component.afterHooksRegistered?.(testCaseId));
+		// When the test case is cancelled already, its first step reports that
+		if (this.main.signal.aborted) this.prepare = prepare;
+		if (this.failed || this.main.signal.aborted) return;
+
 		try {
-			await this.setup("the setup of its components", () =>
-				Promise.all([...this.components].map((component) => component.afterHooksRegistered?.(testCaseId)))
-			);
+			await this.setup("the setup of its components", () => Promise.all(prepare(this.components)));
 		} catch (error) {
 			this.abandon(error);
 		}
+	}
+
+	private async awaitHook(
+		step: Step,
+		deadline: Deadline,
+		register: () => Promise<Hook | undefined>,
+		startTime: number
+	): Promise<void> {
+		try {
+			const hook = await this.wait(deadline, register);
+			if (hook) this.hooks.set(step, hook);
+		} catch (error) {
+			const isOver = deadline.signal.aborted;
+			if (isOver && deadline === this.main && this.openHooks.has(step)) return;
+			// At the end of the time one step stands for all that were still busy
+			if (!this.failed || !isOver || deadline !== this.main) this.fail(step, error, startTime);
+		}
+		this.openHooks.delete(step);
+		this.pendingHooks.delete(step);
+	}
+
+	/** Phases 1 and 1.5 of the after() steps, when the time of the others ended before */
+	private async prepareCleanup(): Promise<void> {
+		const cleanup = this.startCleanup();
+		this.cleanup = cleanup;
+		if (!this.prepare) return;
+
+		this.activity = { name: "the setup of after()", since: performance.now() };
+		const startTime = Date.now();
+		// A hook that never comes must leave time for the other steps
+		const limit = Number.isFinite(cleanup.remaining) ? Math.round(cleanup.remaining / 2) : undefined;
+		const onLimit = () => new Error(`the setup of after() did not end within ${limit} ms`);
+		const deadline = new Deadline(limit, onLimit, cleanup.signal);
+		await Promise.all(
+			[...this.openHooks].map(([step, registration]) => this.awaitHook(step, deadline, () => registration, startTime))
+		);
+		const steps = this.steps.slice(this.cleanupFrom);
+		const components = [...new Set(steps.map((step) => step.component))];
+		const outcomes = this.prepare(components).map(async (work, index) => {
+			work.catch(() => {});
+			try {
+				await deadline.race(() => work);
+			} catch (error) {
+				// Without a hook the first action of the component finds the same error
+				const step = steps.find((step) => step.component === components[index] && this.hooks.has(step));
+				if (step) this.fail(step, error, startTime);
+			}
+		});
+		await Promise.all(outcomes);
+		deadline.end();
+	}
+
+	private wait<T>(deadline: Deadline, work: () => Promise<T>): Promise<T> {
+		const { waitLimit } = this.options;
+		return waitLimit ? waitLimit.race(() => deadline.race(work)) : deadline.race(work);
 	}
 
 	/** Run no step but those of after(), because of an error outside of the steps */
@@ -201,8 +269,12 @@ export class StepRun {
 
 	/** Phase 2 */
 	async execute(): Promise<void> {
+		if (this.options.phase === "stop") this.earlier = new Set(this.running);
 		for (const [index, step] of this.steps.entries()) {
-			if (index === this.cleanupFrom) this.cleanup = this.startDeadline();
+			if (index === this.cleanupFrom) {
+				this.earlier = new Set(this.running);
+				await this.prepareCleanup();
+			}
 			const isCleanup = index >= this.cleanupFrom;
 			const isOver = isCleanup ? this.cleanup?.signal.aborted && index > this.cleanupFrom : this.isAbandoned;
 			const registration = this.outcomes.get(step);
@@ -225,7 +297,7 @@ export class StepRun {
 		this.activity = { name: stepName(step), since: performance.now(), step };
 		this.options.onStepStart?.({ ...describeStep(step, index), startTime }, index);
 		try {
-			await deadline.race(() =>
+			await this.wait(deadline, () =>
 				this.inContext(this.nameWithNumber(step), () =>
 					step.component.executeStep(step, { signal: deadline.signal, steps: this.steps })
 				)
@@ -284,14 +356,31 @@ export class StepRun {
 		});
 	}
 
-	/** Whether the steps before after() ran out of time */
-	get timedOut(): boolean {
-		return this.main.signal.aborted;
+	/**
+	 * Wait for handlers that still run, because they may find an error, and for requests without a step that waits
+	 * for the response: `end()` aborts them. When the time of the main steps is over, only for those of the cleanup.
+	 */
+	async drain(): Promise<void> {
+		const isOver = this.main.signal.aborted;
+		if (isOver && !this.cleanup) return;
+		const ignored = isOver || this.options.phase === "stop" ? this.earlier : new Set();
+		const endsAt = performance.now() + Math.min(DRAIN_LIMIT, (this.cleanup ?? this.main).remaining);
+		for (;;) {
+			const running = this.running.filter((work) => !ignored.has(work));
+			const left = endsAt - performance.now();
+			if (running.length === 0 || left <= 0) return;
+			await withLimit(Promise.allSettled(running), left, () => new Error("still running")).catch(() => {});
+			// The component gets the result a little later
+			await setImmediate();
+		}
 	}
 
-	/** Time that is left for handlers that still run */
-	get remaining(): number {
-		return (this.cleanup ?? this.main).remaining;
+	/** Handlers, and requests without a step that waits for the response */
+	private get running(): Array<Promise<unknown>> {
+		const { components, common, testCaseId } = this.options;
+		const watched = [...this.watch.running, ...(common?.running ?? [])].map(({ done }) => done);
+		const all = new Set([...(components?.() ?? []), ...this.components]);
+		return [...watched, ...[...all].flatMap((component) => component.runningHandlers?.(testCaseId) ?? [])];
 	}
 
 	/** The steps are over, but their hooks work on without a time limit until `end()` */
@@ -305,13 +394,26 @@ export class StepRun {
 		this.cleanup?.end();
 	}
 
-	private deadlineOf(step: Step): Deadline {
-		const isCleanup = (this.numbers.get(step) ?? 0) > this.cleanupFrom;
-		return (isCleanup && this.cleanup) || this.main;
+	private isCleanup(step: Step): boolean {
+		return (this.numbers.get(step) ?? 0) > this.cleanupFrom;
 	}
 
-	private startDeadline(): Deadline {
-		return new Deadline(this.options.timeout, () => this.timeoutError(), this.options.abortSignal);
+	private deadlineOf(step: Step): Deadline {
+		return (this.isCleanup(step) && this.cleanup) || this.main;
+	}
+
+	private startDeadline(outer?: AbortSignal): Deadline {
+		const { timeout } = this.options;
+		return new Deadline(patience(timeout), () => this.timeoutError(timeout), outer);
+	}
+
+	/** For steps that clean up: a cancel does not end them, but gives them less time */
+	private startCleanup(): Deadline {
+		const { timeout, stopTimeout = DEFAULT_STOP_TIMEOUT, abortSignal } = this.options;
+		const deadline = this.startDeadline();
+		const limit = limitAfterCancel(timeout, stopTimeout);
+		if (abortSignal) deadline.shortenAfter(abortSignal, limit, () => this.timeoutError(limit));
+		return deadline;
 	}
 
 	private inContext<T>(place: string, run: () => T): T {
@@ -319,7 +421,7 @@ export class StepRun {
 		return scenario ? runInContext({ scenario, place }, run) : run();
 	}
 
-	private timeoutError(): TimeoutError {
+	private timeoutError(timeout: number | undefined): TimeoutError {
 		const { name, phase } = this.options;
 		const { name: activity, since, step } = this.activity;
 		const [hook] = this.pendingHooks;
@@ -334,7 +436,7 @@ export class StepRun {
 		return createError("ERR_TEST_TIMEOUT", {
 			...wait,
 			testCase: name ?? `${phase}()`,
-			timeout: this.options.timeout,
+			timeout,
 			step: hook ? `the registration of ${stepName(hook)}` : activity,
 			elapsed: Math.round(performance.now() - since),
 			pending: [waitingFor, arrived, nearest, ...this.loads()].filter(Boolean).join("\n  "),
@@ -369,9 +471,24 @@ function toStepInfo(step: Step): StepInfo {
 	};
 }
 
+/**
+ * The type of a step for a reporter. A component of the user works also when it has not declared its types
+ * in `CustomStepTypes`: a reporter gets the name then, but cannot compare with it.
+ */
+function reportedType(type: string): StepType;
+function reportedType(type: string): string {
+	return type;
+}
+
 function describeStep(step: Step, index: number): Omit<TestStepStart, "startTime"> {
 	const { type, componentName, description, messageType } = toStepInfo(step);
-	return { stepNumber: index + 1, type, description: description || type, componentName, messageType };
+	return {
+		stepNumber: index + 1,
+		type: reportedType(type),
+		description: description || type,
+		componentName,
+		messageType,
+	};
 }
 
 /**
@@ -386,7 +503,7 @@ export function toTestStepResult(result: StepExecutionResult, index: number): Te
 	const { metadata, assertions } = splitMetadataAssertions(result.step.metadata);
 	return {
 		stepNumber: index + 1,
-		type: result.step.type,
+		type: reportedType(result.step.type),
 		description: result.step.description || result.step.type,
 		componentName: result.step.componentName,
 		messageType: result.step.messageType,
@@ -398,8 +515,14 @@ export function toTestStepResult(result: StepExecutionResult, index: number): Te
 		error: result.error && errorText(result.error),
 		stackTrace: result.error?.stack,
 		metadata: redactValue(metadata) as typeof metadata,
-		assertions: redactValue(assertions) as typeof assertions,
+		assertions: assertions?.map(redactAssertion),
 	};
+}
+
+/** Hides both values together, so that a secret that is not the expected one has its mark */
+function redactAssertion({ expected, actual, ...rest }: AssertionResult): AssertionResult {
+	const result = redactValue(rest) as AssertionResult;
+	return expected === undefined && actual === undefined ? result : { ...result, ...redactPair(expected, actual) };
 }
 
 function statusOf({ status, passed }: StepExecutionResult): TestStepStatus {
@@ -411,15 +534,14 @@ function statusOf({ status, passed }: StepExecutionResult): TestStepStatus {
  * remaining metadata. Returns `metadata: undefined` when the remaining bag
  * is empty so downstream code does not see empty objects.
  */
-export function splitMetadataAssertions(source: Record<string, unknown> | undefined): {
-	metadata: Record<string, unknown> | undefined;
+export function splitMetadataAssertions(source: Step["metadata"]): {
+	metadata: StepMetadata | undefined;
 	assertions: AssertionResult[] | undefined;
 } {
 	if (!source) {
 		return { metadata: undefined, assertions: undefined };
 	}
-	const { assertions: rawAssertions, ...rest } = source;
-	const assertions = Array.isArray(rawAssertions) ? (rawAssertions as AssertionResult[]) : undefined;
+	const { assertions, ...rest } = source;
 	const metadata = Object.keys(rest).length > 0 ? rest : undefined;
 	return { metadata, assertions };
 }

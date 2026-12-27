@@ -30,12 +30,14 @@ const SPECIFICATIONS = [
 	"fixtures/cli/slashes.yaml",
 	"fixtures/cli/runtime-types.proto",
 	"fixtures/cli/shared-oneofs.proto",
+	"fixtures/cli/stream-oneofs.proto",
 	"fixtures/no-operation-ids.yaml",
 	"fixtures/petstore-split/openapi.yaml",
 	"fixtures/petstore.yaml",
 	"proto/grpc-greeter-v1.proto",
 	"proto/grpc-greeter-v2.proto",
 	"proto/grpc-shapes.proto",
+	"proto/route_guide.proto",
 	"proto/test-service.proto",
 ];
 
@@ -50,6 +52,7 @@ const NOT_GENERATED = [
 	"fixtures/petstore-split/models.yaml",
 	"fixtures/proto/broken.proto",
 	"fixtures/proto/missing-import.proto",
+	"fixtures/vitest/reports/users.scenario.yaml",
 	"proto/mq-events.proto",
 ];
 
@@ -58,7 +61,11 @@ describe("Compiled output", () => {
 	afterAll(() => output.remove());
 
 	it("T-CLI-10 knows every specification", () => {
-		const found = globSync("{fixtures,proto}/**/*.{yaml,yml,json,proto}", { cwd: TESTS_DIR });
+		// The folder "packages" has projects for the tests of the packages, with a package.json and a tsconfig.json.
+		const found = globSync("{fixtures,proto}/**/*.{yaml,yml,json,proto}", {
+			cwd: TESTS_DIR,
+			exclude: ["fixtures/packages/**"],
+		});
 		expect(found.sort()).toEqual([...SPECIFICATIONS, ...NOT_GENERATED].sort());
 	});
 

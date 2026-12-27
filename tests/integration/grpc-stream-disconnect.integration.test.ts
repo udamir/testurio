@@ -208,7 +208,7 @@ describe("gRPC Stream Disconnect Reason", () => {
 			expect(step?.metadata?.message).toEqual({ code: grpc.status.ABORTED, message: "second session" });
 		});
 
-		it("should fail when the disconnect happened before the step", async () => {
+		it("should fail with strictOrder when the disconnect happened before the step", async () => {
 			const client = createClient(
 				await startServer((call) => endWith(call, grpc.status.UNAUTHENTICATED, "wrong api-key"))
 			);
@@ -219,13 +219,13 @@ describe("gRPC Stream Disconnect Reason", () => {
 					const stream = test.use(client);
 					stream.connect();
 					pause(test, AFTER_ENDING_MS);
-					stream.waitDisconnect().timeout(2000);
+					stream.waitDisconnect({ strictOrder: true }).timeout(2000);
 				})
 			);
 
 			expect(result.passed).toBe(false);
 			expect(result.testCases[0].error).toContain("Strict ordering violation");
-			expect(result.testCases[0].error).toContain("use onDisconnect()");
+			expect(result.testCases[0].error).toContain("Fix: remove strictOrder");
 		});
 
 		it("should receive UNAVAILABLE when the server cannot be reached", async () => {

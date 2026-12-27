@@ -2,6 +2,7 @@
  * What reporters get, and what they cannot break.
  */
 
+import { stripVTControlCharacters } from "node:util";
 import {
 	CompositeReporter,
 	ConsoleReporter,
@@ -120,6 +121,33 @@ describe("a reporter that fails", () => {
 		]);
 	});
 
+	it("T-RPT-02: a hanging onComplete costs its limit once, not for each scenario", async () => {
+		const limit = vi.fn();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const calls: string[] = [];
+		const stuck: TestReporter = {
+			name: "stuck",
+			onComplete: ({ scenario }) => {
+				calls.push(scenario.name);
+				return new Promise(() => {});
+			},
+		};
+		const warnings: TestResult["warnings"] = [];
+		const queue = new ReporterQueue([stuck], warnings);
+		const { passed, error, ...result } = await run();
+		for (const name of ["one", "two", "three"]) {
+			queue.send("onComplete", { ...result, passed, error, scenario: { id: name, name } });
+		}
+		queue.settled().then(limit);
+
+		await vi.advanceTimersByTimeAsync(9999);
+		expect(limit).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(limit).toHaveBeenCalled();
+		expect(calls).toEqual(["one", "two", "three"]);
+		expect(warnings).toHaveLength(1);
+	});
+
 	it("T-RPT-02: has 10 s for an event", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		let isOver = false;
@@ -136,6 +164,11 @@ describe("a reporter that fails", () => {
 });
 
 describe("results", () => {
+	it("T-49: JsonReporter prints the payloads, so it asks for them", () => {
+		expect(new JsonReporter().needsPayloads).toBe(true);
+		expect(new CompositeReporter([new SilentReporter(), new JsonReporter()]).needsPayloads).toBe(true);
+	});
+
 	it("T-RPT-03: JsonReporter writes every value as valid JSON", async () => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		const circular: Record<string, unknown> = {};
@@ -160,6 +193,84 @@ describe("results", () => {
 			null,
 		]);
 		expect(reporters[1].getOutput()).not.toContain("\n");
+	});
+
+	it("T-122: JsonReporter hides secrets in objects of a class, and does not change them", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		class Account {
+			constructor(
+				readonly user: string,
+				readonly password: string | null
+			) {}
+			get address() {
+				return `https://${this.user}:${this.password}@host`;
+			}
+		}
+		class Order {
+			readonly buyer = new Account("ann", "s3cret-1");
+			readonly guest = new Account("guest", null);
+			readonly url = "postgres://ann:s3cret-2@host/db";
+			readonly tls = { cert: "public", key: "s3cret-3" };
+			readonly token = { value: "s3cret-4" };
+			readonly key = "order-1";
+			get secret() {
+				return "s3cret-5";
+			}
+		}
+		class Session {
+			toJSON() {
+				return { id: 1, token: "s3cret-6" };
+			}
+		}
+		class Strict {
+			readonly name = "strict";
+			constructor() {
+				const get = () => {
+					throw new Error("closed");
+				};
+				Object.defineProperty(this, "password", { enumerable: true, get });
+			}
+		}
+		const message = {
+			order: new Order(),
+			list: [new Account("bob", "s3cret-7")],
+			map: new Map([["a", new Account("cid", "s3cret-8")]]),
+			session: new Session(),
+			strict: new Strict(),
+		};
+		const expected = new Account("ann", "s3cret-9");
+		const probe = new Probe("p");
+		const result = await scenario({ name: "s", components: [probe] }).run(
+			testCase("t", (test) => test.use(probe).run("work"))
+		);
+		const [step] = result.testCases[0].steps;
+		step.metadata = { message };
+		step.assertions = [{ passed: false, expected, actual: { password: "*** (other value)" } }];
+		const json = new JsonReporter();
+		json.onComplete(result);
+
+		const text = json.getOutput();
+		expect(text).not.toContain("s3cret");
+		const printed = JSON.parse(text).testCases[0].steps[0];
+		expect(printed.metadata.message).toEqual({
+			order: {
+				buyer: { user: "ann", password: "***" },
+				guest: { user: "guest", password: null },
+				url: "postgres://ann:***@host/db",
+				tls: { cert: "public", key: "***" },
+				token: "***",
+				key: "order-1",
+			},
+			list: [{ user: "bob", password: "***" }],
+			map: { __type: "Map", entries: [["a", { user: "cid", password: "***" }]] },
+			session: { id: 1, token: "***" },
+			strict: { name: "strict", password: "***" },
+		});
+		expect(printed.assertions[0]).toMatchObject({
+			expected: { user: "ann", password: "***" },
+			actual: { password: "*** (other value)" },
+		});
+		expect(message.order.buyer.password).toBe("s3cret-1");
 	});
 
 	it("T-RPT-03: JsonReporter writes what JSON does not know in every place", () => {
@@ -303,8 +414,7 @@ describe("results", () => {
 			.addReporter(new ConsoleReporter({ verbose }))
 			.run([testCase("a", () => {}), testCase("b", () => {})]);
 
-		const text = lines
-			.join("\n")
+		const text = stripVTControlCharacters(lines.join("\n"))
 			.replaceAll(/\d+ ?ms\)/g, "<n>ms)")
 			.replaceAll(/Duration: \d+/g, "Duration: <n>");
 		expect(
@@ -328,6 +438,11 @@ describe("the list of reporters", () => {
 
 		await run.addReporter(composite).run(testCase("t", (test) => test.use(probe).run("work")));
 		expect([first, second, third].map((reporter) => reporter.getResults().length)).toEqual([3, 2, 1]);
+	});
+
+	it("CompositeReporter needs payloads when one of its reporters does", () => {
+		expect(new CompositeReporter([{ name: "one" }]).needsPayloads).toBe(false);
+		expect(new CompositeReporter([{ name: "one" }, { name: "two", needsPayloads: true }]).needsPayloads).toBe(true);
 	});
 
 	it("CompositeReporter calls all of its reporters, and tells which one failed", async () => {

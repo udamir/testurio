@@ -12,6 +12,7 @@ import {
 	type OptionRules,
 	required,
 } from "../../errors/checks";
+import { LIFETIMES } from "./component-roles";
 
 /** Client "api"; only the class when the name is wrong as well */
 export function componentRef(kind: string, name: unknown): string {
@@ -79,6 +80,11 @@ export function switchesCheck(...names: string[]): OptionCheck {
 		}
 	};
 }
+
+export const checkLifetime: OptionCheck = (owner, path, value) => {
+	if (LIFETIMES.some((lifetime) => lifetime === value)) return;
+	throw invalidOption(owner, path, `one of ${LIFETIMES.map((lifetime) => `"${lifetime}"`).join(", ")}`, value);
+};
 
 /** The address of a server or client. Its path is refused when the protocol would ignore it. */
 export function addressCheck(protocol: unknown): OptionCheck {

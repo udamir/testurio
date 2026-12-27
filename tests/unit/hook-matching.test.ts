@@ -50,7 +50,7 @@ describe("matching rule", () => {
 		await component.registerHook(hookStep(component, { handlers: [handler("assert", fail)] }));
 		await component.registerHook(hookStep(component, { handlers: [handler("mockEvent", () => "answer")] }));
 
-		expect(await component.receive(message())).toEqual({ decision: "answer", answer: "answer" });
+		expect(await component.receive(message())).toEqual({ decision: "answer", answer: "answer", failed: true });
 		expect(component.getUnhandledErrorEntries()).toEqual([{ error: failure, testCaseId: "tc_a" }]);
 	});
 

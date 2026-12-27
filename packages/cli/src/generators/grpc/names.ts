@@ -85,8 +85,9 @@ export class GrpcNames {
 					isService: false,
 				});
 			}
-			if (method.requestStreaming) this.addVariants(messages.get(method.requestType), "Client");
-			if (method.responseStreaming) this.addVariants(messages.get(method.responseType), "Server");
+			if (isUnary(method)) continue;
+			this.addVariants(messages.get(method.requestType), "Client");
+			this.addVariants(messages.get(method.responseType), "Server");
 		}
 	}
 

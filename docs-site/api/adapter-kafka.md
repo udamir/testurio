@@ -69,17 +69,51 @@ After the subscription every message that is published arrives. Topics that do n
 
 The adapter deletes the groups that it has created at the end of a run.
 
-## Metadata
+Kafka has no patterns: a hook names its topic. `waitMessageFrom([...])` waits for one of several.
+
+## Publish Options
+
+| Option | Default | Description |
+|---|---|---|
+| `key` | — | Key of the message |
+| `headers` | — | Headers, as texts |
+| `partition` | by the key | Partition, also one that was added during the run. When the broker does not have it, the step fails with `ERR_PUBLISH` and nothing of the batch is sent |
+| `timestamp` | now | Time of the message in milliseconds |
 
 ```typescript
-import { getKafkaOffset, getKafkaPartition } from '@testurio/adapter-kafka';
+const withOptions = testCase('publishes with options', (test) => {
+  test.use(publisher).publish('order-created', { orderId: 'ORD-2' }, { key: 'ORD-2', headers: { source: 'test' } });
+  test.use(publisher).publishBatch('order-created', [
+    { payload: { orderId: 'ORD-3' }, key: 'ORD-3' },
+    { payload: { orderId: 'ORD-4' }, key: 'ORD-4' },
+  ]);
+  test.use(subscriber).waitMessage('order-created', { matcher: (message) => message.key === 'ORD-4' });
+});
+```
 
+A batch is sent for each partition on its own. When the broker refuses one of them, the messages for the others are written, and the error names the entries that are not.
+
+The payload `null` is sent as a tombstone, a message without a value. The codec does not see it. Allow it in the type of the topic, `{ name: string } | null`, and in its schema, `schema.nullable()`. See the [example](/examples/message-queues#deleted-records-on-kafka).
+
+`publish()` fails with `ERR_PUBLISH` when the broker refuses the message.
+
+## Received Messages
+
+| Field | Description |
+|---|---|
+| `topic`, `payload` | Topic and decoded value. `null` for a tombstone |
+| `key`, `headers` | As texts, when the message has them |
+| `timestamp` | In milliseconds |
+| `metadata` | `partition`, `offset`, `size`, `attributes` |
+
+```typescript
 const metadata = testCase('reads the partition', (test) => {
   test.use(subscriber)
     .waitMessage('order-created')
-    .assert('partition 0', (message) => getKafkaPartition(message.metadata) === 0)
-    .assert('has an offset', (message) => getKafkaOffset(message.metadata) !== undefined);
+    .assert('partition 0', (message) => message.metadata.partition === 0);
 });
 ```
+
+`getKafkaPartition(message.metadata)` and `getKafkaOffset(message.metadata)` return the same values. `isKafkaMetadata()` tells for an [adapter that is chosen at run time](/guide/type-safety#adapter-chosen-at-run-time) whether the message came from Kafka.
 
 See [Kafka Broker for Tests](/guides/kafka-test-broker) for a broker that answers fast.

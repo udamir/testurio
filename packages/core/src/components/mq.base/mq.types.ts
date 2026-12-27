@@ -69,7 +69,7 @@ export type Topic<T> = IsLooseMode<T> extends true ? string : keyof T & string;
  * - Loose mode: Returns `unknown` (any payload allowed)
  * - Strict mode: Returns the defined payload type for topic K
  */
-export type Payload<T, K> = IsLooseMode<T> extends true ? unknown : K extends keyof T ? T[K] : unknown;
+export type Payload<T, K> = T[K & keyof T];
 
 /**
  * Schemas of topics. A schema describes the payload, not the message around it.
@@ -104,21 +104,11 @@ export interface QueueMessage<TMetadata = unknown, TPayload = unknown> {
 }
 
 /**
- * The message of an adapter with the payload type of its topic.
- * A message without a field `payload` keeps its type.
- */
-export type MessageOf<TMessage, TPayload> = unknown extends TPayload
-	? TMessage
-	: TMessage extends { payload: unknown }
-		? Omit<TMessage, "payload"> & { payload: TPayload }
-		: TMessage;
-
-/**
  * Options for publishing messages.
  */
 export interface PublishOptions {
 	/** Message key (for partitioning) */
 	key?: string;
-	/** Message headers */
-	headers?: Record<string, string>;
+	/** Message headers. One that is undefined is not set. */
+	headers?: Record<string, string | undefined>;
 }

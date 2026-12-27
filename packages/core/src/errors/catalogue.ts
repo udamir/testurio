@@ -32,7 +32,7 @@ export const ERRORS = {
 		type: "UsageError",
 		text: [
 			'Scenario "{scenario}" is already running{nested}.',
-			"  Fix: await the first run(), or pass all test cases to one call: run(a, b) runs them in parallel, run([a, b]) one after another.",
+			"  Fix: {hint|await the first run(), or pass all test cases to one call: run(a, b) runs them in parallel, run([a, b]) one after another.}",
 		],
 	},
 	ERR_COMPONENT_IN_USE: {
@@ -139,8 +139,15 @@ export const ERRORS = {
 	ERR_NOT_STARTED: {
 		type: "UsageError",
 		text: [
-			'{componentType} "{component}" is not started (state: {state}), {method}() needs a running component.',
-			"  Fix: list it in components of the scenario, or call use() inside the test case.",
+			'{componentType} "{component}" is not started (state: {state}), {method}() needs {needed|a running component}.',
+			"  Fix: {hint|list it in components of the scenario, or call use() inside the test case.}",
+		],
+	},
+	ERR_KEPT_TARGET: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" has lifetime "{lifetime}", but {targetType} "{target}" ({address}), to which it connects, has lifetime "{targetLifetime}". The connection would end with each {targetLifetime}.',
+			"  Fix: use the same lifetime for both.",
 		],
 	},
 	ERR_INTERNAL: {
@@ -169,7 +176,7 @@ export const ERRORS = {
 		type: "UsageError",
 		text: [
 			'{componentType} "{component}" is not connected, {method}("{operation}") needs an open connection{ending}.',
-			"  Fix: call connect() before it, or set autoConnect: true.",
+			"  Fix: {hint|call connect() before it, or set autoConnect: true.}",
 		],
 	},
 	ERR_ALREADY_CONNECTED: {
@@ -210,8 +217,8 @@ export const ERRORS = {
 	ERR_STRICT_ORDER: {
 		type: "UsageError",
 		text: [
-			'Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started.',
-			"  Fix: use {alternative}() to accept it at any time, or move {method}() directly after the step that causes it.",
+			'Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started, and the step has strictOrder: true.',
+			"  Fix: {hint}",
 		],
 	},
 	ERR_STEP_TIMEOUT: {
@@ -253,7 +260,7 @@ export const ERRORS = {
 	ERR_VALIDATION: {
 		type: "ValidationError",
 		text: [
-			'{kind} failed: {direction} "{operation}" of {componentType} "{component}" does not match its schema.',
+			'{kind} failed: {direction} "{operation}" ({schemaOf}) of {componentType} "{component}" does not match its schema.',
 			"  {issues}",
 			"  Received: {actual}",
 		],
@@ -289,6 +296,7 @@ export const ERRORS = {
 		text: [
 			'Failed to encode "{operation}" with {codec} codec on {componentType} "{component}": {reason}',
 			"  Value: {actual}",
+			"  Fix: {hint}",
 		],
 	},
 	ERR_DECODE: {
@@ -387,6 +395,12 @@ export const WARNINGS = {
 			"  Fix: give both a matcher, or return different answers from one mock.",
 		],
 	},
+	WARN_OPEN_STREAM: {
+		text: [
+			'{componentType} "{component}": the body of the answer to "{operation}" is a stream that did not end in time, so nobody got the answer.',
+			"  Fix: close the stream. A body is sent when all of it has been read.",
+		],
+	},
 	WARN_NO_STEPS: {
 		text: ["{subject} has no {missing}, nothing was tested."],
 	},
@@ -401,10 +415,30 @@ export const WARNINGS = {
 			'{componentType} "{component}": "{operation}" has fields that {message} does not know: {fields}. They are not sent.',
 		],
 	},
+	WARN_KEPT_RECONNECTED: {
+		text: [
+			'{componentType} "{component}" keeps its connection, but it had ended ({reason}). A new connection was opened.',
+			"  What belonged to the old one is gone: login, subscriptions.",
+		],
+	},
 	WARN_REPORTER_FAILED: {
 		text: ['Reporter "{reporter}" failed in {method}(): {reason}. The result of the run is not affected.'],
 	},
 } as const;
 
-export type ErrorCode = keyof typeof ERRORS;
+/** Errors that have their text here */
+export type CatalogueCode = keyof typeof ERRORS;
+
+/** Errors that only @testurio/vitest throws. Their texts are in that package. */
+export type VitestErrorCode =
+	| "ERR_LATE_TEST"
+	| "ERR_TEST_OUTSIDE_SCENARIO"
+	| "ERR_SCENARIO_SUITE"
+	| "ERR_NESTED_DESCRIBE"
+	| "ERR_VITEST_VERSION"
+	| "ERR_KEPT_ISOLATED"
+	| "ERR_KEPT_PARALLEL"
+	| "ERR_KEPT_PROCESSES";
+
+export type ErrorCode = CatalogueCode | VitestErrorCode;
 export type WarningCode = keyof typeof WARNINGS;

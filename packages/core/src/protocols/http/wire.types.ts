@@ -30,6 +30,12 @@ export interface WireResponse {
 export type FullRequest = WireRequest & { body?: Uint8Array };
 export type FullResponse = WireResponse & { body?: Uint8Array };
 
+/** The bytes of a body of the user, or a promise when they have to be read first */
+export type BodyBytes = Uint8Array | Promise<Uint8Array>;
+/** Messages of the user, ready to be sent when their bytes are there */
+export type EncodedRequest = Omit<WireRequest, "body"> & { body?: BodyBytes };
+export type EncodedResponse = Omit<WireResponse, "body"> & { body?: BodyBytes };
+
 /**
  * Answers a request. null closes the connection without an answer.
  * The signal is aborted when the other side leaves before it has the whole answer.

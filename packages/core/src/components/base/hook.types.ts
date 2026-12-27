@@ -81,6 +81,9 @@ export interface Hook {
 	/** Position in the order of declaration, set by the index */
 	order?: number;
 
+	/** Aborted when its test case ends, or its scenario for a hook of init() */
+	end?: AbortSignal;
+
 	/** Messages that the hook got */
 	callCount?: number;
 

@@ -64,6 +64,8 @@ Two mocks for the same route in one test case do not share the work: the first a
 
 A matcher is a synchronous function that gets the message and returns whether the hook wants it. An error inside a matcher counts as "no match" and fails the test case with `ERR_MATCHER_THREW`.
 
+It is asked when the message arrives. That can be before the step begins, so compare with values that the test knows from the start. Compare with the answer of an earlier step in `.assert()` of a client or a `Subscriber`: these checks run with the step. A server checks [when the message arrives](#calls-in-any-order).
+
 ```typescript
 const feed = new AsyncClient('feed', {
   protocol: new WebSocketProtocol<OrderFeed>(),
@@ -85,26 +87,78 @@ const orders = testCase('two orders', (test) => {
 
 ## How Long a Step Waits
 
-| Step | Waits for | A message that arrived before the step began |
-|---|---|---|
-| `onResponse()` | the response, 5 s | is accepted |
-| `waitResponse()` | the response, 5 s | fails with `ERR_STRICT_ORDER` |
-| `waitRequest()` | a request, 5 s | fails with `ERR_STRICT_ORDER` |
-| `waitMessage()`, `waitEvent()`, `waitDisconnect()` | a message, 5 s | fails with `ERR_STRICT_ORDER`, with a `matcher` it is accepted |
-| `waitConnection()` | a connection, 5 s | fails with `ERR_STRICT_ORDER` |
-| `waitMessage()`, `waitMessageFrom()` of a `Subscriber` | a message, 5 s | is accepted |
-| `onRequest()`, `onMessage()`, `onEvent()`, `onDisconnect()` | nothing | is handled when it arrives |
+| Step | Waits for |
+|---|---|
+| `onResponse()`, `waitResponse()` | the response, 5 s |
+| `waitRequest()`, `waitMessage()`, `waitMessageFrom()`, `waitEvent()` | a message, 5 s |
+| `waitConnection()`, `waitDisconnect()` | a connection or its end, 5 s |
+| `onRequest()`, `onMessage()`, `onEvent()`, `onConnection()`, `onDisconnect()` | nothing |
 
 Change the limit with `.timeout(ms)`.
 
+### Calls in Any Order
+
+A wait step also accepts what arrived before it began, in the same test case. So the order of the steps does not matter when a system calls two others at the same time:
+
+<!-- snippet
+interface StockApi {
+  reserve: { request: { method: 'POST'; path: '/reserve' }; response: { code: 200 } };
+}
+interface PaymentApi {
+  pay: { request: { method: 'POST'; path: '/pay' }; response: { code: 200 } };
+}
+interface ShopApi {
+  order: { request: { method: 'POST'; path: '/orders' }; response: { code: 201 } };
+}
+const stock = new Server('stock', { protocol: new HttpProtocol<StockApi>(), listenAddress: { host: 'localhost', port: 4001 } });
+const payment = new Server('payment', { protocol: new HttpProtocol<PaymentApi>(), listenAddress: { host: 'localhost', port: 4002 } });
+const shop = new Client('shop', { protocol: new HttpProtocol<ShopApi>(), targetAddress: { host: 'localhost', port: 8080 } });
+-->
+
+```typescript
+const order = testCase('an order reserves and pays', (test) => {
+  test.use(shop).request('order', { method: 'POST', path: '/orders' });
+
+  // The shop sends both at once. Each may be the first
+  test.use(stock).waitRequest('reserve', { method: 'POST', path: '/reserve' }).mockResponse(() => ({ code: 200 }));
+  test.use(payment).waitRequest('pay', { method: 'POST', path: '/pay' }).mockResponse(() => ({ code: 200 }));
+
+  test.use(shop).onResponse('order').assert((res) => res.code === 201);
+});
+```
+
+- **What the system sees.** `waitRequest()` of a `Server`, and `waitMessage()` and `waitEvent()` of an `AsyncServer`, run their handlers when the message arrives. The system gets the real answer at once and does not wait for the step. A check that fails is reported when the step runs. All other wait steps keep the message and run their handlers with the step.
+- **Which message a step gets.** One message is for one wait step: the first one in the test case that accepts it and has none yet. Two steps for equal calls need two calls and get them in the order of their arrival. The same goes for connections and their ends. Only a [response](#responses) is for all steps of its request.
+- **What does not count.** Messages from before the test case or after it. A server cannot tell which test case caused a request: when a late one of an earlier test case may arrive, use a matcher. For test cases that run at the same time see [below](#test-cases-in-parallel).
+
+### Strict Order
+
+When the order is what you test, set `strictOrder: true`. Then the step fails with `ERR_STRICT_ORDER` if its message arrived before the step began:
+
+```typescript
+const paysLast = testCase('pays only after the reservation', (test) => {
+  test.use(shop).request('order', { method: 'POST', path: '/orders' });
+
+  test.use(stock).waitRequest('reserve', { method: 'POST', path: '/reserve' })
+    .delay(100)
+    .mockResponse(() => ({ code: 200 }));
+  test.use(payment).waitRequest('pay', { method: 'POST', path: '/pay', strictOrder: true })
+    .mockResponse(() => ({ code: 200 }));
+});
+```
+
+All wait steps have the option, `waitResponse()` in its second argument: `waitResponse('order', { strictOrder: true })`. The `on...` steps have no order and do not take it. After a request with [`retry()`](/guide/polling-and-retry) it always fails, because such a request ends only with its response.
+
+### Rules
+
 - A test case ends when its last step has ended. It then gives handlers that are still running up to 1 s, but it does not wait for messages that have not arrived. End with a `wait...` step when a message has to arrive.
-- A wait step stands after the step that causes its message. If it stands before it, the test case times out with `ERR_WAIT_TIMEOUT`, and the text names that step.
+- A wait step stands after the step that causes its message, also without `strictOrder`. If it stands before it, the test case times out with `ERR_WAIT_TIMEOUT`, and the text names that step.
 - The text of `ERR_WAIT_TIMEOUT` also lists what arrived instead and the hook that came nearest.
 - `timeout` of the [scenario](/guide/test-lifecycle#time-limits) limits the whole test case.
 
 ## Responses
 
-A `Client` knows to which request a response belongs. `onResponse('getUser')` takes the response of the oldest `request('getUser', ...)` before it that no other step has taken. Give both the same `traceId` as the last argument to choose the request yourself:
+A `Client` knows to which request a response belongs. `onResponse('getUser')` takes the response of the oldest `request('getUser', ...)` before it that no other step has taken. When all requests have a step, it takes the latest one: two `onResponse()` or `waitResponse()` steps after one request check the same response. Give both the same `traceId` as the last argument to choose the request yourself:
 
 ```typescript
 const twoUsers = testCase('two users', (test) => {

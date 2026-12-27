@@ -6,10 +6,11 @@ import { isUtf8 } from "node:buffer";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
-import { createError } from "../../errors/create-error";
-import { describeValue } from "../../errors/shorten";
 import { toError } from "../../utils";
-import type { WireBody } from "./wire.types";
+import { bytesOf, isWebBody } from "../../web-values";
+import { encodeError, findLost } from "./encode-error";
+import { encodeWebBody } from "./web-body";
+import type { BodyBytes, WireBody } from "./wire.types";
 
 const JSON_TYPE = "application/json";
 const BYTES_TYPE = "application/octet-stream";
@@ -90,20 +91,23 @@ export function parseBody(bytes: Uint8Array | undefined, { contentType, contentE
 }
 
 export interface EncodedBody {
-	bytes?: Uint8Array;
+	bytes?: BodyBytes;
 	/** The type of the bytes when the user gave none */
 	contentType?: string;
 }
 
 /**
  * The bytes of a body of the user. undefined is no body, null is JSON null. A string is sent as it is
- * when its type is not JSON; without a type it is JSON as well.
+ * when its type is not JSON; without a type it is JSON as well. Typed arrays and a DataView are bytes.
  */
 export function encodeBody(body: unknown, contentType?: string): EncodedBody {
 	if (body === undefined) return {};
-	if (body instanceof Uint8Array) return { bytes: body, contentType: contentType ?? BYTES_TYPE };
-	if (typeof body === "string" && contentType !== undefined && kindOf(contentType) !== "json") {
-		return { bytes: Buffer.from(body), contentType };
+	if (ArrayBuffer.isView(body)) return { bytes: bytesOf(body), contentType: contentType ?? BYTES_TYPE };
+	if (typeof body === "string") {
+		if (contentType !== undefined && kindOf(contentType) !== "json") return { bytes: Buffer.from(body), contentType };
+	} else if (isWebBody(body)) {
+		const { bytes, contentType: own = BYTES_TYPE } = encodeWebBody(body);
+		return { bytes, contentType: contentType ?? own };
 	}
 	const json = toJson(body);
 	return json === undefined ? {} : { bytes: Buffer.from(json), contentType: contentType ?? JSON_TYPE };
@@ -111,10 +115,13 @@ export function encodeBody(body: unknown, contentType?: string): EncodedBody {
 
 /** undefined for functions and symbols, they have no JSON */
 function toJson(body: unknown): string | undefined {
+	let json: string | undefined;
 	try {
-		return JSON.stringify(body);
+		json = JSON.stringify(body);
 	} catch (cause) {
-		const reason = toError(cause).message.split("\n", 1)[0];
-		throw createError("ERR_ENCODE", { codec: "json", reason, actual: describeValue(body) }, { cause });
+		throw encodeError(body, { reason: toError(cause).message.split("\n", 1)[0] }, cause);
 	}
+	const lost = json?.includes("{}") && typeof body !== "string" ? findLost(body) : undefined;
+	if (lost) throw encodeError(body, lost);
+	return json;
 }

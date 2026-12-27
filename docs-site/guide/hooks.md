@@ -5,8 +5,10 @@ Hooks intercept, check, change and answer the messages that flow through compone
 <!-- snippet
 import { AsyncClient, AsyncServer, Client, HttpProtocol, Server, Subscriber, testCase } from 'testurio';
 import type { AsyncClientStepBuilder, AsyncServerStepBuilder, SubscriberStepBuilder, SyncClientStepBuilder, SyncServerStepBuilder } from 'testurio';
+import { GrpcUnaryProtocol } from '@testurio/protocol-grpc';
 import { WebSocketProtocol } from '@testurio/protocol-ws';
 
+declare const grpcMock: SyncServerStepBuilder<GrpcUnaryProtocol>;
 declare const api: SyncClientStepBuilder<HttpProtocol<UserApi>>;
 declare const mock: SyncServerStepBuilder<HttpProtocol<UserApi>>;
 declare const proxy: SyncServerStepBuilder<HttpProtocol<UserApi>>;
@@ -49,7 +51,7 @@ So a mock is always in place before the request is sent, wherever it stands in t
 | Pattern | Methods | Blocking | Use Case |
 |---------|---------|----------|----------|
 | `onX` | `onRequest`, `onResponse`, `onMessage`, `onEvent` | No, except `onResponse` | Handle a message whenever it arrives |
-| `waitX` | `waitRequest`, `waitResponse`, `waitMessage`, `waitEvent` | Yes | Go on only after the message has arrived |
+| `waitX` | `waitRequest`, `waitResponse`, `waitMessage`, `waitEvent` | Yes | Go on only after the message has arrived, before the step or during it |
 
 ```typescript
 // Runs for every request of this route
@@ -62,7 +64,7 @@ mock.waitRequest('getUser', { method: 'GET', path: '/users/{id}' })
   .assert((req) => req.params.id === '1');
 ```
 
-Which hook gets a message when several match, and when a wait step fails, is described in [Matching and Waiting](/guide/matching-and-waiting).
+Which hook gets a message when several match, and how to [test the order](/guide/matching-and-waiting#strict-order) of messages, is described in [Matching and Waiting](/guide/matching-and-waiting).
 
 ## Routes of HTTP Hooks
 
@@ -161,6 +163,14 @@ Give no answer. An HTTP server closes the connection, a proxy does not forward t
 
 ```typescript
 proxy.onRequest('deleteUser', { method: 'DELETE', path: '/users/{id}' }).drop();
+```
+
+A gRPC client gets the status `CANCELLED`. A lost connection has the status `UNAVAILABLE`, which many clients answer with a retry. Send it yourself to test that:
+
+```typescript
+import { status } from '@grpc/grpc-js';
+
+grpcMock.onRequest('GetUser').mockResponse(() => ({ code: status.UNAVAILABLE }));
 ```
 
 ### `.proxy(fn?)`
@@ -263,4 +273,4 @@ const recovers = testCase('recovers after one failure', (test) => {
 });
 ```
 
-A second mock for the same route would never be asked: the first one answers every call, and the test case gets the warning `WARN_UNREACHABLE_MOCK`. The counter keeps its value between runs of the test case; reset it in the test when a test case runs more than once.
+A second mock for the same route would never be asked: the first one answers every call, and the result has the warning `WARN_UNREACHABLE_MOCK`. The counter keeps its value between runs of the test case; reset it in the test when a test case runs more than once.

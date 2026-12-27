@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "baseUrl": ".",
+    "rootDir": "..",
     "types": ["node"],
     "paths": {
       "testurio/internal": ["../core/src/internal.ts"],

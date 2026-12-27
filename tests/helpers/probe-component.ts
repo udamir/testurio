@@ -2,6 +2,7 @@
  * A component without a protocol that writes down what the scenario does with it.
  */
 
+import type { Lifetime } from "testurio";
 import {
 	BaseComponent,
 	BaseStepBuilder,
@@ -20,8 +21,11 @@ export interface ProbeOptions {
 	/** Gets `<name> started`, `<name> stopped`, and the names of the actions */
 	log?: string[];
 	role?: ComponentRole;
+	lifetime?: Lifetime;
 	onStart?: () => unknown;
 	onStop?: () => unknown;
+	/** Called when a further scenario takes a kept one */
+	onResume?: () => unknown;
 	/** Called when a hook is registered */
 	onHook?: () => unknown;
 	resources?: object[];
@@ -47,6 +51,7 @@ export class ProbeSteps extends BaseStepBuilder {
 
 export class Probe extends BaseComponent<ProbeSteps> {
 	override readonly role?: ComponentRole;
+	override readonly lifetime?: Lifetime;
 	readonly log: string[];
 
 	constructor(
@@ -55,6 +60,7 @@ export class Probe extends BaseComponent<ProbeSteps> {
 	) {
 		super(name);
 		this.role = options.role ?? "server";
+		this.lifetime = options.lifetime;
 		this.log = options.log ?? [];
 	}
 
@@ -109,6 +115,10 @@ export class Probe extends BaseComponent<ProbeSteps> {
 	protected async doStart(): Promise<void> {
 		await this.options.onStart?.();
 		this.log.push(`${this.name} started`);
+	}
+
+	async resume(): Promise<void> {
+		await this.options.onResume?.();
 	}
 
 	protected async doStop(): Promise<void> {

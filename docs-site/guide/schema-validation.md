@@ -54,7 +54,7 @@ const wsClient = new AsyncClient('ws', {
 
 ## Automatic Validation
 
-With a schema every message is checked where it is sent and where it arrives. A message that does not fit fails the test case with `ERR_VALIDATION`. The check does not change the message: it is sent and handled as it is, without defaults or conversions of the schema.
+With a schema every message is checked where it is sent and where it arrives. A message that does not fit fails the test case with `ERR_VALIDATION`. The check does not change the message: it is sent and handled as it is, without defaults or conversions of the schema. The types are those of the result of the schema, so they are wrong for a field with `default()` or `z.coerce`: avoid both here.
 
 | Component | Checks | Switch |
 |---|---|---|
@@ -142,6 +142,18 @@ const kafka = new KafkaAdapter({ brokers: ['localhost:9092'] });
 const publisher = new Publisher('pub', { adapter: kafka, schema: orderSchema });
 const subscriber = new Subscriber('sub', { adapter: kafka, schema: orderSchema });
 ```
+
+For tombstones of Kafka the schema has to accept `null`: `z.object({ orderId: z.string() }).nullable()`.
+
+### Patterns
+
+A schema can also belong to a [pattern](/guide/components#patterns), for example `'orders.*'`. For a received message:
+
+1. The schema of its real topic decides, also when the message came for a pattern.
+2. Without one the schemas of the subscribed patterns that fit are used. The message is valid when one of them accepts it.
+3. Without any schema there is no check. The same holds for a fanout or headers exchange of RabbitMQ when the routing key has no schema.
+
+`.validate()` without an argument also starts with the schema of the real topic. Without one it takes the schema of its own hook.
 
 ## Typing Modes
 

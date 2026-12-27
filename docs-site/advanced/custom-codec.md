@@ -50,6 +50,17 @@ An error that a codec throws fails the test case with `ERR_ENCODE` or `ERR_DECOD
 
 One codec object may be used by several components at the same time, so it should keep no state.
 
+`encode()` takes and `decode()` returns `unknown`, because the bytes may come from another program. When you call a codec yourself, check the result, for example with a schema:
+
+```typescript
+import { z } from 'zod';
+
+const orderSchema = z.object({ orderId: z.string() });
+
+const wire = await msgpackCodec.encode({ orderId: 'ORD-1' });
+const order = orderSchema.parse(await msgpackCodec.decode(wire));
+```
+
 ## Using a Codec
 
 ```typescript
@@ -67,7 +78,8 @@ const subscriber = new Subscriber('sub', { adapter: kafka, codec: msgpackCodec }
 ```
 
 - For WebSocket and TCP the data are the whole message: `{ type, payload, traceId? }`. What `decode()` returns must have a `type` that is a string, otherwise the test case fails with `ERR_MESSAGE_ENVELOPE`.
-- For Kafka and RabbitMQ the data are the payload. Redis has no headers and keys, so there the data are `{ payload, key?, headers?, timestamp }`.
+- For message queues the data are the payload. With `envelope: true` of [Redis](/api/adapter-redis#keys-and-headers) they are `{ payload, key?, headers?, timestamp }`.
+- The payload `null` on Kafka is a tombstone. It is sent and received without the codec.
 - A codec for TCP does not write the length of a message itself.
 
 ## A Protocol with Another Message Form
@@ -87,10 +99,10 @@ const lineCodec: Codec<string> = {
     const { type, payload } = data as Envelope;
     return `${type} ${payload.value}`;
   },
-  decode: <D>(wire: string | Uint8Array) => {
+  decode: (wire) => {
     const text = typeof wire === 'string' ? wire : Buffer.from(wire).toString();
     const [type, ...rest] = text.split(' ');
-    return { type, payload: { value: rest.join(' ') } } as D;
+    return { type, payload: { value: rest.join(' ') } };
   },
 };
 
@@ -99,7 +111,7 @@ const lines = new TcpProtocol({ codec: lineCodec, delimiter: '\r\n' });
 
 ## Codecs That Depend on the Topic
 
-Message queues pass the topic as `key`: the topic of Kafka, the routing key of RabbitMQ, the channel of Redis. It is always the real topic of the message, never a pattern. A codec can choose a format with it. WebSocket and TCP pass no key.
+Message queues pass the topic as `key`: the topic of Kafka, the routing key of RabbitMQ, the channel of Redis. It is always the real topic of the message, never a pattern. The routing key can be empty on a fanout or headers exchange. A codec can choose a format with it. WebSocket and TCP pass no key.
 
 For Protocol Buffers use [`ProtobufCodec`](/advanced/protobuf-codec), which chooses the message type by the topic.
 

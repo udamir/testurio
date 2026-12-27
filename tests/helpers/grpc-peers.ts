@@ -17,6 +17,7 @@ import {
 	type AsyncServerOptions,
 	Client,
 	type ClientOptions,
+	type KeptAsyncClientOptions,
 	Server,
 	type ServerOptions,
 } from "testurio";
@@ -86,13 +87,17 @@ export function streamServer(
 	});
 }
 
+type KeptStreamOptions = Omit<KeptAsyncClientOptions<GrpcStreamProtocol>, "protocol" | "targetAddress">;
+
 export function streamClient(
 	name: string,
 	target: Listener,
 	{
 		protocol,
 		...options
-	}: Partial<Omit<AsyncClientOptions<GrpcStreamProtocol>, "protocol">> & { protocol?: GrpcStreamProtocolOptions } = {}
+	}: (Omit<Partial<AsyncClientOptions<GrpcStreamProtocol>>, "protocol"> | KeptStreamOptions) & {
+		protocol?: GrpcStreamProtocolOptions;
+	} = {}
 ): AsyncClient<GrpcStreamProtocol> {
 	return new AsyncClient(name, {
 		targetAddress: addressOf(target),
@@ -118,13 +123,19 @@ export interface PlainServer {
 	/** Number of calls of all methods */
 	calls: () => number;
 	stop: () => void;
+	/** Takes no new connection or call; the open calls go on */
+	drain: () => void;
 }
 
 /** A server that is no testurio component */
 export async function startPlainServer(
 	protoPath: string,
 	serviceName: string,
-	handlers: Record<string, grpc.UntypedHandleCall>
+	handlers: Record<string, grpc.UntypedHandleCall>,
+	{
+		port: wanted = 0,
+		credentials = grpc.ServerCredentials.createInsecure(),
+	}: { port?: number; credentials?: grpc.ServerCredentials } = {}
 ): Promise<PlainServer> {
 	const server = new grpc.Server();
 	let calls = 0;
@@ -137,12 +148,17 @@ export async function startPlainServer(
 	});
 	server.addService(await serviceOf(protoPath, serviceName), Object.fromEntries(counted));
 	const port = await new Promise<number>((resolve, reject) => {
-		server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (error, bound) => {
+		server.bindAsync(`127.0.0.1:${wanted}`, credentials, (error, bound) => {
 			if (error) reject(error);
 			else resolve(bound);
 		});
 	});
-	return { address: { host: "127.0.0.1", port }, calls: () => calls, stop: () => server.forceShutdown() };
+	return {
+		address: { host: "127.0.0.1", port },
+		calls: () => calls,
+		stop: () => server.forceShutdown(),
+		drain: () => server.tryShutdown(() => {}),
+	};
 }
 
 export interface PlainAnswer {

@@ -4,7 +4,7 @@
 
 import { RabbitMQAdapter, type RabbitMQAdapterConfig } from "@testurio/adapter-rabbitmq";
 import amqplib, { type ChannelModel } from "amqplib";
-import { Publisher, type QueueMessage, Subscriber, scenario, testCase } from "testurio";
+import { JsonCodec, Publisher, type QueueMessage, Subscriber, scenario, testCase } from "testurio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { RabbitMQConnection } from "../../packages/adapter-rabbitmq/src/rabbitmq.connection";
@@ -25,7 +25,10 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 	});
 	afterAll(() => broker.close());
 
-	function createPair(config: Partial<RabbitMQAdapterConfig> = {}, options: { schema?: object } = {}) {
+	function createPair(
+		config: Partial<RabbitMQAdapterConfig> = {},
+		options: { schema?: Record<string, z.ZodType> } = {}
+	) {
 		const adapter = new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl, ...config });
 		return [new Publisher("pub", { adapter, ...options }), new Subscriber("sub", { adapter, ...options })] as const;
 	}
@@ -103,6 +106,18 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 			expect(result.warnings).toEqual([]);
 			expect(seen).toMatchObject([{ topic, payload: { id: 1 }, metadata: { exchange: "", routingKey: topic } }]);
 			expect(await messagesIn(topic)).toBeUndefined();
+		});
+
+		it("the queue is durable, because RabbitMQ 4.4 refuses one that is neither durable nor exclusive", async () => {
+			const topic = uniq("orders");
+			const adapter = new RabbitMQAdapter({ url: getRabbitMQConfig().amqpUrl });
+			const subscriber = await adapter.createSubscriber(new JsonCodec());
+			await subscriber.subscribe(topic);
+			const channel = await broker.createChannel();
+			// The broker refuses other options than those of the queue
+			await channel.assertQueue(topic, { durable: true, autoDelete: true });
+			await channel.close();
+			await adapter.dispose();
 		});
 
 		it("T-MQ-20: an existing queue is used and stays", async () => {
@@ -246,7 +261,9 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 	it("T-MQ-12: with autoAck: false each message is settled after its handler", async () => {
 		const queue = uniq("ack");
 		const channel = await broker.createChannel();
-		await channel.assertQueue(queue, { durable: true });
+		const dead = uniq("dead");
+		await channel.assertQueue(dead, { durable: true });
+		await channel.assertQueue(queue, { durable: true, deadLetterExchange: "", deadLetterRoutingKey: dead });
 		const [publisher, subscriber] = createPair({ autoAck: false, prefetch: 1 });
 		const seen: unknown[] = [];
 		const result = await scenario({ name: "s", components: [publisher, subscriber] }).run(
@@ -271,7 +288,11 @@ describe.skipIf(!isRabbitMQAvailable())("RabbitMQ", () => {
 		expect(errorOf(result)).toContain("handler failed");
 		expect(seen).toEqual([1, 2, 3]);
 		expect(await messagesIn(queue)).toBe(0);
+		const refused = await channel.get(dead, { noAck: true });
+		expect(Object(refused).content?.toString()).toBe('{"n":2}');
+		expect(await messagesIn(dead)).toBe(0);
 		await channel.deleteQueue(queue);
+		await channel.deleteQueue(dead);
 		await channel.close();
 	});
 

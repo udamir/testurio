@@ -1,6 +1,6 @@
 {
   "name": "@testurio/cli",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "CLI for Testurio - Generate type-safe schemas from OpenAPI and gRPC specs",
   "keywords": [
     "testurio",
@@ -57,20 +57,32 @@
     "commander": "^14.0.3",
     "cosmiconfig": "^9.0.0",
     "orval": "8.55.0",
+    "package-manager-detector": "^1.10.0",
     "picocolors": "^1.1.0",
     "protobufjs": "^8.8.1",
     "yaml": "^2.6.0",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "testurio": "workspace:^"
+    "@testurio/vitest": "workspace:^",
+    "testurio": "workspace:^",
+    "vitest": "^5.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@testurio/vitest": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.7",
+    "@testurio/vitest": "workspace:*",
     "@types/node": "^24.19.5",
     "testurio": "workspace:*",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.0"
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
   }
 }

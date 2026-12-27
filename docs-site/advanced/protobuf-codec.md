@@ -82,9 +82,22 @@ Imports are searched next to the file, then in `includePaths`. Files of `google/
 
 A wrong binding, an unknown type or a file that cannot be read throws `ERR_CODEC_BINDING` in the constructor.
 
-## Redis
+## RabbitMQ and Redis
 
-Redis has no headers, so a message on a channel is `{ payload, key?, headers?, timestamp }`. The type of a binding is therefore one for this envelope:
+The topic is the routing key of RabbitMQ and the channel of Redis.
+
+On a fanout or headers exchange many programs leave the routing key empty. Bind one type to every topic then:
+
+```typescript
+const fanoutCodec = new ProtobufCodec({
+  proto: './events.proto',
+  bindings: [{ match: () => true, type: 'pkg.OrderEvent' }],
+});
+```
+
+A dead letter has the routing key that the broker used last, in most cases the name of the queue. It needs a binding of its own.
+
+With `envelope: true` of [Redis](/api/adapter-redis#keys-and-headers) the type of a binding has to describe the whole envelope:
 
 ```protobuf
 message RedisEnvelope {

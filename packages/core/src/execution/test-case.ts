@@ -5,6 +5,7 @@
  * Supports metadata for integration with test reporters (e.g., Allure).
  */
 
+import { captureSourceFrame, type SourceFrame } from "../components/base/expect/source-frame";
 import type { Step } from "../components/base/step.types";
 import { generateId } from "../utils";
 import {
@@ -31,6 +32,9 @@ export interface DeclarationError {
  */
 export class TestCase {
 	readonly name: string;
+
+	/** Where it was made. @internal */
+	readonly place?: SourceFrame = captureSourceFrame();
 
 	private currentId = generateId("tc_");
 	private readonly testBuilder: StepDeclaration;
@@ -230,6 +234,11 @@ export class TestCase {
 	private checkText(method: string, value: unknown, argument = "value"): void {
 		checkText(method, this.owner, argument, value);
 	}
+}
+
+/** Where `testCase()` was called; undefined when the stack does not tell */
+export function placeOf(testCase: TestCase): SourceFrame | undefined {
+	return testCase.place;
 }
 
 /**

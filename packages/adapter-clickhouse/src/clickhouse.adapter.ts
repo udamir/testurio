@@ -21,6 +21,7 @@ import {
 	checkText,
 	connectionError,
 	createError,
+	patience,
 	withLimit,
 } from "testurio/internal";
 import type { ClickHouseAdapterConfig } from "./clickhouse.types.js";
@@ -215,7 +216,7 @@ function notConnected(method: string): Error {
 /** ping() of the client checks neither the database nor, in its default form, the user */
 async function verify(client: ClickHouseClient, limit: number): Promise<void> {
 	const work = client.query({ query: "SELECT 1" }).then((result) => result.text());
-	await withLimit(work, limit, () => new Error(`no answer within ${limit} ms`));
+	await withLimit(work, patience(limit), () => new Error(`no answer within ${limit} ms`));
 }
 
 /**

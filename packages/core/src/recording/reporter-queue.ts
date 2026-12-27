@@ -12,7 +12,7 @@ import type { TestReporter } from "./reporter";
 /** Longest time for one event of a reporter (ms) */
 const REPORTER_LIMIT = 10_000;
 
-type ReporterMethod = Exclude<keyof TestReporter, "name">;
+type ReporterMethod = Exclude<keyof TestReporter, "name" | "needsPayloads">;
 type EventArguments<M extends ReporterMethod> = Parameters<NonNullable<TestReporter[M]>>;
 
 interface Channel {
@@ -21,8 +21,10 @@ interface Channel {
 	last: Promise<void>;
 	/** Events that are not handled yet */
 	open: number;
-	/** An event took too long: the run does not wait for the next ones */
+	/** An event took too long: the run waits only for onComplete, in which reporters write their files */
 	isSlow: boolean;
+	/** onComplete took too long as well: the run waits for nothing more */
+	isStuck: boolean;
 	failed: Set<ReporterMethod>;
 }
 
@@ -44,6 +46,7 @@ export class ReporterQueue {
 			last: Promise.resolve(),
 			open: 0,
 			isSlow: false,
+			isStuck: false,
 			failed: new Set(),
 		}));
 	}
@@ -70,12 +73,13 @@ export class ReporterQueue {
 			const answer = this.inContext(place, () => Reflect.apply(reporter[method] ?? ignore, reporter, args));
 			if (!isThenable(answer)) return;
 			const work = Promise.resolve(answer);
-			if (channel.isSlow && method !== "onComplete") {
+			if (channel.isStuck || (channel.isSlow && method !== "onComplete")) {
 				work.catch((error) => this.warn(channel, method, error));
 				return;
 			}
 			await withLimit(work, this.limit, () => {
 				channel.isSlow = true;
+				channel.isStuck = method === "onComplete";
 				return new Error(`no answer within ${this.limit} ms`);
 			});
 		} catch (error) {

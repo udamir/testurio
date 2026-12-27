@@ -111,6 +111,7 @@ A `RetryTimeoutError` has the fields `attempts`, `elapsedMs`, `lastResult` and `
 
 - `onResponse()` and `waitResponse()` get the response of the last attempt only. `assert()` of `exec()` runs once, with the last result.
 - A request that is given as a function is built again for each attempt.
+- A body that is a `ReadableStream` is read once, and each attempt sends the same bytes.
 
 ## A Mock That Becomes Ready
 

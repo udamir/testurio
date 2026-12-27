@@ -5,9 +5,11 @@
  * on the connection.
  */
 
+import { untilAborted } from "../../components/base/base.utils";
 import { checkTls } from "../../errors/checks";
 import { createError } from "../../errors/create-error";
-import { TesturioError } from "../../errors/testurio-error";
+import { CodecError, TesturioError } from "../../errors/testurio-error";
+import { patience } from "../../execution/time-limit";
 import { toError } from "../../utils";
 import type {
 	Address,
@@ -37,7 +39,18 @@ import {
 } from "./proxy";
 import { requestError } from "./request-error";
 import { normalPath, requestType } from "./routes";
-import type { FullRequest, FullResponse, WireClient, WireRequest, WireResponse, WireServer } from "./wire.types";
+import { stopOf } from "./web-body";
+import type {
+	BodyBytes,
+	EncodedRequest,
+	EncodedResponse,
+	FullRequest,
+	FullResponse,
+	WireClient,
+	WireRequest,
+	WireResponse,
+	WireServer,
+} from "./wire.types";
 
 type RequestHandler = (
 	messageType: string,
@@ -64,6 +77,10 @@ function completeResponse(response: FullResponse, method: string): WireResponse 
 		headers: hasLength ? headers : [...headers, ["Content-Length", String(body?.length ?? 0)]],
 		body: isHead ? undefined : body,
 	};
+}
+
+async function complete(response: EncodedResponse): Promise<FullResponse> {
+	return { ...response, body: await response.body };
 }
 
 /**
@@ -121,15 +138,17 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 			if (outcome.kind === "drop") return null;
 			if (outcome.kind === "answer") {
 				const { response, received = response } = outcome;
-				return responseToReturn(received, response) ?? encodeResponse(response);
+				return await complete(responseToReturn(received, response) ?? encodeResponse(response));
 			}
-			if (isReadable) return encodeResponse({ code: 404, body: { error: "Not Found" } });
-			return encodeResponse({ code: 400, body: { error: "Bad Request: the path has a broken encoding" } });
+			if (isReadable) return await complete(encodeResponse({ code: 404, body: { error: "Not Found" } }));
+			const error = "Bad Request: the path has a broken encoding";
+			return await complete(encodeResponse({ code: 400, body: { error } }));
 		} catch (error) {
 			// The component has recorded the error for its test case
 			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
 			const code = isUpstream ? error.details.status : 500;
-			return typeof code === "number" ? encodeResponse({ code, body: { error: toError(error).message } }) : null;
+			if (typeof code !== "number") return null;
+			return complete(encodeResponse({ code, body: { error: toError(error).message } }));
 		}
 	}
 
@@ -201,7 +220,7 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 		}
 	}
 
-	private encode(operation: string, request: HttpRequestOptions): FullRequest {
+	private encode(operation: string, request: HttpRequestOptions): EncodedRequest {
 		try {
 			if (!request?.method || !request.path) throw new Error("method and path are needed");
 			const { method, headers, body } = request;
@@ -216,7 +235,7 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 
 	private async exchange(
 		operation: string,
-		request: FullRequest,
+		request: EncodedRequest,
 		options: { controller: AbortController; signal?: AbortSignal; limit: number; isUpstream: boolean }
 	): Promise<HttpResponse> {
 		const { controller, signal, limit, isUpstream } = options;
@@ -224,14 +243,17 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 		signal?.addEventListener("abort", abort);
 		if (signal?.aborted) abort();
 		if (this.isClosed) controller.abort(STOPPED);
-		const timer = limit > 0 ? setTimeout(() => controller.abort(TIMED_OUT), limit) : undefined;
+		const timer = patience(limit) ? setTimeout(() => controller.abort(TIMED_OUT), limit) : undefined;
 		let hasHeaders = false;
 		try {
-			const response = await this.client.send(request, controller.signal);
+			const body = await untilEnded(request.body, controller.signal);
+			const response = await this.client.send({ ...request, body }, controller.signal);
 			hasHeaders = true;
 			return await receive({ ...response, body: await readBody(response.body) }, isUpstream);
 		} catch (error) {
 			const { aborted, reason } = controller.signal;
+			// Its body could not be read, so nothing was sent
+			if (!aborted && error instanceof CodecError) throw error;
 			const cause = aborted ? reason : error;
 			const timeout = cause === TIMED_OUT ? limit : undefined;
 			throw requestError({ operation, address: this.address, cause, timeout, hasHeaders, isUpstream });
@@ -248,6 +270,17 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 		await Promise.allSettled(running.map(([, response]) => response));
 		this.client.close();
 	}
+}
+
+/** The bytes of a body, unless the request ends before they are read */
+async function untilEnded(body: BodyBytes | undefined, signal: AbortSignal): Promise<Uint8Array | undefined> {
+	if (!(body instanceof Promise)) return body;
+	const outcome = await untilAborted(body, signal);
+	if (!outcome) {
+		stopOf(body)?.();
+		throw signal.reason;
+	}
+	return outcome.value;
 }
 
 /** Only a proxy looks into compressed bodies, because its hooks read what is only passing through */

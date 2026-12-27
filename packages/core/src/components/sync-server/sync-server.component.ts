@@ -6,13 +6,14 @@
  * - Proxy: With targetAddress - forwards to target, can intercept/transform
  *
  * Request handling modes:
- * - onRequest (non-strict): Works regardless of timing
- * - waitRequest (strict): Error if request arrives before step starts
+ * - onRequest: Works regardless of timing
+ * - waitRequest: Needs one request, which may have arrived before the step starts
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { checkTls, required } from "../../errors/checks";
 import { createError, type TestWarning } from "../../errors/create-error";
-import { TesturioError } from "../../errors/testurio-error";
+import { CodecError, TesturioError } from "../../errors/testurio-error";
 import type {
 	Address,
 	InvalidPart,
@@ -26,19 +27,21 @@ import type {
 	TlsConfig,
 } from "../../protocols/base";
 import { toRequestResult } from "../../protocols/base";
+import { answerWork } from "../../protocols/base/answer-work";
 import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
-import type { ComponentAddresses, ComponentRole, ITestCaseContext } from "../base/base.types";
-import { stampMetadata } from "../base/base.utils";
+import type { ComponentAddresses, ComponentRole, ITestCaseContext, Lifetime } from "../base/base.types";
+import { stampMetadata, untilAborted } from "../base/base.utils";
 import {
 	addressCheck,
 	addressOrFunctionCheck,
 	checkComponentOptions,
 	checkedLater,
+	checkLifetime,
 	protocolCheck,
 	switchesCheck,
 } from "../base/component-options";
-import { findProxyLoop } from "../base/component-roles";
+import { findProxyLoop, isKept } from "../base/component-roles";
 import type { Dispatch, HookDecision, StepContext } from "../base/dispatch.types";
 import { CHANGES } from "../base/handler-types";
 import type { Hook } from "../base/hook.types";
@@ -62,11 +65,22 @@ export interface ServerOptions<P extends ISyncProtocol = ISyncProtocol> {
 	targetTls?: TlsConfig;
 	/** Control auto-validation behavior */
 	validation?: SyncValidationOptions;
+	/** How long it runs: `"scenario"` (default), `"file"` or `"run"`. See the guide "Keep Components Running" */
+	lifetime?: Lifetime;
 }
 
 /** What the handlers of a hook need besides the message */
 interface HandlerContext {
 	signal?: AbortSignal;
+}
+
+/** A request on its way through a proxy */
+interface Passing<T> {
+	dispatch: Dispatch;
+	result: HookDecision<T>;
+	context: RequestContext;
+	/** When it arrived */
+	era: number;
 }
 
 export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComponent<P, SyncServerStepBuilder<P>> {
@@ -80,14 +94,15 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private readonly _validation?: SyncValidationOptions;
 	private _serverAdapter?: ISyncServerAdapter;
 	private _clientAdapter?: ISyncClientAdapter;
+	/** Requests that a proxy has sent on */
+	private readonly forwarded = new Set<Promise<unknown>>();
+	/** Clients for earlier addresses of the backend, until their last request has ended */
+	private readonly retired = new Set<ISyncClientAdapter>();
 	private readonly findings: RequestFindings;
-	/** When the request of a wait step had been handled */
-	private readonly handledAt = new WeakMap<Hook, number>();
 	private requestsInWork = 0;
-	/** Aborted at the end of the test case, so that no delay() outlives it */
-	private readonly ends = new Map<string | undefined, AbortController>();
 
 	readonly role: ComponentRole;
+	readonly lifetime: Lifetime;
 	protected override readonly exclusiveHooks = true;
 
 	constructor(name: string, options: ServerOptions<P>) {
@@ -98,8 +113,10 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			tls: checkedLater,
 			targetTls: checkedLater,
 			validation: switchesCheck("validateRequests", "validateResponses"),
+			lifetime: checkLifetime,
 		});
 		super(name, options.protocol);
+		this.lifetime = options.lifetime ?? "scenario";
 		const { listenAddress, targetAddress, tls, targetTls } = options;
 		this.role = targetAddress ? "proxy" : "server";
 		this._listenAddress = listenAddress;
@@ -148,7 +165,6 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// =========================================================================
 
 	async registerHook(step: Step): Promise<Hook> {
-		if (!this.ends.has(step.testCaseId)) this.ends.set(step.testCaseId, new AbortController());
 		const hook = await super.registerHook(step, step.type === "waitRequest");
 		hook.callCount = 0;
 		return hook;
@@ -160,11 +176,6 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 	clearHooks(testCaseId?: string): void | Promise<void> {
 		this.findings.clear(testCaseId);
-		for (const [id, end] of this.ends) {
-			if (testCaseId !== undefined && id !== testCaseId) continue;
-			end.abort();
-			this.ends.delete(id);
-		}
 		return super.clearHooks(testCaseId);
 	}
 
@@ -198,30 +209,14 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	}
 
 	private async executeWaitRequest(step: Step, context?: StepContext): Promise<void> {
-		const { messageType, timeout = 5000 } = step.params as { messageType: string; timeout?: number };
+		const { timeout = 5000 } = step.params as { timeout?: number };
 		const hook = this.hookOf(step);
-
-		if (hook.resolved) {
-			throw createError("ERR_STRICT_ORDER", {
-				...this.place(),
-				awaited: `request "${messageType}"`,
-				elapsed: Math.round(performance.now() - (this.handledAt.get(hook) ?? performance.now())),
-				method: "waitRequest",
-				alternative: "onRequest",
-			});
-		}
-
 		try {
-			// The handlers have run when this resolves
+			// The handlers ran when the request arrived, also before this step
 			await this.awaitHook(hook, timeout, context);
 		} finally {
 			if (!hook.persistent) this.removeHook(hook.id);
 		}
-	}
-
-	protected override resolveHook(hook: Hook, value: unknown): void {
-		if (hook.pending) this.handledAt.set(hook, performance.now());
-		super.resolveHook(hook, value);
 	}
 
 	// =========================================================================
@@ -246,6 +241,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		request: P["$request"],
 		context: RequestContext
 	): Promise<RequestOutcome<P["$response"]>> {
+		const { era } = this;
 		const dispatch = this.dispatchMessage(requestMessage(type, request));
 		for (const { step } of dispatch.hooks) stampMetadata(step, { request });
 		this.validateRequest(type, request, dispatch);
@@ -258,7 +254,8 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			case "drop":
 				return { kind: "drop" };
 			default:
-				if (this.isProxy) return this.passOn(type, request, { dispatch, result, context });
+				if (this.isProxy) return this.passOn(type, request, { dispatch, result, context, era });
+				if (era !== this.era) return { kind: "unhandled" };
 				this.findings.noteUnexpected(type, {
 					unhandled: context.unhandled,
 					testCaseIds: ownersOf(dispatch) ?? this.runningTestCases,
@@ -280,9 +277,9 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private async runChains<T>(dispatch: Dispatch, message: T, { signal }: HandlerContext): Promise<HookDecision<T>> {
 		const { deciding, wait } = dispatch;
 		try {
-			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true });
+			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true, cut: this.isProxy });
 		} catch (error) {
-			// The step of a wait reports its own error
+			// That of a wait is known
 			if (deciding !== wait) this.trackUnhandledError(toError(error), deciding?.testCaseId);
 			throw error;
 		}
@@ -292,7 +289,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private async passOn(
 		type: string,
 		request: P["$request"],
-		{ dispatch, result, context }: { dispatch: Dispatch; result: HookDecision<P["$request"]>; context: RequestContext }
+		{ dispatch, result, context, era }: Passing<P["$request"]>
 	): Promise<RequestOutcome<P["$response"]>> {
 		const { deciding, hooks } = dispatch;
 		const owner = deciding ?? hooks[0];
@@ -308,7 +305,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			// Nobody waits for the answer any more, which also ends the request to the backend
 			if (context.signal?.aborted) return { kind: "drop" };
 			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
-			if (owner || isUpstream) this.trackUnhandledError(toError(error), owner?.testCaseId);
+			if (owner || isUpstream) this.trackUnhandledError(toError(error), owner?.testCaseId, era);
 			throw error;
 		}
 		for (const { step } of hooks) stampMetadata(step, { response: received });
@@ -322,21 +319,57 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			case "drop":
 				return { kind: "drop" };
 			case "forward":
-				this.checkReturned(responses.deciding, type, returned.message);
+				await this.checkReturned(responses.deciding, type, returned.message, context.signal);
 				return { kind: "answer", response: returned.message, received };
 			default:
 				return { kind: "answer", response: received, received };
 		}
 	}
 
-	private checkReturned(deciding: Hook | undefined, operation: string, response: unknown): void {
+	private async checkReturned(
+		deciding: Hook | undefined,
+		operation: string,
+		response: unknown,
+		signal: AbortSignal | undefined
+	): Promise<void> {
 		if (!deciding) return;
 		try {
-			this.checkChange(deciding.step, this.protocol.checkAnswer?.(response));
+			this.checkChange(deciding.step, await this.checkAnswer(deciding.step, operation, response, signal));
 			this.checkOutgoing(deciding.testCaseId, { operation, direction: "response", message: response });
 		} catch (error) {
-			this.trackUnhandledError(toError(error), deciding.testCaseId);
+			this.trackHookError(toError(error), deciding);
 			throw error;
+		}
+	}
+
+	/**
+	 * Check an answer of the user. It resolves when the body can be sent, or when nobody waits for it any more.
+	 *
+	 * @param signal - Aborted when the client has left
+	 */
+	private async checkAnswer(
+		{ testCaseId }: Step,
+		operation: string,
+		answer: unknown,
+		signal: AbortSignal | undefined
+	): Promise<InvalidPart | undefined> {
+		try {
+			const invalid = this.protocol.checkAnswer?.(answer);
+			const work = invalid ? undefined : answerWork(answer);
+			if (!work) return invalid;
+			const { done, stop } = work;
+			const testCaseIds = testCaseId === undefined ? [...this.runningTestCases] : [testCaseId];
+			const noteEnd = stop && this.findings.noteStream(work, operation, testCaseIds);
+			try {
+				if (await untilAborted(done, anySignal(signal, this.endOf(testCaseId)))) noteEnd?.();
+				else stop?.();
+			} catch (error) {
+				noteEnd?.();
+				throw error;
+			}
+			return undefined;
+		} catch (error) {
+			throw error instanceof CodecError ? error.withPlace({ ...this.place(), operation }) : error;
 		}
 	}
 
@@ -370,10 +403,18 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		switch (handler.type) {
 			case "mockResponse": {
 				const answer = params.handler as (payload: unknown) => unknown;
-				const response = await this.callUser(step, "mockResponse", () => answer(payload));
-				const invalid = this.protocol.checkAnswer?.(response);
-				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
+				const end = this.isProxy && isKept(this) ? this.endOf(step.testCaseId) : undefined;
+				const outcome = await untilAborted(
+					this.callUser(step, "mockResponse", () => answer(payload)),
+					end
+				);
+				// The client gets its answer from the backend then
+				if (!outcome) throw end?.reason;
+				const response = outcome.value;
 				const operation = stepOperation(step) ?? "";
+				const { signal } = (context ?? {}) as HandlerContext;
+				const invalid = await this.checkAnswer(step, operation, response, signal);
+				if (invalid) throw this.invalidAnswer(step, "mockResponse", invalid);
 				this.checkOutgoing(step.testCaseId, { operation, direction: "response", message: response });
 				const isFailure = this.protocol.describeFailure?.(response) !== undefined;
 				if (!isFailure && this._validation?.validateResponses !== false) {
@@ -391,8 +432,9 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			}
 
 			default: {
-				const signals = [(context as HandlerContext | undefined)?.signal, this.ends.get(step.testCaseId)?.signal];
-				const signal = AbortSignal.any(signals.filter((candidate) => candidate !== undefined));
+				// No delay() outlives its test case
+				const { signal: left } = (context ?? {}) as HandlerContext;
+				const signal = anySignal(left, this.endOf(step.testCaseId));
 				return this.executeCommonHandler(handler, step, payload, signal);
 			}
 		}
@@ -435,7 +477,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		} catch (reason) {
 			const error = toError(reason);
 			for (const hook of hooks) {
-				if (hook.pending) this.rejectHook(hook, error);
+				if (hook.pending) this.failWait(hook, error);
 				else this.trackUnhandledError(error, hook.testCaseId);
 			}
 			if (hooks.length === 0) this.trackUnhandledError(error);
@@ -492,10 +534,14 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		if (!this._clientAdapter) {
 			throw createError("ERR_NOT_STARTED", { ...this.place(), state: this.state, method: "forwardRequest" });
 		}
+		const answer = this._clientAdapter.request<P["$request"], unknown>(type, data, options);
+		this.forwarded.add(answer);
 		try {
-			return toRequestResult(await this._clientAdapter.request<P["$request"], unknown>(type, data, options)).response;
+			return toRequestResult(await answer).response;
 		} catch (error) {
-			throw error instanceof TesturioError ? error.withPlace(this.place()) : error;
+			throw error instanceof TesturioError ? error.withPlace({ ...this.place(), operation: type }) : error;
+		} finally {
+			this.forwarded.delete(answer);
 		}
 	}
 
@@ -506,15 +552,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	protected async doStart(): Promise<void> {
 		try {
 			// Before the first request can arrive
-			if (this._target) {
-				this._targetAddress = await resolveTarget(this, this._target);
-				const loop = findProxyLoop([this]);
-				if (loop) throw loop;
-				this._clientAdapter = await this.protocol.createClient({
-					targetAddress: this._targetAddress,
-					tls: this._targetTls,
-				});
-			}
+			if (this._target) await this.connectBackend(await resolveTarget(this, this._target));
 			this._serverAdapter = await this.protocol.createServer({
 				listenAddress: this._listenAddress,
 				tls: this._tls,
@@ -522,6 +560,35 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			this._serverAdapter.onRequest((type, request, context) => this.handleIncomingRequest(type, request, context));
 		} catch (error) {
 			await this.closeAdapters();
+			throw error;
+		}
+	}
+
+	/** The requests of other clients that are under way still get their answers from the old address */
+	async resume(): Promise<void> {
+		if (!this._target) return;
+		const address = await resolveTarget(this, this._target);
+		if (isDeepStrictEqual(address, this._targetAddress)) return;
+		const old = this._clientAdapter;
+		await this.connectBackend(address);
+		if (!old) return;
+		const open = [...this.forwarded];
+		this.retired.add(old);
+		void Promise.allSettled(open).then(async () => {
+			await old.close().catch(() => {});
+			this.retired.delete(old);
+		});
+	}
+
+	private async connectBackend(address: Address): Promise<void> {
+		const old = this._targetAddress;
+		this._targetAddress = address;
+		try {
+			const loop = findProxyLoop([this]);
+			if (loop) throw loop;
+			this._clientAdapter = await this.protocol.createClient({ targetAddress: address, tls: this._targetTls });
+		} catch (error) {
+			this._targetAddress = old;
 			throw error;
 		}
 	}
@@ -536,8 +603,12 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		this._serverAdapter = undefined;
 		await server?.stop();
 		this._clientAdapter = undefined;
-		await client?.close();
+		await Promise.all([client, ...this.retired].map((adapter) => adapter?.close()));
 	}
+}
+
+function anySignal(...signals: (AbortSignal | undefined)[]): AbortSignal {
+	return AbortSignal.any(signals.filter((signal) => signal !== undefined));
 }
 
 /** Test cases whose hooks took a message; undefined when there is none */

@@ -1,6 +1,6 @@
 {
   "name": "@testurio/adapter-clickhouse",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "ClickHouse adapter for Testurio DataSource",
   "keywords": [
     "testurio",
@@ -55,7 +55,7 @@
     "@types/node": "^24.19.5",
     "testurio": "workspace:*",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.0"
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
   }
 }

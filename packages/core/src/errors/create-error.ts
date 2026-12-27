@@ -1,4 +1,4 @@
-import { ERRORS, type ErrorCode, type WarningCode } from "./catalogue";
+import { type CatalogueCode, ERRORS, type WarningCode } from "./catalogue";
 import { type ErrorDetails, plainDetails, renderError, renderWarning } from "./render";
 import {
 	AssertionFailedError,
@@ -68,7 +68,7 @@ const CREATE: { [T in keyof ErrorTypes]: (message: string, options: CreateOption
  * An error of the catalogue. `details` are the fields of its text: texts are shown as they are,
  * so a value of the user has to go through describeValue() first.
  */
-export function createError<C extends ErrorCode>(
+export function createError<C extends CatalogueCode>(
 	code: C,
 	details: ErrorDetails,
 	options: { cause?: unknown } = {}

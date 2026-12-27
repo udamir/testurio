@@ -2,6 +2,7 @@
  * Adapters for Redis with a client that is not connected to anything.
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { RedisAdapter, RedisPubSubAdapter, RedisPubSubPublisherAdapter } from "@testurio/adapter-redis";
 import type { Redis } from "ioredis";
 import { defaultJsonCodec, Publisher, scenario, testCase, UsageError } from "testurio";
@@ -232,5 +233,28 @@ describe("A Redis subscriber", () => {
 		await closed.close();
 
 		expect(log).toEqual(["lost"]);
+	});
+
+	it.each([
+		["that never ends", new Promise(() => {}), ["lost"]],
+		["that needs a moment", sleep(5), ["message", "lost"]],
+	])("F4: a codec %s does not hold back the report of a lost connection", async (_, decoding, expected) => {
+		const adapter = new RedisPubSubAdapter({ ...ADDRESS, usePatterns: true });
+		const subscriber = await adapter.createSubscriber({
+			name: "slow",
+			wireFormat: "text",
+			encode: String,
+			decode: () => decoding,
+		});
+		const log: string[] = [];
+		subscriber.onMessage(async () => log.push("message") > 0);
+		subscriber.onDisconnect(() => log.push("lost"));
+		await subscriber.subscribe(["orders.*", "*"]);
+		const [redis] = FakeRedis.created;
+		redis.emit("pmessageBuffer", Buffer.from("*"), Buffer.from("orders.created"), Buffer.from("1"));
+		redis.emit("close");
+		await vi.waitFor(() => expect(log).toContain("lost"), 1000);
+		expect(log).toEqual(expected);
+		await subscriber.close();
 	});
 });

@@ -5,7 +5,7 @@
 import net from "node:net";
 import tls from "node:tls";
 import type { TlsConfig } from "testurio";
-import { connectFailure, createError, formatAddress, NO_TLS, NOT_TRUSTED } from "testurio/internal";
+import { connectFailure, createError, formatAddress, NO_TLS, NOT_TRUSTED, patience } from "testurio/internal";
 import { TcpSocket, type TcpSocketCallbacks, type TcpSocketConfig } from "./tcp.socket";
 
 export interface ConnectTarget {
@@ -42,7 +42,7 @@ export function connectSocket(
 			socket.destroy();
 			reject(createError("ERR_CONNECT_TIMEOUT", { address, timeout, phase }));
 		};
-		const limit = timeout > 0 ? setTimeout(onTimeout, timeout) : undefined;
+		const limit = patience(timeout) ? setTimeout(onTimeout, timeout) : undefined;
 
 		socket.on("error", onError);
 		socket.once("connect", () => {

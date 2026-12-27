@@ -6,12 +6,15 @@ export default defineConfig({
     watch: false,
     fileParallelism: true,
     include: ['tests/**/*.test.ts'],
-    exclude: ['node_modules'],
+    // The test files below fixtures/ are run by the tests of @testurio/vitest
+    exclude: ['node_modules', 'tests/fixtures/**'],
     testTimeout: 30000,
     hookTimeout: 60000,
     globalSetup: ['./tests/global-setup.ts'],
     coverage: {
-      include: ['packages/*/src/**/*.ts'],
+      // The tests of @testurio/vitest run the built packages in processes of their own. Source maps lead back to src/.
+      include: ['packages/*/src/**/*.ts', 'packages/*/dist/**/*.{js,mjs}'],
+      autoAttachSubprocess: true,
       reporter: ['text', 'html', 'json-summary'],
       reportOnFailure: true,
     },
@@ -31,6 +34,8 @@ export default defineConfig({
       '@testurio/adapter-redis': resolve(__dirname, './packages/adapter-redis/src'),
       '@testurio/reporter-allure': resolve(__dirname, './packages/reporter-allure/src'),
       '@testurio/codec-protobuf': resolve(__dirname, './packages/codec-protobuf/src'),
+      '@testurio/vitest/reporter': resolve(__dirname, './packages/vitest/src/reporter.ts'),
+      '@testurio/vitest': resolve(__dirname, './packages/vitest/src'),
       '@testurio/cli': resolve(__dirname, './packages/cli/src'),
     },
   },

@@ -2,7 +2,10 @@
  * Turns errors into what a result tells about them.
  */
 
+import type { Component } from "../components/base/base.types";
 import { formatSourceFrame } from "../components/base/expect/source-frame";
+import { thrownAt } from "../components/base/user-function";
+import { createError } from "../errors/create-error";
 import { addPlace, type TestPlace } from "../errors/place";
 import { redactText } from "../errors/redact";
 import { shorten } from "../errors/shorten";
@@ -53,7 +56,7 @@ export function describeError(reason: unknown, place: TestPlace = {}): Described
 	const sourceLocation =
 		reason instanceof AssertionFailedError && reason.sourceLocation
 			? formatSourceFrame(reason.sourceLocation)
-			: place.sourceLocation;
+			: (thrownAt(reason) ?? place.sourceLocation);
 	const error = addPlace(asError(reason), { ...place, sourceLocation });
 	const failure: TestFailure = {
 		status: isFailedCheck(reason) ? "failed" : "broken",
@@ -107,4 +110,17 @@ export function plainMessage(error: Error): string {
 /** The different texts, one below the other */
 export function joinTexts(texts: readonly string[]): string {
 	return [...new Set(texts)].join("\n");
+}
+
+/** ERR_COMPONENT_STOP for what the stop of a component has thrown */
+export function stopError(component: Component, cause: unknown): TesturioError {
+	const { error } = describeError(cause);
+	if (error instanceof TesturioError && error.code === "ERR_COMPONENT_STOP") return error;
+	const details = { component: component.name, componentType: component.kind, reason: asReason(error) };
+	return createError("ERR_COMPONENT_STOP", details, { cause });
+}
+
+/** The text ends with a full stop already */
+export function asReason(error: Error): string {
+	return plainMessage(error).replace(/\.$/, "");
 }

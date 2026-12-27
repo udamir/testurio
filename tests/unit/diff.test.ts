@@ -2,7 +2,8 @@
  * diff renderer unit tests
  */
 
-import { describe, expect, it } from "vitest";
+import { stripVTControlCharacters } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderDiff } from "../../packages/core/src/components/base/expect/diff";
 
@@ -10,6 +11,42 @@ const RED = "\x1b[31m";
 const GREEN = "\x1b[32m";
 const DIM = "\x1b[2m";
 const RESET = "\x1b[0m";
+
+beforeEach(() => {
+	vi.stubEnv("NO_COLOR", undefined);
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("NO_COLOR", () => {
+	const expected = { a: 1, b: { c: 1 }, d: 1 };
+	const actual = { a: 1, b: { c: 2 } };
+
+	it("T-112: leaves out the colour codes and nothing else", () => {
+		const colored = renderDiff(expected, actual);
+		vi.stubEnv("NO_COLOR", "1");
+		expect(renderDiff(expected, actual)).toBe(
+			[
+				"  {",
+				"    a: (equal)",
+				"    b:",
+				"    {",
+				"      - c: 1",
+				"      + c: 2",
+				"    }",
+				"    - d: 1",
+				"    + d: undefined",
+				"  }",
+			].join("\n")
+		);
+		expect(stripVTControlCharacters(colored)).toBe(renderDiff(expected, actual));
+		expect(renderDiff(1, "x".repeat(300))).not.toContain("\x1b");
+	});
+
+	it("T-112: an empty value is not set", () => {
+		vi.stubEnv("NO_COLOR", "");
+		expect(renderDiff(1, 2)).toContain(RED);
+	});
+});
 
 describe("renderDiff — scalar mismatches", () => {
 	it("renders number mismatch as red - / green +", () => {

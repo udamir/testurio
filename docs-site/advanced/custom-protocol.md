@@ -283,11 +283,11 @@ const echo = testCase('answers a ping', (test) => {
   stream.connect();
   stream.sendMessage('ping', { seq: 1 });
   test.use(echoServer).onMessage('ping').mockEvent('pong', ({ seq }) => ({ seq }));
-  stream.waitEvent('pong', { matcher: (event) => event.seq === 1 });
+  stream.waitEvent('pong').assert((event) => event.seq === 1);
 });
 ```
 
-The event of this protocol arrives at once, before `waitEvent()` starts. With a matcher the step accepts it.
+The event of this protocol arrives at once, before `waitEvent()` starts. The step accepts it all the same.
 
 ### Rules
 

@@ -6,8 +6,9 @@
 
 import { setTimeout } from "node:timers/promises";
 import type { Message, MessageMatcher } from "../../protocols/base";
+import { createDeferred } from "../../utils";
 import type { PayloadMatcher } from "./base.types";
-import type { Step } from "./step.types";
+import type { Step, StepMetadata } from "./step.types";
 
 // =============================================================================
 // Description Utility
@@ -86,6 +87,24 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
+/** The value of `work`, or undefined when the signal comes first. `work` goes on then, but nobody hears of its end. */
+export async function untilAborted<T>(
+	work: Promise<T>,
+	signal: AbortSignal | undefined
+): Promise<{ value: T } | undefined> {
+	const outcome = work.then((value) => ({ value }));
+	if (!signal) return outcome;
+	const aborted = createDeferred<undefined>();
+	const abort = () => aborted.resolve(undefined);
+	if (signal.aborted) abort();
+	signal.addEventListener("abort", abort, { once: true });
+	try {
+		return await Promise.race([outcome, aborted.promise]);
+	} finally {
+		signal.removeEventListener("abort", abort);
+	}
+}
+
 // =============================================================================
 // Step Metadata Helper
 // =============================================================================
@@ -96,7 +115,7 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * The patch is shallow-merged over any existing `step.metadata`; later writes
  * win on key collision. Used by component `executeStep` (and hook handlers
  * like `handleIncomingRequest`) to record per-step payload data that reporters
- * surface via `step.metadata.{request|response|message|payload|data|body}`.
+ * surface via `step.metadata`.
  *
  * @example
  * ```typescript
@@ -106,6 +125,6 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * // step.metadata === { request: data, response }
  * ```
  */
-export function stampMetadata(step: Step, patch: Record<string, unknown>): void {
+export function stampMetadata(step: Step, patch: StepMetadata): void {
 	step.metadata = { ...(step.metadata ?? {}), ...patch };
 }

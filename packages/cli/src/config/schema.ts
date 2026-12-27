@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { errorText, inputError } from "../errors.js";
+import type { RunConfig } from "./run-schema.js";
 
 // --- Source type detection ---
 
@@ -118,7 +119,8 @@ const generateConfigSchema = z.strictObject({
 
 export const configSchema = z.strictObject({
 	generate: generateConfigSchema.optional(),
-	// Future: run config for test runner
+	/** Checked by `testurio run`, the only command that reads it: see run-schema.ts */
+	run: z.custom<RunConfig>(() => true).optional(),
 });
 
 export type OpenApiSource = z.infer<typeof openApiSourceSchema>;
@@ -138,6 +140,7 @@ export type ConfigInput = {
 	generate?: {
 		sources: SourceInput[];
 	};
+	run?: RunConfig;
 };
 
 export function defineConfig(config: ConfigInput): ConfigInput {
