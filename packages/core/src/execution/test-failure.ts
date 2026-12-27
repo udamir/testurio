@@ -4,6 +4,7 @@
 
 import type { Component } from "../components/base/base.types";
 import { formatSourceFrame } from "../components/base/expect/source-frame";
+import { thrownAt } from "../components/base/user-function";
 import { createError } from "../errors/create-error";
 import { addPlace, type TestPlace } from "../errors/place";
 import { redactText } from "../errors/redact";
@@ -55,7 +56,7 @@ export function describeError(reason: unknown, place: TestPlace = {}): Described
 	const sourceLocation =
 		reason instanceof AssertionFailedError && reason.sourceLocation
 			? formatSourceFrame(reason.sourceLocation)
-			: place.sourceLocation;
+			: (thrownAt(reason) ?? place.sourceLocation);
 	const error = addPlace(asError(reason), { ...place, sourceLocation });
 	const failure: TestFailure = {
 		status: isFailedCheck(reason) ? "failed" : "broken",

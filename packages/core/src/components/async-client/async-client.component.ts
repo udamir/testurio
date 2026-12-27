@@ -276,7 +276,7 @@ export class AsyncClient<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	/** The other side handles a disconnect only when it has arrived there */
-	runningHandlers(testCaseId: string): ReadonlyArray<Promise<unknown>> {
+	runningHandlers(testCaseId?: string): ReadonlyArray<Promise<unknown>> {
 		const running = super.runningHandlers(testCaseId);
 		return this._isClosing ? [...running, this._closing] : running;
 	}

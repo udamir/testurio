@@ -12,6 +12,9 @@ export interface SourceFrame {
 const FRAME_PAREN = /^\s*at\s+(.+?)\s+\((.+):(\d+):(\d+)\)\s*$/;
 const FRAME_PLAIN = /^\s*at\s+(?:async\s+)?(.+):(\d+):(\d+)\s*$/;
 const INSTALLED_RX = /[\\/]node_modules[\\/]@?testurio[\\/]/;
+const PACKAGE_RX = /[\\/]node_modules[\\/]/;
+/** The functions of testurio in user-function.ts that call one of the user, or wait for it */
+const USER_CALL_RX = /(?:^|[ .])(?:callUser|callHandler|awaitHandler)$/;
 const NODE_INTERNAL_RX = /^(?:node:|internal[\\/])/;
 /** Without a drive, and without the name of a computer */
 const POSIX_URL_RX = /^file:\/\/\/(?![a-z]:)/i;
@@ -69,6 +72,21 @@ export function captureSourceFrame(skipFn?: (...args: never) => unknown, errStac
 	return undefined;
 }
 
+/**
+ * The first line of the user in the stack of an error that was made while testurio called a function of the user.
+ * undefined for an error that was made elsewhere, for example at the level of a module: its line is not in the test.
+ */
+export function captureThrowFrame(stack: string): SourceFrame | undefined {
+	let first: SourceFrame | undefined;
+	for (const line of stack.split("\n")) {
+		const frame = parseFrameLine(line);
+		if (!frame) continue;
+		if (!isInternalFrame(frame.file)) first ??= PACKAGE_RX.test(frame.file) ? undefined : frame;
+		else if (USER_CALL_RX.test(frame.function ?? "") && isOwnFrame(frame.file)) return first;
+	}
+	return undefined;
+}
+
 function parseFrameLine(line: string): SourceFrame | undefined {
 	const m1 = FRAME_PAREN.exec(line);
 	if (m1) return { function: m1[1], file: toPath(m1[2]), line: Number(m1[3]), column: Number(m1[4]) };
@@ -89,12 +107,11 @@ function toPath(file: string): string {
 }
 
 function isInternalFrame(file: string): boolean {
-	return (
-		OWN_FOLDERS.some((folder) => pathBelow(folder, file) !== undefined) ||
-		INSTALLED_RX.test(file) ||
-		NODE_INTERNAL_RX.test(file) ||
-		file === "<anonymous>"
-	);
+	return isOwnFrame(file) || NODE_INTERNAL_RX.test(file) || file === "<anonymous>";
+}
+
+function isOwnFrame(file: string): boolean {
+	return OWN_FOLDERS.some((folder) => pathBelow(folder, file) !== undefined) || INSTALLED_RX.test(file);
 }
 
 export function formatSourceFrame(f: SourceFrame): string {

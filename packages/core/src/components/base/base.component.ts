@@ -409,7 +409,7 @@ export abstract class BaseComponent<TStepBuilder = unknown> implements Component
 		return work;
 	}
 
-	runningHandlers(testCaseId: string): ReadonlyArray<Promise<unknown>> {
+	runningHandlers(testCaseId?: string): ReadonlyArray<Promise<unknown>> {
 		return [...(this.running.get(testCaseId) ?? [])];
 	}
 

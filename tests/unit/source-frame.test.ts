@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	captureSourceFrame,
+	captureThrowFrame,
 	formatSourceFrame,
 	pathBelow,
 	type SourceFrame,
@@ -121,6 +122,57 @@ describe("frames of every platform", () => {
 	it("T-HOK-30: shows a path below the project relative to it", () => {
 		const frame = frameOf(`at ${pathToFileURL(join(process.cwd(), "tests/my file.test.ts"))}:3:4`);
 		expect(frame && formatSourceFrame(frame)).toBe(`${join("tests", "my file.test.ts")}:3:4`);
+	});
+});
+
+describe("captureThrowFrame", () => {
+	const own = join(process.cwd(), "packages/core/src/components/base/user-function.ts");
+	const frameIn = (...lines: string[]) => captureThrowFrame(`Error\n    ${lines.join("\n    ")}`);
+
+	it.each([
+		["a path", "at check (/a/t.ts:3:4)", `at callHandler (${own}:1:2)`, "/a/t.ts"],
+		[
+			"a URL",
+			"at file:///Users/a%20b/t.ts:3:4",
+			`at async callUser (${pathToFileURL(own).href}:1:2)`,
+			"/Users/a b/t.ts",
+		],
+		[
+			"a URL of Windows",
+			"at async check (file:///d:/my%20app/t.ts:3:4)",
+			"at async awaitHandler (file:///D:/my%20app/node_modules/testurio/dist/index.mjs:1:2)",
+			"D:\\my app\\t.ts",
+		],
+		[
+			"a path of Windows",
+			"at D:\\my app\\t.ts:3:4",
+			"at Client.callUser (D:\\my app\\node_modules\\testurio\\dist\\index.js:1:2)",
+			"D:\\my app\\t.ts",
+		],
+		[
+			"a path of Vitest on Windows",
+			"at D:/my app/t.ts:3:4",
+			"at Module.callUser (D:/my app/node_modules/testurio/dist/index.mjs:1:2)",
+			"D:\\my app\\t.ts",
+		],
+	])("finds the line above the call: %s", (_, line, call, file) => {
+		const library = "at equal (file:///D:/my%20app/node_modules/chai/index.js:1:2)";
+		const later = "at main (/a/later.ts:5:6)";
+		expect(frameIn(library, "at JSON.parse (<anonymous>)", line, call, later)).toMatchObject({
+			file,
+			line: 3,
+			column: 4,
+		});
+	});
+
+	it.each([
+		["without a call", ["at check (/a/t.ts:3:4)", `at declare (${own}:1:2)`]],
+		["with a function of the user that has the same name", ["at check (/a/t.ts:3:4)", "at callUser (/a/u.ts:1:2)"]],
+		["with a similar name", ["at check (/a/t.ts:3:4)", `at recallUser (${own}:1:2)`]],
+		["without a line of the user", ["at query (/a/node_modules/pg/index.js:3:4)", `at callUser (${own}:1:2)`]],
+		["with the line of the user below the call", [`at callUser (${own}:1:2)`, "at check (/a/t.ts:3:4)"]],
+	])("finds nothing in a stack %s", (_, lines) => {
+		expect(frameIn(...lines)).toBeUndefined();
 	});
 });
 

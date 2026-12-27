@@ -296,6 +296,8 @@ export default defineConfig({
 - **VS Code** with the Vitest extension: each `test()`, `test.describe()` and `describe()` has a button to run or debug it.
 - **WebStorm, IntelliJ IDEA:** expected to work, not tested. Vitest 5 needs version 2026.2.4 or later. Name the function `test`, because other names get no button. If `test.describe()` has none, use a plain `describe()` for the group.
 
+The Stop button of VS Code ends the process after about 1 s; `"vitest.forceCancelTimeout": 10000` in the settings of VS Code gives the cleanup more time.
+
 Time limits are off while a debugger is attached. What has no button is listed in [Limits](/guide/limits#vitest).
 
 ## Ctrl+C

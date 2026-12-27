@@ -281,10 +281,10 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "statusDetails": {
     "message": "Cannot read properties of null (reading 'prop')
   Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
-  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9",
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:580:17",
     "trace": "TesturioError: Cannot read properties of null (reading 'prop')
   Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
-  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:580:17
     at <STACK_FRAMES>",
   },
   "steps": [
@@ -335,10 +335,10 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "statusDetails": {
         "message": "Cannot read properties of null (reading 'prop')
   Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
-  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9",
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:580:17",
         "trace": "TesturioError: Cannot read properties of null (reading 'prop')
   Thrown by: assert of onResponse("getUsers") of Client "api" (TypeError)
-  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:577:9
+  At: test case "Should break on runtime error", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:580:17
     at <STACK_FRAMES>",
       },
       "steps": [
@@ -387,9 +387,9 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
   "status": "failed",
   "statusDetails": {
     "message": "expected +0 to be 5 // Object.is equality
-  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9",
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:535:30",
     "trace": "AssertionError: expected +0 to be 5 // Object.is equality
-  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:535:30
     at <STACK_FRAMES>",
   },
   "steps": [
@@ -439,9 +439,9 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
       "status": "failed",
       "statusDetails": {
         "message": "expected +0 to be 5 // Object.is equality
-  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9",
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:535:30",
         "trace": "AssertionError: expected +0 to be 5 // Object.is equality
-  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:534:9
+  At: test case "Should fail on wrong status", step 3/3 onResponse("getUsers"), Client "api", tests/integration/allure-reporter.integration.test.ts:535:30
     at <STACK_FRAMES>",
       },
       "steps": [
@@ -490,9 +490,9 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
     "status": "failed",
     "statusDetails": {
       "message": "expected 'degraded' to be 'healthy' // Object.is equality
-  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9",
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:631:30",
       "trace": "AssertionError: expected 'degraded' to be 'healthy' // Object.is equality
-  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:631:30
     at <STACK_FRAMES>",
     },
     "steps": [
@@ -542,9 +542,9 @@ exports[`Allure Reporter Integration Tests > Failure Scenarios > should generate
         "status": "failed",
         "statusDetails": {
           "message": "expected 'degraded' to be 'healthy' // Object.is equality
-  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9",
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:631:30",
           "trace": "AssertionError: expected 'degraded' to be 'healthy' // Object.is equality
-  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:630:9
+  At: test case "Failing test", step 3/3 onResponse("getHealth"), Client "api", tests/integration/allure-reporter.integration.test.ts:631:30
     at <STACK_FRAMES>",
         },
         "steps": [

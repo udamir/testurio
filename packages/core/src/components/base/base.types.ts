@@ -195,8 +195,8 @@ export interface Component<TStepBuilder = unknown> {
 
 	getAddresses?(): ComponentAddresses;
 
-	/** Handlers of a test case that have not ended yet */
-	runningHandlers?(testCaseId: string): ReadonlyArray<Promise<unknown>>;
+	/** Handlers of a test case, or of init() and stop() without an id, that have not ended yet */
+	runningHandlers?(testCaseId?: string): ReadonlyArray<Promise<unknown>>;
 
 	/**
 	 * What a hook or wait step is waiting for and what arrived instead: `awaited`, `arrived`, `nearest`

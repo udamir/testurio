@@ -246,6 +246,7 @@ export class ScenarioRun {
 		const run = this.createStepRun(builder, "stop");
 		await run.registerHooks();
 		await run.execute();
+		await run.drain();
 		run.end();
 		errors.push(...this.stepErrors(run, "stop"));
 		errors.push(...unhandled.collect().map(({ error }) => this.phaseError("stop", "a handler", error)));

@@ -19,6 +19,11 @@ describe("Failed test cases", { timeout: 60_000 }, () => {
 	it.each([
 		["HTTP > Predicate", "AssertionFailedError: Assertion failed: is ok", "predicate", 'step 3/3 onResponse("work")'],
 		["HTTP > Native expect", "ExpectAssertionError: ", "expect", 'step 3/3 onResponse("work")'],
+		["HTTP > Vitest expect", "AssertionError: ", "vitest", 'step 3/3 onResponse("work")'],
+		["HTTP > Node assert", "AssertionError: ", "node", 'step 3/3 onResponse("work")'],
+		["HTTP > Throw", "TesturioError: not two", "throw", 'step 3/3 onResponse("work")'],
+		["HTTP > Async", "AssertionError: ", "async", 'step 3/3 onResponse("work")'],
+		["HTTP > Made before", "TesturioError: made before", "declared", 'step 3/3 onResponse("work")'],
 		["HTTP > Throwing mock", "TesturioError: mock is broken", "mock", 'mockResponse of onRequest("work")'],
 		["gRPC > Unary", "ExpectAssertionError: ", "grpc", 'step 3/3 onResponse("GetUser"), Client "caller"'],
 		["WebSocket > Event", "ExpectAssertionError: ", "event", 'waitEvent("answer"), AsyncClient "reader"'],
@@ -40,6 +45,13 @@ describe("Failed test cases", { timeout: 60_000 }, () => {
 		expect(run.output).toContain('Expected: "Bob"\nReceived: "Alice"');
 		expect(run.output).toContain('-   "password": "***",');
 		expect(run.output).not.toContain("s3cret");
+	});
+
+	it("T-42: a failed expect() of Vitest shows its difference and its line once", () => {
+		const [error] = run.tests.get("HTTP > Vitest expect")?.errors ?? [];
+		expect(run.output).toContain('-   "label": "of Vitest",\n+   "label": "one",');
+		expect(error.match(/^\s+at /gm)).toHaveLength(1);
+		expect(error).toMatch(/, errors\.test\.ts:\d+:\d+$/m);
 	});
 
 	it("T-112: shows the difference once, in the diff of Vitest", () => {

@@ -10,7 +10,7 @@ import type { AssertionResult } from "../../execution/execution.types";
 import { recordAssertion } from "./assertion-recording";
 import { captureSourceFrame, formatSourceFrame, type SourceFrame } from "./expect/source-frame";
 import type { Handler, Step } from "./step.types";
-import { callUser, functionOf } from "./user-function";
+import { callUser, functionOf, thrownAt } from "./user-function";
 
 /** Where each assert() was called. V8 makes the text of a stack only when it is read. */
 const declarations = new WeakMap<Handler, { stack?: string }>();
@@ -59,10 +59,11 @@ function failedAssertion(handler: Handler, returned: unknown, actual: unknown): 
 }
 
 function describeFailure(error: unknown, declared: SourceFrame | undefined): Partial<AssertionResult> {
-	const location = error instanceof AssertionFailedError ? (error.sourceLocation ?? declared) : declared;
+	const own = error instanceof AssertionFailedError ? error.sourceLocation : undefined;
+	const location = own ?? declared;
 	const result: Partial<AssertionResult> = {
 		error: error instanceof Error ? error.message : String(error),
-		sourceLocation: location && formatSourceFrame(location),
+		sourceLocation: thrownAt(error) ?? (location && formatSourceFrame(location)),
 	};
 	if (typeof error !== "object" || error === null) return result;
 	// Every known assertion library uses these two names

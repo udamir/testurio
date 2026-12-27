@@ -1,9 +1,10 @@
+import assert from "node:assert/strict";
 import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
 import { TcpProtocol } from "@testurio/protocol-tcp";
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { scenarioTest } from "@testurio/vitest";
-import { type Address, AsyncClient, AsyncServer, Client, expect, Server } from "testurio";
-import { describe } from "vitest";
+import { type Address, AsyncClient, AsyncServer, Client, expect, Server, type TestCaseBuilder } from "testurio";
+import { describe, expect as vitestExpect } from "vitest";
 import { service } from "./lib";
 
 const ANY_PORT: Address = { host: "127.0.0.1", port: 0 };
@@ -15,6 +16,7 @@ interface Feed {
 }
 
 /** Far from the check, because Vitest shows the lines around it */
+const madeBefore = new Error("made before");
 const [given, wanted] = ["s3cret-1", "s3cret-2"];
 
 describe("HTTP", () => {
@@ -41,6 +43,37 @@ describe("HTTP", () => {
 			.assert("has the label", ({ body }) => {
 				expect(body).toEqual({ label: "two" }); // LINE expect
 			});
+	});
+	const answers = (t: TestCaseBuilder) => {
+		t.use(s.client).request("work", { ...route, body: { label: "one" } });
+		t.use(s.server)
+			.onRequest("work", route)
+			.mockResponse(() => ({ code: 200, body: { label: "one" } }));
+		return t.use(s.client).onResponse("work"); // LINE declared
+	};
+	test("Vitest expect", (t) => {
+		answers(t).assert("has the label", ({ body }) => {
+			vitestExpect(body).toEqual({ label: "of Vitest" }); // LINE vitest
+		});
+	});
+	test("Node assert", (t) => {
+		answers(t).assert("has the label", ({ body }) => {
+			assert.equal(body.label, "two"); // LINE node
+		});
+	});
+	test("Throw", (t) => {
+		answers(t).assert("has the label", ({ body }) => {
+			if (body.label !== "two") throw new Error("not two"); // LINE throw
+		});
+	});
+	test("Async", (t) => {
+		answers(t).assert("has the label", async ({ body }) => {
+			await Promise.resolve();
+			vitestExpect(body.label).toBe("two"); // LINE async
+		});
+	});
+	test("Made before", (t) => {
+		answers(t).assert("has the label", () => Promise.reject(madeBefore));
 	});
 	test("Secret", (t) => {
 		t.use(s.client).request("work", { ...route, body: { label: "one" } });

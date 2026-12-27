@@ -458,7 +458,7 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 	}
 
 	/** Its hooks for the end of a connection run when the other side has confirmed that end */
-	runningHandlers(testCaseId: string): ReadonlyArray<Promise<unknown>> {
+	runningHandlers(testCaseId?: string): ReadonlyArray<Promise<unknown>> {
 		const ending = [...this._connections.values()].flatMap(({ owner, closing }) =>
 			closing && (owner === undefined || owner === testCaseId) ? [closing] : []
 		);

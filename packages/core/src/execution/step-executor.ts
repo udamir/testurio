@@ -7,6 +7,7 @@
  * - Phase 3: Cleanup (call component.clearHooks for each component)
  */
 
+import { setImmediate } from "node:timers/promises";
 import type { Component } from "../components/base/base.types";
 import type { Hook } from "../components/base/hook.types";
 import type { Step, StepMetadata, StepType } from "../components/base/step.types";
@@ -27,7 +28,7 @@ import { HandlerWatch } from "./handler-watch";
 import { runInContext } from "./run-context";
 import { stepName } from "./step-names";
 import { describeError, errorText } from "./test-failure";
-import { DEFAULT_STOP_TIMEOUT, Deadline, limitAfterCancel, patience } from "./time-limit";
+import { DEFAULT_STOP_TIMEOUT, Deadline, DRAIN_LIMIT, limitAfterCancel, patience, withLimit } from "./time-limit";
 
 // =============================================================================
 // Types
@@ -57,6 +58,8 @@ export interface StepExecutionOptions {
 export interface StepRunOptions extends StepExecutionOptions {
 	/** Name of the test case, for messages */
 	name?: string;
+	/** For `drain()`. undefined for the steps of init() and stop() */
+	testCaseId?: string;
 	/** Instead of a name: the steps are those of the scenario */
 	phase?: "init" | "stop";
 	/** The TestScenario object */
@@ -139,6 +142,8 @@ export class StepRun {
 	private readonly main: Deadline;
 	/** Of the after() steps, from the first of them on */
 	private cleanup?: Deadline;
+	/** What was running when the steps that clean up began */
+	private earlier: ReadonlySet<Promise<unknown>> = new Set();
 	private activity: Activity = { name: "the setup", since: performance.now() };
 	private failed = false;
 
@@ -264,8 +269,12 @@ export class StepRun {
 
 	/** Phase 2 */
 	async execute(): Promise<void> {
+		if (this.options.phase === "stop") this.earlier = new Set(this.running);
 		for (const [index, step] of this.steps.entries()) {
-			if (index === this.cleanupFrom) await this.prepareCleanup();
+			if (index === this.cleanupFrom) {
+				this.earlier = new Set(this.running);
+				await this.prepareCleanup();
+			}
 			const isCleanup = index >= this.cleanupFrom;
 			const isOver = isCleanup ? this.cleanup?.signal.aborted && index > this.cleanupFrom : this.isAbandoned;
 			const registration = this.outcomes.get(step);
@@ -347,14 +356,31 @@ export class StepRun {
 		});
 	}
 
-	/** Whether the steps before after() ran out of time */
-	get timedOut(): boolean {
-		return this.main.signal.aborted;
+	/**
+	 * Wait for handlers that still run, because they may find an error, and for requests without a step that waits
+	 * for the response: `end()` aborts them. When the time of the main steps is over, only for those of the cleanup.
+	 */
+	async drain(): Promise<void> {
+		const isOver = this.main.signal.aborted;
+		if (isOver && !this.cleanup) return;
+		const ignored = isOver || this.options.phase === "stop" ? this.earlier : new Set();
+		const endsAt = performance.now() + Math.min(DRAIN_LIMIT, (this.cleanup ?? this.main).remaining);
+		for (;;) {
+			const running = this.running.filter((work) => !ignored.has(work));
+			const left = endsAt - performance.now();
+			if (running.length === 0 || left <= 0) return;
+			await withLimit(Promise.allSettled(running), left, () => new Error("still running")).catch(() => {});
+			// The component gets the result a little later
+			await setImmediate();
+		}
 	}
 
-	/** Time that is left for handlers that still run */
-	get remaining(): number {
-		return (this.cleanup ?? this.main).remaining;
+	/** Handlers, and requests without a step that waits for the response */
+	private get running(): Array<Promise<unknown>> {
+		const { components, common, testCaseId } = this.options;
+		const watched = [...this.watch.running, ...(common?.running ?? [])].map(({ done }) => done);
+		const all = new Set([...(components?.() ?? []), ...this.components]);
+		return [...watched, ...[...all].flatMap((component) => component.runningHandlers?.(testCaseId) ?? [])];
 	}
 
 	/** The steps are over, but their hooks work on without a time limit until `end()` */
