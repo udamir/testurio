@@ -407,7 +407,7 @@ The message arrived before its wait step began, and the step has [`strictOrder: 
 
 ```text
 Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {componentType} "{component}" started, and the step has strictOrder: true.
-  Fix: remove strictOrder to accept it, or move {method}() directly after the step that causes it.
+  Fix: {hint}
 ```
 
 Class `UsageError`, thrown while the test runs.
@@ -894,6 +894,17 @@ A second mock of one test case for the same route or type, while the first has n
 ```
 
 Reported when the test is defined.
+
+### WARN_OPEN_STREAM
+
+A mock or a `transform()` of a proxy returned a `ReadableStream` that was still open when the client closed the connection, or when the test case ended.
+
+```text
+{componentType} "{component}": the body of the answer to "{operation}" is a stream that did not end in time, so nobody got the answer.
+  Fix: close the stream. A body is sent when all of it has been read.
+```
+
+Reported at the end of the test case.
 
 ### WARN_NO_STEPS
 

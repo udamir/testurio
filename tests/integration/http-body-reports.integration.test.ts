@@ -58,6 +58,11 @@ const PRINTED: Array<[string, () => unknown, unknown]> = [
 		() => new TextEncoder().encode(`password=${SECRET}`).buffer,
 		{ __type: "ArrayBuffer", length: 16, hex: `${Buffer.from("password=").toString("hex")}***` },
 	],
+	[
+		"DataView",
+		() => new DataView(new TextEncoder().encode(`..password=${SECRET}`).buffer, 2),
+		{ __type: "DataView", length: 16, hex: `${Buffer.from("password=").toString("hex")}***` },
+	],
 ];
 
 describe("T-FC-44: bodies of the web platform in reports", () => {

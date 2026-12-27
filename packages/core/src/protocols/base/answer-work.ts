@@ -3,13 +3,19 @@
  * waits for it, so that an error belongs to the hook of the answer.
  */
 
-const works = new WeakMap<object, Promise<unknown>>();
+export interface AnswerWork {
+	done: Promise<unknown>;
+	/** Set for a body that may never end: gives it up */
+	stop?: () => void;
+}
 
-export function noteAnswerWork(answer: object, work: Promise<unknown>): void {
+const works = new WeakMap<object, AnswerWork>();
+
+export function noteAnswerWork(answer: object, work: AnswerWork): void {
 	works.set(answer, work);
 }
 
 /** undefined when nothing is left to do */
-export function answerWork(answer: unknown): Promise<unknown> | undefined {
+export function answerWork(answer: unknown): AnswerWork | undefined {
 	return typeof answer === "object" && answer !== null ? works.get(answer) : undefined;
 }

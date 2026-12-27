@@ -39,6 +39,7 @@ import {
 } from "./proxy";
 import { requestError } from "./request-error";
 import { normalPath, requestType } from "./routes";
+import { stopOf } from "./web-body";
 import type {
 	BodyBytes,
 	EncodedRequest,
@@ -275,7 +276,10 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 async function untilEnded(body: BodyBytes | undefined, signal: AbortSignal): Promise<Uint8Array | undefined> {
 	if (!(body instanceof Promise)) return body;
 	const outcome = await untilAborted(body, signal);
-	if (!outcome) throw signal.reason;
+	if (!outcome) {
+		stopOf(body)?.();
+		throw signal.reason;
+	}
 	return outcome.value;
 }
 

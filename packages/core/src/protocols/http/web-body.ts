@@ -1,11 +1,12 @@
 /**
- * Bodies of the web platform: FormData, URLSearchParams, Blob, File, ArrayBuffer and ReadableStream.
+ * Bodies of the web platform: FormData, URLSearchParams, Blob, File, ArrayBuffer, DataView and ReadableStream.
  * Node encodes them.
  */
 
 import { types } from "node:util";
+import { CodecError } from "../../errors/testurio-error";
 import { toError } from "../../utils";
-import { isWebBody, type WebBody } from "../../web-values";
+import { bytesOf, isWebBody, type WebBody } from "../../web-values";
 import { encodeError } from "./encode-error";
 import type { BodyBytes } from "./wire.types";
 
@@ -25,6 +26,7 @@ interface EncodedWebBody {
 
 export function encodeWebBody(body: WebBody): EncodedWebBody {
 	if (types.isArrayBuffer(body)) return { bytes: new Uint8Array(body) };
+	if (types.isDataView(body)) return { bytes: bytesOf(body) };
 	if (body instanceof URLSearchParams) return { bytes: Buffer.from(String(body)), contentType: FORM_TYPE };
 	if (body instanceof ReadableStream) return { bytes: readStream(body) };
 	const response = new Response(body);
@@ -47,13 +49,30 @@ function foreignBody(body: FormData | Blob): Error {
 
 /** The bytes of a stream. It can be read only once, and `retry()` sends it again. */
 const streams = new WeakMap<ReadableStream, Promise<Uint8Array>>();
+/** What ends the reading of a stream, by its bytes */
+const readings = new WeakMap<Promise<Uint8Array>, AbortController>();
 
 function readStream(stream: ReadableStream): Promise<Uint8Array> {
 	const known = streams.get(stream);
 	if (known) return known;
-	const bytes = read(responseOf(stream), stream);
+	const reading = new AbortController();
+	const { body } = responseOf(stream);
+	const source = (body ?? stream).pipeThrough(new TransformStream(), { signal: reading.signal });
+	const bytes = read(new Response(source), stream);
 	streams.set(stream, bytes);
+	readings.set(bytes, reading);
 	return bytes;
+}
+
+/** Cancels a stream whose bytes nobody needs any more; undefined when they do not come from one */
+export function stopOf(bytes: Promise<Uint8Array>): (() => void) | undefined {
+	const reading = readings.get(bytes);
+	if (!reading) return undefined;
+	return () => {
+		const reason = "reading the ReadableStream was stopped, because its request had ended";
+		const hint = "give each request a stream of its own, or more time.";
+		reading.abort(encodeError(new ReadableStream(), { codec: CODEC, reason, hint }));
+	};
 }
 
 function responseOf(stream: ReadableStream): Response {
@@ -70,6 +89,7 @@ function read(response: Response, body: WebBody): Promise<Uint8Array> {
 	const bytes = response.arrayBuffer().then(
 		(buffer) => new Uint8Array(buffer),
 		(cause) => {
+			if (cause instanceof CodecError) throw cause;
 			const reason = `reading the body failed: ${toError(cause).message.split("\n", 1)[0]}`;
 			// Node says so when a stream gives texts
 			const hint =

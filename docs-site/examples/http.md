@@ -95,7 +95,7 @@ An object is sent as JSON. For another format set the `Content-Type` header.
 
 ## Forms and Files
 
-`FormData`, `URLSearchParams`, `Blob`, `File`, `ArrayBuffer` and `ReadableStream` are sent as `fetch()` sends them, by a client and by a mock, with their own `Content-Type`:
+`FormData`, `URLSearchParams`, `Blob`, `File`, `ArrayBuffer`, typed arrays and `ReadableStream` are sent as `fetch()` sends them, by a client and by a mock, with their own `Content-Type`:
 
 ```typescript
 interface FileApi {

@@ -27,6 +27,8 @@ export interface DispatchOptions {
 	proxy?: boolean;
 	/** Names that a hook can use for the message, when these are others than its type */
 	names?: readonly string[];
+	/** When the message arrived, on the clock of performance.now(), if it had to wait since then. Default: now. */
+	arrivedAt?: number;
 	/** Further condition of the component, for example the connection */
 	accepts?: (hook: Hook) => boolean;
 }

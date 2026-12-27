@@ -4,7 +4,7 @@
 
 import { types } from "node:util";
 import { isDeepEqual } from "../components/base/expect/deep-equal";
-import { isWebBody, type WebBody } from "../web-values";
+import { bytesOf, isWebBody, type WebBody } from "../web-values";
 
 const HIDDEN = "***";
 /** In the place of a secret that is not the expected one */
@@ -25,11 +25,9 @@ const QUOTED = new RegExp(
 );
 const HEADER = /\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*:\s*)(?!["'\\*])([^\r\n"']+)/gi;
 const PLAIN = new RegExp(`((?:^|[^\\w-])(?:${SECRET_WORD})\\s*[=:]\\s*)(?!\\\\?["']|\\*{3})([^\\s&,;"'}\\])]+)`, "gi");
-/** A field of a multipart body: its headers, an empty line and its value up to the next boundary */
-const FORM_PART = new RegExp(
-	`(form-data;[^\\r\\n]*\\bname="(?:${SECRET_WORD})"[^\\r\\n]*(?:\\r\\n[^\\r\\n]+)*\\r\\n\\r\\n)([\\s\\S]*?)(?=\\r\\n--|$)`,
-	"gi"
-);
+/** The headers of a field of a multipart body, and the empty line before its value. Without that line it matches too. */
+const FORM_HEADERS = /form-data;[^\r\n]*(?:\r\n[^\r\n]+)*(\r\n\r\n)?/gi;
+const SECRET_FORM_NAME = new RegExp(`\\bname="(?:${SECRET_WORD})"`, "i");
 
 /**
  * Every pattern above needs one of these. Most texts and bytes have none, and the search for one is fast in large
@@ -52,16 +50,34 @@ type Hide = (secret: string, pattern: RegExp) => string;
 
 function hideIn(text: string, hide: Hide): string {
 	if (!MAY_HAVE_SECRET.test(text)) return text;
-	return text
+	const plain = text
 		.replace(PEM_KEY, (key: string) => hide(key, PEM_KEY))
 		.replace(URL_PASSWORD, (_, start: string, secret: string) => `${start}:${hide(secret, URL_PASSWORD)}@`)
 		.replace(
 			QUOTED,
 			(_, start: string, quote: string, secret: string) => `${start}${quote}${hide(secret, QUOTED)}${quote}`
-		)
-		.replace(FORM_PART, (_, start: string, secret: string) => `${start}${hide(secret, FORM_PART)}`)
+		);
+	return hideFormValues(plain, hide)
 		.replace(HEADER, (_, name: string, colon: string, secret: string) => `${name}${colon}${hide(secret, HEADER)}`)
 		.replace(PLAIN, (_, start: string, secret: string) => `${start}${hide(secret, PLAIN)}`);
+}
+
+/** The value of a secret field of a multipart body ends at the next boundary */
+function hideFormValues(text: string, hide: Hide): string {
+	const headers = new RegExp(FORM_HEADERS);
+	let result = "";
+	let end = 0;
+	for (let match = headers.exec(text); match; match = headers.exec(text)) {
+		const [block, emptyLine] = match;
+		if (!emptyLine || !SECRET_FORM_NAME.test(block)) continue;
+		const start = headers.lastIndex;
+		const boundary = text.indexOf("\r\n--", start);
+		result += text.slice(end, start);
+		end = boundary < 0 ? text.length : boundary;
+		result += hide(text.slice(start, end), FORM_HEADERS);
+		headers.lastIndex = end;
+	}
+	return result + text.slice(end);
 }
 
 /** A value that redactPair() has hidden already says no more than that */
@@ -458,6 +474,7 @@ export function printBytes(bytes: Uint8Array): PrintedBytes {
 /** A body of the web platform as messages and reports show it. A Blob or a stream is not read for that. */
 export function printWebBody(body: WebBody): object {
 	if (types.isArrayBuffer(body)) return { ...printBytes(new Uint8Array(body)), __type: "ArrayBuffer" };
+	if (types.isDataView(body)) return { ...printBytes(bytesOf(body)), __type: "DataView" };
 	if (body instanceof FormData || body instanceof URLSearchParams) {
 		const fields: [string, unknown][] = [...body.entries()];
 		const entries = fields.map(([name, value]) => [name, isSecretField({}, name) ? HIDDEN : value]);

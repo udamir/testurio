@@ -199,12 +199,15 @@ A client sends these bodies in a request, a mock in its answer. A `Content-Type`
 | `URLSearchParams` | `application/x-www-form-urlencoded;charset=UTF-8` | text |
 | `Blob`, `File` | its `type`, else `application/octet-stream` | what the type says |
 | `ReadableStream` | `application/octet-stream` | `Uint8Array` |
-| `ArrayBuffer`, `Uint8Array`, `Buffer` | `application/octet-stream` | `Uint8Array` |
+| `Buffer`, `Uint8Array` and other typed arrays, `ArrayBuffer`, `DataView` | `application/octet-stream` | `Uint8Array` |
+| A body without any bytes, for example an empty `URLSearchParams` | as above | `undefined` |
 
-- The service type says what is sent. Handlers get the type that arrives: for `body: FormData` a handler of the server has `body: Uint8Array`. For a `Blob` or a `ReadableStream` it is `unknown`, because the `Content-Type` decides.
+- The service type says what is sent. Handlers get the type that arrives: for `body: FormData` a handler of the server has `body: Uint8Array`. For a `Blob` or a `ReadableStream` it is `unknown`, because the `Content-Type` decides. The type also has `undefined` where the body can be empty, as for `URLSearchParams`.
+- `proxy()` returns the message as it arrived, or as a client or a mock writes it: `proxy((request) => ({ ...request, body: form }))`.
 - Leave the `Content-Type` of a `FormData` out. Without the boundary nobody can read the parts.
 - A `ReadableStream` is read to its end before the message is sent. The time limit of the request holds for this too.
 - A stream can be read only once, so its bytes are kept: each attempt of [`retry()`](/guide/polling-and-retry) sends the same ones. A stream that something else has read is the error [`ERR_ENCODE`](/api/errors#err_encode).
+- A stream is cancelled when its request ends before all of it has been read. Another request with this stream is `ERR_ENCODE`. A mock whose stream never ends gives the warning [`WARN_OPEN_STREAM`](/api/errors#warn_open_stream).
 - A `Map`, a `Set` and other objects that JSON would turn into `{}` are the error `ERR_ENCODE` too. Its text says what to write instead. Classes with `toJSON()` or with fields of their own are sent as before.
 - Reports show the entries of a form, with [secret fields hidden](/guide/errors-and-warnings#secrets-are-hidden), and the name, type and size of a file. They never read a stream or a file.
 

@@ -6,6 +6,7 @@ import { withLimit } from "../../execution/time-limit";
 import type { DisconnectReason, IAsyncClientAdapter } from "../../protocols/base";
 import { createDeferred } from "../../utils";
 import { CLOSE_LIMIT } from "../base/connection-traffic";
+import type { Step } from "../base/step.types";
 
 /** Runs tasks one after another. A task that fails does not stop the following ones. */
 export class TaskQueue {
@@ -34,6 +35,8 @@ export class ServerConnection {
 	ending?: string;
 	/** Its end has been handled, after all its messages */
 	isDone = false;
+	/** The wait step of each test case that its end was for */
+	readonly endTakenBy = new Map<string | undefined, Step>();
 	/** Set while the server closes it: the hooks of its end have not run yet */
 	closing?: Promise<void>;
 	/** State of the connection hooks when it was last offered to them */

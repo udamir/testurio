@@ -223,6 +223,12 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	// Hook Matching
 	// =========================================================================
 
+	protected override strictOrderHint(step: Step): string {
+		const { request } = step.params as { request?: Step };
+		if (!request || (request.params as { retry?: unknown }).retry === undefined) return super.strictOrderHint(step);
+		return "remove strictOrder to accept it. A request with retry() ends with its response, so no step can wait for it.";
+	}
+
 	/** A response goes to the hooks of its request, see `registerHook()`. Nothing else arrives at a client. */
 	protected createHookMatcher(): (message: unknown) => boolean {
 		return () => false;
