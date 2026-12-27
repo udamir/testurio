@@ -13,6 +13,8 @@ import { openSocket, startWsServer } from "../helpers/ws-peers";
 const FILE = "interrupt/interrupt.test.ts";
 const STOPPING = "Stopping. Press Ctrl+C again to end at once.";
 const isWindows = process.platform === "win32";
+/** Of a process that Windows itself has ended because of Ctrl+C: 0xC000013A */
+const STATUS_CONTROL_C_EXIT = -1073741510;
 
 const CLEANUP = ["cleanup", "stop own", "dispose", "stopping proxy", "stop proxy"];
 
@@ -40,11 +42,14 @@ async function pressAgain(terminal: Terminal): Promise<void> {
 	terminal.press(CTRL_C);
 }
 
+/** On Windows `node-pty` tells the end of a process so much later (ms): FLUSH_DATA_INTERVAL */
+const END_DELAY = isWindows ? 1000 : 0;
+
 /** Milliseconds from now to the end */
 async function timeToEnd(terminal: Terminal): Promise<number> {
 	const start = Date.now();
 	await terminal.ended();
-	return Date.now() - start;
+	return Date.now() - start - END_DELAY;
 }
 
 describe("Ctrl+C", { timeout: 90_000 }, () => {
@@ -253,7 +258,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 			await delay(150);
 			terminal.press(CTRL_C);
 			// Or by the signal itself, when it comes before the handler
-			expect([130, 1002]).toContain(await terminal.ended());
+			expect([130, isWindows ? STATUS_CONTROL_C_EXIT : 1002]).toContain(await terminal.ended());
 			const count = (word: string) => terminal.events.filter((event) => event.startsWith(`${word} `)).length;
 			expect(count("stop")).toBe(count("start"));
 		});

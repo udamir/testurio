@@ -22,7 +22,7 @@ describe("T-99: kept components of the command", { timeout: 90_000 }, () => {
 		expect(result.pids.size).toBe(1);
 		expect(lives(result)).toEqual(ONCE);
 		expect(result.output.match(/^Test files share one process: .*$/gm)).toEqual([
-			'Test files share one process: lifetime "run" in kept/components.ts',
+			`Test files share one process: lifetime "run" in ${path.normalize("kept/components.ts")}`,
 		]);
 	});
 
