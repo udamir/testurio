@@ -7,25 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **`@testurio/vitest`:** each test case is a test of Vitest 5, with a filter, retries, flows and run buttons in VS Code.
-- **`testurio run`:** runs the tests with Vitest, cleans up on Ctrl+C and fails when a filter finds nothing.
-- **Reporter for Vitest:** `TesturioReporter` shows steps and warnings, and gives one `AllureReporter` the results of all test files; tests with equal names stay apart.
-- **Live view:** `testurio run` and `TesturioReporter` show the running test cases with their steps in the terminal; `--view plain` or `view: "plain"` switches it off. `ConsoleReporter` respects `NO_COLOR`.
-- **Debugging:** time limits are off while a debugger is attached, so a breakpoint no longer fails the test.
-- **Cleanup:** mocks and waits in `after()` work when `timeout` ends the test case during its setup.
-- **Breaking, waits:** every wait step accepts what arrived before it began, so parallel calls pass in any order; `strictOrder: true` checks the order.
-- **HTTP bodies:** `FormData`, `URLSearchParams`, `Blob`, `File`, typed arrays, `ArrayBuffer` and `ReadableStream` are sent correctly; a `Map` or `Set` is an error instead of `{}`.
-- **Doubled messages:** a queue message that comes again after its wait step gives a warning.
-- **Kept components:** with `lifetime: "run"` a proxy, server or client starts once and keeps its connections for all scenarios.
-- **gRPC:** a client or proxy reaches its backend again with the next call after an outage, not only after a pause.
-- **`testurio generate`, gRPC streams:** message names and types are the ones that arrive; generate your files again.
-- **Allure and own reporters:** a test file that does not load and an unhandled error are a failed result with the cause; in Allure also a failing `stop()`.
-- **Secrets:** passwords and tokens inside a `Map`, `Set` or `Error` and inside bytes are hidden from reporters and error messages too; `JsonReporter` also hides those in objects of a class.
-- **Errors:** no colour codes in differences when `NO_COLOR` is set; on Windows, places are relative to the project under Vitest too.
-- **Reporter types:** typos in error codes, step types and `metadata` no longer compile; [declare the names](https://udamir.github.io/testurio/advanced/custom-reporter.html) of your own components.
-- **Breaking, message queues:** Redis Pub/Sub sends plain payloads and gives a message once when several patterns match, `message.topic` is always the real topic, and wrong topics and options do not compile; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).
-- **RabbitMQ and Kafka:** `publish()` takes options such as `correlationId`, `replyTo` and `partition`, also as a function; `null` is a tombstone on Kafka.
-- **RabbitMQ fixes:** each hook whose pattern matches gets the message, `x-death` and times are readable, and with `autoAck: false` a failed hook sends the message to the dead letter queue.
+- **Breaking:** wait steps accept earlier messages, queue messages have real topics and typed options, and generated gRPC names change; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).
+- **`@testurio/vitest`:** each test case is a test of Vitest 5, with filters, retries, flows and run buttons in VS Code.
+- **`testurio run`:** runs the tests with a live view of their steps and cleans up on Ctrl+C.
+- **Kept components:** with `lifetime: "run"` a proxy, server or client starts once for all scenarios.
+- **Message queues:** `publish()` takes options such as `correlationId` and `partition`, and a message that comes twice gives a warning.
+- **Fixes:** `FormData`, `Blob` and typed arrays are sent correctly, breakpoints cause no timeouts, and more secrets are hidden in reports.
 
 ## [0.9.1] - 2026-12-26
 
