@@ -72,8 +72,7 @@ export class OutsideErrors {
 				if (!this.told.has(keyOf(module, error))) add(error, fileOf(module));
 			}
 		}
-		const isOpen = (module: TestModule) => ["queued", "pending"].includes(module.state());
-		const ended = isCancelled ? [] : modules.filter(isOpen);
+		const ended = isCancelled ? [] : modules.filter(isUnfinished);
 		const lost = new Set(ended.filter((module) => !this.crashed.has(module)));
 		for (const error of unhandled) {
 			// A blob has the end of a process without its text
@@ -88,6 +87,11 @@ export class OutsideErrors {
 		for (const module of lost) add({ message: PROCESS_ENDED }, fileOf(module));
 		return [...runs.values()].map(({ name, file, errors }) => ({ name, file, errors }));
 	}
+}
+
+/** A file without a worker did not start, for example after --bail. Merged reports do not tell that a run was cancelled */
+function isUnfinished(module: TestModule): boolean {
+	return ["queued", "pending"].includes(module.state()) && module.diagnostic().workerId > 0;
 }
 
 /** The file and the describe() calls that belong to no scenario */
