@@ -333,14 +333,15 @@ export interface ISyncProtocol<M extends SyncOperations = SyncOperations, TReq =
 	/** Text of an answer that the protocol regards as a failure, such as `5 NOT_FOUND`: no schema describes it */
 	describeFailure?(response: unknown): string | undefined;
 
+	/**
+	 * The form in which the hooks of an operation get a request, for example with numbers in the query where its schema says
+	 * number.
+	 * The same object for the same request and operation. Default: the request itself
+	 */
+	requestForHooks?(operation: string, request: unknown): unknown;
+
 	/** The form in which the schema of an operation describes a request. Default: the request itself */
 	requestForSchema?(operation: string, request: unknown): unknown;
-
-	/**
-	 * The opposite for `validate()` of a hook: the result of the schema with the parts of the request that
-	 * `requestForSchema()` had replaced. Default: the result itself
-	 */
-	requestFromSchema?(operation: string, result: unknown, request: unknown): unknown;
 }
 
 /** A part of a request or an answer that cannot be sent */
@@ -451,6 +452,12 @@ export interface ISyncServerAdapter {
 		handler: (messageType: string, request: TReq, context?: RequestContext) => Promise<RequestOutcome<TRes>>
 	): void;
 
+	/**
+	 * Called for a proxy. What is no request goes straight to this backend, for example a WebSocket on the port of an
+	 * HTTP server. It may change while the server runs.
+	 */
+	forwardTo?(backend: () => ISyncClientAdapter | undefined): void;
+
 	/** Stop server */
 	stop(): Promise<void>;
 }
@@ -479,11 +486,15 @@ export interface ISyncClientAdapter {
  *
  * @template M - Messages definition type
  * @template TConnectParams - Protocol-specific connection parameters type
+ * @template TContext - What the protocol tells about a connection of a server
  */
-export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnectParams = unknown>
+export interface IAsyncProtocol<M extends AsyncMessages = AsyncMessages, TConnectParams = unknown, TContext = unknown>
 	extends IBaseProtocol<M, IAsyncServerAdapter, IAsyncClientAdapter> {
 	/** Phantom type for connection parameters inference */
 	readonly $connectParams?: TConnectParams;
+
+	/** Phantom type for the context of a connection */
+	readonly $context?: TContext;
 
 	/** Find what is wrong with the reason that a server gives to `disconnect()`, when the test is declared */
 	checkDisconnect?(reason: DisconnectReason): InvalidPart | undefined;
@@ -614,6 +625,23 @@ export type ProtocolConnectParams<P> = P extends { $connectParams?: infer C }
 		: C
 	: Record<string, unknown>;
 
+/**
+ * What a protocol with messages takes as its service. An interface and a type literal both fit.
+ */
+export interface MessageService {
+	/** Messages of the client by name, with their data */
+	clientMessages: object;
+	/** Messages of the server by name, with their data. `{}` for a server that sends none */
+	serverMessages: object;
+}
+
+/**
+ * What a protocol tells about a connection: its path and headers, metadata or address. `unknown` for a protocol that
+ * does not name it.
+ * @template P - Protocol type
+ */
+export type ProtocolContext<P> = P extends { $context?: infer C } ? C : unknown;
+
 // =============================================================================
 // Loose Mode Detection (Flexible Protocol Types)
 // =============================================================================
@@ -710,31 +738,53 @@ export type AsyncServerMessageType<A> =
 
 /**
  * Extract client message payload type with loose mode fallback.
- * Returns `unknown` for loose mode protocols, typed payload for strict mode.
+ * Returns `TLoose` for loose mode protocols, typed payload for strict mode.
  *
  * @template A - Protocol type
  * @template K - Message type key
+ * @template TLoose - The type without a service
  */
-export type ExtractClientPayload<A, K> =
+export type ExtractClientPayload<A, K, TLoose = unknown> =
 	IsAsyncLooseMode<ProtocolMessages<A>> extends true
-		? unknown
-		: K extends keyof ClientMessages<ProtocolMessages<A>>
-			? ClientMessages<ProtocolMessages<A>>[K]
-			: unknown;
+		? TLoose
+		: ClientMessages<ProtocolMessages<A>>[K & keyof ClientMessages<ProtocolMessages<A>>];
 
 /**
  * Extract server message payload type with loose mode fallback.
- * Returns `unknown` for loose mode protocols, typed payload for strict mode.
+ * Returns `TLoose` for loose mode protocols, typed payload for strict mode.
  *
  * @template A - Protocol type
  * @template K - Message type key
+ * @template TLoose - The type without a service
  */
-export type ExtractServerPayload<A, K> =
+export type ExtractServerPayload<A, K, TLoose = unknown> =
 	IsAsyncLooseMode<ProtocolMessages<A>> extends true
-		? unknown
-		: K extends keyof ServerMessages<ProtocolMessages<A>>
-			? ServerMessages<ProtocolMessages<A>>[K]
-			: unknown;
+		? TLoose
+		: ServerMessages<ProtocolMessages<A>>[K & keyof ServerMessages<ProtocolMessages<A>>];
+
+/** The messages of a service as a step receives them: a schema can say more about them than about those that are sent */
+type AsReceived<M> = M extends { received: infer R } ? R : M;
+
+/** `ExtractClientPayload` for the steps that receive the message */
+export type ReceivedClientPayload<A, K, TLoose = unknown> = ExtractClientPayload<
+	{ $types: AsReceived<ProtocolMessages<A>> },
+	K,
+	TLoose
+>;
+
+/** `ExtractServerPayload` for the steps that receive the event */
+export type ReceivedServerPayload<A, K, TLoose = unknown> = ExtractServerPayload<
+	{ $types: AsReceived<ProtocolMessages<A>> },
+	K,
+	TLoose
+>;
+
+/** One side of an operation as a step receives it. `TOther` when only the message that is sent is known */
+export type ReceivedSide<TOperation, TSide extends "request" | "response", TOther> = TOperation extends {
+	received: { readonly [P in TSide]: infer R };
+}
+	? R
+	: TOther;
 
 // =============================================================================
 // Async Message Format Types

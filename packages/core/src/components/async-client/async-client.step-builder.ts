@@ -160,10 +160,10 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * @param eventType - Event type to match
 	 * @param options - Optional settings: matcher to filter by payload
 	 */
-	onEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
+	onEvent<K extends AsyncServerMessageType<P>, TLoose = unknown>(
 		eventType: K,
-		options?: { matcher?: (payload: TPayload) => boolean }
-	): AsyncClientHookBuilder<TPayload> {
+		options?: { matcher?: (payload: ExtractEventPayload<P, K, TLoose>) => boolean }
+	): AsyncClientHookBuilder<ExtractEventPayload<P, K, TLoose>> {
 		const check = this.argumentsOf("onEvent");
 		check.name("eventType", eventType);
 		check.hookOptions(options);
@@ -178,7 +178,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "hook",
 			},
-			AsyncClientHookBuilder<TPayload>
+			AsyncClientHookBuilder<ExtractEventPayload<P, K, TLoose>>
 		);
 	}
 
@@ -191,10 +191,10 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * @param options.matcher - Filter by payload
 	 * @param options.strictOrder - An event before the step started is an error
 	 */
-	waitEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
+	waitEvent<K extends AsyncServerMessageType<P>, TLoose = unknown>(
 		eventType: K,
-		options?: { matcher?: (payload: TPayload) => boolean } & WaitOptions
-	): AsyncClientHookBuilder<TPayload> {
+		options?: { matcher?: (payload: ExtractEventPayload<P, K, TLoose>) => boolean } & WaitOptions
+	): AsyncClientHookBuilder<ExtractEventPayload<P, K, TLoose>> {
 		const check = this.argumentsOf("waitEvent");
 		check.name("eventType", eventType);
 		check.hookOptions(options, ["matcher", "strictOrder"]);
@@ -210,7 +210,7 @@ export class AsyncClientStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "wait",
 			},
-			AsyncClientHookBuilder<TPayload>
+			AsyncClientHookBuilder<ExtractEventPayload<P, K, TLoose>>
 		);
 	}
 }

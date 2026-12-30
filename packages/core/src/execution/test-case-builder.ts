@@ -11,6 +11,9 @@ import { captureSourceFrame, formatSourceFrame } from "../components/base/expect
 import type { Step } from "../components/base/step.types";
 import { stepOperation } from "../components/base/wait-message";
 import { createError } from "../errors/create-error";
+import { isGiven, resolveComponent } from "../extend/contract";
+import { entryCall } from "../extend/entry";
+import type { GivenComponent } from "../extend/types";
 import { componentHint, duplicateComponent, invalidArgument, isComponent } from "./argument-checks";
 import type { TestPhase } from "./execution.types";
 
@@ -135,7 +138,7 @@ export class TestCaseBuilder implements ITestCaseContext {
 	registerStep(step: Step): void {
 		this.checkNotSealed(step.type, stepOperation(step) ?? step.description);
 		const declaration: { stack?: string } = {};
-		Error.captureStackTrace(declaration, this.registerStep);
+		Error.captureStackTrace(declaration, entryCall() ?? this.registerStep);
 		this.declarations.set(step, declaration);
 		if (this.currentPhase === "after") this.firstCleanupStep ??= this.steps.length;
 		this.steps.push(step);
@@ -184,11 +187,14 @@ export class TestCaseBuilder implements ITestCaseContext {
 	 * });
 	 * ```
 	 */
-	use<TStepBuilder>(component: Component<TStepBuilder>): TStepBuilder {
-		if (!isComponent(component)) {
+	use<TStepBuilder>(component: GivenComponent<TStepBuilder>): TStepBuilder;
+	// The type of the steps comes from the same component as the steps
+	use(given: object): unknown {
+		if (!isComponent(given) && !isGiven(given)) {
 			const owner = this._testCaseName === undefined ? undefined : `test case "${this._testCaseName}"`;
-			throw invalidArgument({ method: "use", owner }, "component", "a component", component, componentHint(component));
+			throw invalidArgument({ method: "use", owner }, "component", "a component", given, componentHint(given));
 		}
+		const { component, steps } = resolveComponent(given);
 		this.checkNotSealed("use", component.name);
 
 		const known = this.components.get(component.name);
@@ -204,6 +210,6 @@ export class TestCaseBuilder implements ITestCaseContext {
 		}
 
 		// Return the step builder from the component
-		return component.createStepBuilder(this);
+		return steps(this);
 	}
 }

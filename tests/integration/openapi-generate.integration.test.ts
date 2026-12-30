@@ -176,11 +176,11 @@ export const createPetBody = z.object({
 
 			const result = buildOperationsMap(spec as Record<string, unknown>, ops, exportedNames);
 
-			// Unified shape: inline mapped type derived via z.infer — no testurio dependency.
+			// Unified shape: inline mapped type derived via z.input — no testurio dependency.
 			expect(result.serviceInterface).toContain("export type PetStore = {");
 			expect(result.serviceInterface).toContain("[K in keyof typeof operations]");
-			expect(result.serviceInterface).toContain('request: z.infer<(typeof operations)[K]["request"]>');
-			expect(result.serviceInterface).toContain('response: z.infer<(typeof operations)[K]["response"]>');
+			expect(result.serviceInterface).toContain('request: z.input<(typeof operations)[K]["request"]>');
+			expect(result.serviceInterface).toContain('response: z.input<(typeof operations)[K]["response"]>');
 			expect(result.serviceInterface).not.toContain("InferSyncService");
 			expect(result.serviceInterface).not.toContain("export interface PetStore");
 
@@ -255,10 +255,10 @@ export const createPetBody = z.object({
 			expect(content).toContain("z.int()");
 			expect(content).toContain("z.string()");
 
-			// Service type derived via inline mapped type + z.infer
+			// Service type derived via inline mapped type + z.input
 			expect(content).toContain("export type PetStore = {");
 			expect(content).toContain("[K in keyof typeof operations]");
-			expect(content).toContain('z.infer<(typeof operations)[K]["request"]>');
+			expect(content).toContain('z.input<(typeof operations)[K]["request"]>');
 			expect(content).not.toContain("export interface PetStore");
 			// Standalone Protocol Schema artifact is gone
 			expect(content).not.toContain("// ===== Protocol Schema =====");
@@ -312,7 +312,7 @@ export const createPetBody = z.object({
 
 			// Service type derived inline (no testurio dependency)
 			expect(content).toContain("export type PetStoreSplit = {");
-			expect(content).toContain('z.infer<(typeof operations)[K]["request"]>');
+			expect(content).toContain('z.input<(typeof operations)[K]["request"]>');
 			expect(content).not.toContain("InferSyncService");
 			expect(content).toContain("export const operations");
 
@@ -781,11 +781,11 @@ paths:
 
 			const content = files[0].content;
 
-			// Service type derived inline via mapped type + z.infer — no testurio dependency.
+			// Service type derived inline via mapped type + z.input — no testurio dependency.
 			expect(content).not.toContain("from 'testurio'");
 			expect(content).not.toContain("InferSyncService");
 			expect(content).toContain("export type PetStore = {");
-			expect(content).toContain('z.infer<(typeof operations)[K]["request"]>');
+			expect(content).toContain('z.input<(typeof operations)[K]["request"]>');
 			expect(content).not.toMatch(/^export interface PetStore/m);
 		}, 60000);
 	});

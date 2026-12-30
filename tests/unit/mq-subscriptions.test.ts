@@ -227,7 +227,7 @@ describe("Schemas of topics and patterns (T-04)", () => {
 		expect({ got, text }).toEqual({ got: ["constructor.*", "#"], text: "" });
 	});
 
-	it("validate() of a wait for several names takes the first schema that accepts, and its result", async () => {
+	it("validate() of a wait for several names passes when one schema accepts, and the payload stays", async () => {
 		const seen: unknown[] = [];
 		const { failure } = await waitFor({
 			schema: { "orders.*": schemas.user, "#": schemas.order.extend({ note: z.string().default("none") }) },
@@ -238,7 +238,7 @@ describe("Schemas of topics and patterns (T-04)", () => {
 			},
 		});
 		expect(failure).toBeUndefined();
-		expect(seen).toEqual([{ ...ORDER, note: "none" }]);
+		expect(seen).toEqual([ORDER]);
 	});
 });
 

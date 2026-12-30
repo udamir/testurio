@@ -142,7 +142,8 @@ const add = testCase('adds two numbers', (test) => {
 | `checkRequest(request)`, `checkAnswer(answer)` | Find what is wrong with a request or an answer before it is sent |
 | `checkMessage(operation, direction, message)` | Throw for a message that cannot be sent, and return the fields that would be lost |
 | `noPathHint` | Set it when your protocol has no use for `path` of an address. Such a path is then refused, with this text as the hint |
-| `requestForSchema(operation, request)`, `requestFromSchema(operation, result, request)` | The form in which a schema describes a request, and the way back after `.validate()` |
+| `requestForHooks(operation, request)` | The form in which the hooks of an operation get a request, as HTTP does with numbers in a query. Return the same object for the same request and operation |
+| `requestForSchema(operation, request)` | The form in which a schema describes a request. Only the check sees it |
 | `describeFailure(response)` | Text of an answer that is a failure and that no schema describes |
 
 ## Connections
@@ -296,7 +297,7 @@ The event of this protocol arrives at once, before `waitEvent()` starts. The ste
 - `isConnected` is `false` as soon as nothing can be sent.
 - The handler of `onClose()` is called exactly once, also after your own `close()`. Its reason is `{ code?, message?, error? }`. Set `error` when the end is a failure: it fails the test case unless a disconnect hook expects it.
 - The handler of `onError()` is for errors that leave the connection open. An error that ends it goes to `onClose()` only.
-- `context` is what a matcher of `onConnection()` gets.
+- `context` is what a matcher of `onConnection()` gets. Name its type in the class: `BaseAsyncProtocol<M, TConnectParams, TContext>`. Without a name it is `unknown`.
 - `forwardParams` are the parameters with which a proxy connects to its backend.
 - `close(reason)` tells the other side the reason, if your protocol can send one. `checkDisconnect(reason)` of the protocol refuses reasons that cannot be sent.
 
@@ -321,7 +322,7 @@ Name it `testurio-protocol-*` and let the user install `testurio`:
 ```json
 {
   "peerDependencies": {
-    "testurio": "^0.9.0"
+    "testurio": "^0.10.0 || ^0.11.0"
   }
 }
 ```

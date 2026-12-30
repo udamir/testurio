@@ -1,4 +1,4 @@
-import { type CatalogueCode, ERRORS, type WarningCode } from "./catalogue";
+import { type CatalogueCode, type CatalogueWarning, ERRORS, type WarningCode } from "./catalogue";
 import { type ErrorDetails, plainDetails, renderError, renderWarning } from "./render";
 import {
 	AssertionFailedError,
@@ -85,7 +85,7 @@ export interface TestWarning {
 	details: Record<string, unknown>;
 }
 
-export function createWarning(code: WarningCode, details: ErrorDetails): TestWarning {
+export function createWarning(code: CatalogueWarning, details: ErrorDetails): TestWarning {
 	const plain = plainDetails(details);
 	return { code, message: renderWarning(code, plain), details: plain };
 }

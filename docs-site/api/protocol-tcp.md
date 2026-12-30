@@ -112,11 +112,9 @@ Matchers of `onConnection()` and `waitConnection()` get a `TcpConnectionContext`
 | `certificate` | `PeerCertificate` | Certificate of the client, when `tls.ca` of the server trusts it |
 
 ```typescript
-import type { TcpConnectionContext } from '@testurio/protocol-tcp';
-
 const byCertificate = testCase('billing connects', (test) => {
   test.use(secureServer).onConnection('billing', {
-    matcher: (context) => (context as TcpConnectionContext).certificate?.subject.CN === 'billing',
+    matcher: ({ certificate }) => certificate?.subject.CN === 'billing',
   });
 });
 ```

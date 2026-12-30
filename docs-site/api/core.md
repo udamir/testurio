@@ -84,6 +84,7 @@ if (!result.passed) process.exitCode = 1;
 | `steps` | Results of the steps: `stepNumber`, `type`, `description`, `componentName`, `messageType`, `status`, `duration`, `error`, `metadata`, `assertions`. `type` is a `StepType` |
 | `totalSteps`, `passedSteps`, `failedSteps`, `skippedSteps` | Numbers of steps |
 | `duration`, `startTime`, `endTime` | Times in ms |
+| `attachments` | Files that components have attached, for example the picture of a [`Browser`](/guide/browser#pictures-and-traces): `name`, `contentType` and the absolute `path` of each. Missing when there are none |
 | `testCaseMetadata` | What `.id()`, `.tags()` and the others have set |
 
 ## testCase
@@ -129,6 +130,8 @@ The options and steps of each component are in the guide:
 | [`DataSource`](/guide/components#datasource) | `RedisAdapter`, `PostgresAdapter`, `MongoAdapter`, `ClickHouseAdapter` |
 
 All except `Publisher` and `Subscriber` have the option `lifetime`: `'scenario'` (default), `'file'` or `'run'`, see [Keep Components Running](/guide/kept-components). The options of an `AsyncClient` with `'file'` or `'run'` have the type `KeptAsyncClientOptions`.
+
+Build a component that is not here, or add steps to one of these, with [`testurio/extend`](/advanced/extend).
 
 ## Handlers
 
@@ -183,8 +186,9 @@ const validated = new HttpProtocol({
 | `schema` | — | Schemas of the operations, see [Schema Validation](/guide/schema-validation) |
 | `timeout` | `30000` | Limit for a request with its complete response in ms. `0`: no limit |
 | `maxConnections` | `128` | Limit for the open connections of one client |
+| `keepHost` | `false` | A proxy sends the `Host` of its caller on, not that of `targetAddress` |
 
-A request is `{ method, path, headers?, query?, body?, timeout? }`, a response `{ code, headers?, body? }`. A handler of a server also gets `params`, the values of the `{name}` parts of the path, and `query` as an object. `timeout` is the limit for this one request, see [Type Safety](/guide/type-safety#timeout-of-one-request).
+A request is `{ method, path, headers?, query?, body?, timeout? }`, a response `{ code, headers?, body? }`. A handler of a server also gets `params`, the values of the `{name}` parts of the path, and `query` as an object of texts, with [numbers and booleans](/guide/type-safety#query-in-a-hook) where the schema says so. `timeout` is the limit for this one request, see [Type Safety](/guide/type-safety#timeout-of-one-request).
 
 The address is `{ host, port }`. A `path` in it is refused, because paths belong in the requests and routes.
 

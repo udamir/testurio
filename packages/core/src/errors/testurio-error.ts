@@ -16,7 +16,28 @@ export interface TesturioErrorOptions {
 	cause?: unknown;
 }
 
+/**
+ * The mark of each class of testurio, by the class. Two copies of testurio in one process, for example its ESM and its
+ * CommonJS format, have two classes with one mark, so that `instanceof` works for the errors of both.
+ */
+const MARKS = new Map<unknown, symbol>();
+
+function isInstance(type: object, value: unknown): boolean {
+	const mark = MARKS.get(type);
+	// A class that a user has derived has no mark
+	if (!mark) return Function.prototype[Symbol.hasInstance].call(type, value);
+	if (typeof value !== "object" || value === null) return false;
+	// The marks are on the prototypes: nothing is read from the value itself, whose fields may throw
+	const prototype: object | null = Object.getPrototypeOf(value);
+	return prototype !== null && Reflect.has(prototype, mark);
+}
+
 export class TesturioError extends Error {
+	static [Symbol.hasInstance](value: unknown): boolean {
+		// biome-ignore lint/complexity/noThisInStatic: the class on the right of instanceof, also a derived one
+		return isInstance(this, value);
+	}
+
 	/** Stable, in contrast to the text */
 	readonly code: ErrorCode;
 	/** Values of the text. They can be serialised and hold no secrets. */
@@ -306,4 +327,22 @@ export class DropMessageError extends TesturioError {
 		super("Message dropped by hook");
 		this.name = "DropMessageError";
 	}
+}
+
+const CLASSES = {
+	TesturioError,
+	UsageError,
+	TransportError,
+	AssertionFailedError,
+	ExpectAssertionError,
+	ValidationError,
+	CodecError,
+	TimeoutError,
+	RetryTimeoutError,
+	DropMessageError,
+};
+for (const [name, type] of Object.entries(CLASSES)) {
+	const mark = Symbol.for(`testurio.${name}`);
+	MARKS.set(type, mark);
+	Object.defineProperty(type.prototype, mark, { value: true });
 }

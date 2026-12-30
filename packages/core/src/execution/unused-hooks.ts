@@ -2,7 +2,7 @@
  * Finds mocks and `on...` hooks that no message reached.
  */
 
-import { stepOperation } from "../components/base/wait-message";
+import { shownOperation } from "../components/base/wait-message";
 import { createWarning, type TestWarning } from "../errors/create-error";
 import type { StepRun } from "./step-executor";
 
@@ -18,7 +18,7 @@ export function unusedHooks(run: StepRun, end = run.steps.length): TestWarning[]
 			component: component.name,
 			componentType: component.kind,
 			hook: step.type,
-			operation: stepOperation(step),
+			operation: shownOperation(step),
 			arrived: component.describeWait?.(step, run.steps)?.arrived,
 			step: index + 1,
 		});

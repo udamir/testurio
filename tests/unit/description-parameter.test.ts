@@ -396,7 +396,7 @@ describe("Description Parameter", () => {
 				const server = test.use(wsServer);
 
 				client.sendMessage("subscribe", { channel: "updates" });
-				server.onMessage("subscribe").mockEvent("respond with subscription confirmation", "subscribed", () => ({
+				server.onMessage("subscribe").mockEvent("subscribed", "respond with subscription confirmation", () => ({
 					id: "sub-123",
 					status: "active",
 				}));

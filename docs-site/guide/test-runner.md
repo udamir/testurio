@@ -307,7 +307,7 @@ Time limits are off while a debugger is attached. What has no button is listed i
 | `testurio run`, then Ctrl+C or SIGTERM | Everything. The live view shows the scenarios whose components stop. The command ends when the cleanup is done or its limits are over |
 | `testurio run`, then Ctrl+C twice | As `vitest run` |
 | `testurio run`, then its terminal is closed (SIGHUP), or the reader of its output ends (EPIPE), for example `testurio run \| head` | As `vitest run` |
-| `vitest run`, then Ctrl+C | Processes and ports. `after()`, `stop` and the end of kept components do not run, so test data stay behind |
+| `vitest run`, then Ctrl+C | Processes and ports, but a [browser can stay](/guide/limits#browser). `after()`, `stop` and the end of kept components do not run, so test data stay behind |
 | `vitest` (watch mode), then Ctrl+C | Everything |
 | A failure, a time limit or `--bail` | Everything |
 
@@ -323,7 +323,7 @@ On Windows only a key in a console is a signal. A process that is ended from out
 
 Components that all files use, such as a proxy between two real systems, can keep running from the first to the last file: see [Keep Components Running](/guide/kept-components#several-test-files).
 
-Containers for all files start in `globalSetup` of Vitest. `inject()` gives their addresses to the tests:
+Containers for all files start in `globalSetup` of Vitest. With `testurio run` they end [after the kept components](/guide/kept-components#servers-of-globalsetup). `inject()` gives their addresses to the tests:
 
 ```typescript
 // global-setup.ts

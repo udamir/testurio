@@ -4,7 +4,6 @@
 
 import * as net from "node:net";
 import * as tls from "node:tls";
-import type { TcpConnectionContext } from "@testurio/protocol-tcp";
 import type { TlsConfig } from "testurio";
 import { testCase } from "testurio";
 import { describe, expect, it } from "vitest";
@@ -135,8 +134,8 @@ describe("TLS of the TCP protocol", () => {
 		const unknown = watch(await openClient({ host: NAME, port, tls: { ca: CERT } }));
 		await expect.poll(() => known.messages.length + unknown.messages.length).toBe(2);
 
-		const [first, second] = contexts as TcpConnectionContext[];
-		expect(first.certificate?.subject).toMatchObject({ CN: NAME });
+		const [first, second] = contexts;
+		expect(first).toMatchObject({ certificate: { subject: { CN: NAME } } });
 		expect(second).toEqual({ remoteAddress: expect.any(String), remotePort: expect.any(Number) });
 	});
 

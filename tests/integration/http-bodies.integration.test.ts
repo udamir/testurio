@@ -231,14 +231,14 @@ describe("T-FC-41: values that JSON would lose", () => {
 	it("in a transform of a proxy, on the way there and back", async () => {
 		const backend = await startBackend();
 		for (const method of ["onRequest", "onResponse"] as const) {
-			const { result } = await runMock(
-				(test, server) =>
-					test
-						.use(server)
-						[method]("save", POST)
-						.transform((message: object) => ({ ...message, body: new Map() })),
-				backend.port
-			);
+			const { result } = await runMock((test, server) => {
+				const proxy = test.use(server);
+				if (method === "onRequest") {
+					proxy.onRequest("save", POST).transform((request) => ({ ...request, body: new Map() }));
+				} else {
+					proxy.onResponse("save", POST).transform((response) => ({ ...response, body: new Map() }));
+				}
+			}, backend.port);
 			expect(result.failure?.code, method).toBe("ERR_ENCODE");
 			expect(result.error).toContain(
 				'Failed to encode "POST /x" with json codec on Server "mock": JSON would lose the Map at body and send {}'

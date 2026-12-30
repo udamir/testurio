@@ -1,0 +1,51 @@
+# Fields with a default value, required and optional
+openapi: 3.1.0
+info: { title: Defaults, version: 1.0.0 }
+paths:
+  /accounts:
+    get:
+      operationId: findAccounts
+      parameters:
+        - { name: page, in: query, required: true, schema: { type: integer, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, default: 10 } }
+        - { $ref: "#/components/parameters/Sort" }
+      responses:
+        "200":
+          description: ok
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+    post:
+      operationId: addAccount
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+      responses:
+        "201": { description: created }
+components:
+  parameters:
+    Sort: { name: sort, in: query, required: true, schema: { $ref: "#/components/schemas/Sort" } }
+  schemas:
+    Sort: { type: string, enum: [asc, desc], default: asc }
+    Currency: { type: string, default: USD, description: Of the balance }
+    # A schema that is only another name for one with a default
+    BaseCurrency: { $ref: "#/components/schemas/Currency" }
+    CurrencyRequired: { type: string, enum: [name that is taken] }
+    Limits:
+      type: object
+      required: [max]
+      properties:
+        max: { type: integer, default: 5 }
+        min: { type: integer, default: 0 }
+    Account:
+      type: object
+      required: [mode, currency, base, limits, default, required, taken]
+      properties:
+        mode: { type: string, default: demo }
+        note: { type: string, default: none }
+        currency: { $ref: "#/components/schemas/Currency" }
+        second: { $ref: "#/components/schemas/Currency" }
+        base: { $ref: "#/components/schemas/BaseCurrency", description: With a description }
+        limits: { $ref: "#/components/schemas/Limits" }
+        # Names of keywords
+        default: { type: string, default: x }
+        required: { type: array, items: { type: string }, default: [] }
+        taken: { $ref: "#/components/schemas/CurrencyRequired" }

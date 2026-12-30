@@ -13,6 +13,9 @@ import { COMMAND_ENV, cleanEnv, commandArguments, FIXTURES, readRecords, TEMP } 
 
 export const CTRL_C = "\x03";
 
+/** `exitCode` after SIGABRT */
+const ABORTED = 1006;
+
 /** The longest wait for one thing (ms) */
 const LIMIT = 40_000;
 
@@ -30,7 +33,7 @@ export class Terminal {
 			// Wide enough, so that no line of a test is broken
 			cols: 200,
 			rows: 50,
-			env: { ...cleanEnv(), NO_COLOR: "1", FORCE_COLOR: undefined, RECORD: this.records, ...env },
+			env: { ...cleanEnv(), NO_COLOR: "1", FORCE_COLOR: undefined, RECORD: this.records, RUST_BACKTRACE: "1", ...env },
 		});
 		this.pty.onData((text) => {
 			this.raw += text;
@@ -41,6 +44,8 @@ export class Terminal {
 		onTestFinished(() => {
 			if (this.exitCode === undefined) this.pty.kill(process.platform === "win32" ? undefined : "SIGKILL");
 			rmSync(this.records, { force: true });
+			// Seen a few times, and the reason is not known: Node or a native module says it here
+			if (this.exitCode === ABORTED) console.error(`The command was aborted (SIGABRT):\n${this.output}`);
 		});
 	}
 
@@ -67,9 +72,9 @@ export class Terminal {
 		this.pty.write(keys);
 	}
 
-	async until(what: string, isTrue: () => boolean): Promise<void> {
+	async until(what: string, isTrue: () => boolean, limit = LIMIT): Promise<void> {
 		for (const start = Date.now(); !isTrue(); await delay(20)) {
-			const isOver = this.exitCode !== undefined || Date.now() - start > LIMIT;
+			const isOver = this.exitCode !== undefined || Date.now() - start > limit;
 			if (isOver && !isTrue()) {
 				const state = this.exitCode === undefined ? "still runs" : `ended with ${this.exitCode}`;
 				throw new Error(`Waiting for ${what}. The command ${state}.\n${this.events.join("\n")}\n${this.output}`);
@@ -81,8 +86,8 @@ export class Terminal {
 		return this.until(`${count} x "${event}"`, () => this.events.filter((one) => one === event).length >= count);
 	}
 
-	untilText(text: string, count = 1): Promise<void> {
-		return this.until(`${count} x "${text}"`, () => this.output.split(text).length > count);
+	untilText(text: string, count = 1, limit = LIMIT): Promise<void> {
+		return this.until(`${count} x "${text}"`, () => this.output.split(text).length > count, limit);
 	}
 
 	/** @returns The exit code. 1000 and more: a signal has ended the process */

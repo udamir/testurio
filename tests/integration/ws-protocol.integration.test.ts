@@ -55,9 +55,7 @@ function newChain(options: ServerOptions = {}) {
 	return { backend, proxy, client: newClient(proxy) };
 }
 
-const matching = (check: (context: WsConnectionContext) => boolean) => ({
-	matcher: (context: unknown) => check(context as WsConnectionContext),
-});
+const matching = (matcher: (context: WsConnectionContext) => boolean) => ({ matcher });
 
 const expectPassed = (result: TestResult) => expect(result.passed, errorOf(result)).toBe(true);
 

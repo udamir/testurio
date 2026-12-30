@@ -32,7 +32,8 @@ import type {
 import { queueError } from "../mq.base/queue-error";
 import { PublisherStepBuilder } from "./publisher.step-builder";
 
-export interface PublisherOptions<T = DefaultTopics, A = UnknownPublisherAdapter> {
+/** The options of a Publisher but its schema */
+interface CommonOptions<A> {
 	/** Message queue adapter, for example `KafkaAdapter` */
 	adapter: A;
 	/**
@@ -40,10 +41,18 @@ export interface PublisherOptions<T = DefaultTopics, A = UnknownPublisherAdapter
 	 * Defaults to JSON codec.
 	 */
 	codec?: Codec;
-	/** Schemas of the payloads by topic. An invalid payload is not sent. */
-	schema?: TopicSchemas<T>;
 	/** Control auto-validation behavior */
 	validation?: MQValidationOptions;
+}
+
+export interface PublisherOptions<T = DefaultTopics, A = UnknownPublisherAdapter> extends CommonOptions<A> {
+	/** Schemas of the payloads by topic. An invalid payload is not sent. */
+	schema?: TopicSchemas<T>;
+}
+
+/** With schemas that give the topics their types */
+export interface PublisherSchemaOptions<S, A> extends CommonOptions<A> {
+	schema: S;
 }
 
 /**

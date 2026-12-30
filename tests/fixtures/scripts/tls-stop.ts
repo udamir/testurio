@@ -11,11 +11,15 @@ import { TcpProtocol } from "@testurio/protocol-tcp";
 import { WebSocketProtocol } from "@testurio/protocol-ws";
 import { HttpProtocol } from "testurio";
 
-const PROTOCOLS = { HTTP: HttpProtocol, WebSocket: WebSocketProtocol, TCP: TcpProtocol };
+const PROTOCOLS = {
+	HTTP: () => new HttpProtocol(),
+	WebSocket: () => new WebSocketProtocol(),
+	TCP: () => new TcpProtocol(),
+};
 
 const [name, client, certFile, keyFile] = process.argv.slice(2);
 const [cert, key] = [certFile, keyFile].map((file) => readFileSync(file, "utf-8"));
-const Protocol = PROTOCOLS[name as keyof typeof PROTOCOLS];
+const newProtocol = PROTOCOLS[name as keyof typeof PROTOCOLS];
 
 let listening: unknown;
 subscribe("tracing:net.server.listen:asyncStart", (message) => {
@@ -24,7 +28,7 @@ subscribe("tracing:net.server.listen:asyncStart", (message) => {
 
 for (let i = 0; i < 30; i++) {
 	const listenAddress = { host: "127.0.0.1", port: 0 };
-	const server = await new Protocol().createServer({ listenAddress, tls: { cert, key } });
+	const server = await newProtocol().createServer({ listenAddress, tls: { cert, key } });
 	if (!(listening instanceof Server)) throw new Error("the TLS server was not seen");
 	const tlsServer = listening;
 	const stopped = new Promise<void>((resolve, reject) => {

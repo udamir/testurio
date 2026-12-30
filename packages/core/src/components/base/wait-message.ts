@@ -12,6 +12,8 @@ const MAX_TYPES = 50;
 
 interface Arrival {
 	type: string;
+	/** Its name in the text: "pong" */
+	label: string;
 	count: number;
 	/** Short text of the first payload, empty when it is not known */
 	sample: string;
@@ -36,7 +38,7 @@ export class ArrivalLog {
 		return this.arrivals.find((arrival) => names.some((name) => arrival.names.has(name)));
 	}
 
-	note(type: string, payload?: unknown, names: readonly string[] = [type]): void {
+	note(type: string, payload?: unknown, names: readonly string[] = [type], label = `"${type}"`): void {
 		const known = this.byType.get(type);
 		if (known) {
 			known.count++;
@@ -44,7 +46,7 @@ export class ArrivalLog {
 		} else if (this.byType.size >= MAX_TYPES) this.more++;
 		else {
 			const sample = payload === undefined ? "" : describeValue(payload);
-			this.byType.set(type, { type, count: 1, sample, names: new Set(names) });
+			this.byType.set(type, { type, label, count: 1, sample, names: new Set(names) });
 		}
 	}
 
@@ -66,14 +68,20 @@ export function stepOperation({ params }: Step): string | undefined {
 function waitedNames(step: Step): readonly string[] {
 	const topics: unknown = Object(step.params).topics;
 	if (Array.isArray(topics)) return topics.filter((topic) => typeof topic === "string");
-	const operation = stepOperation(step);
-	return operation === undefined ? [] : [operation];
+	const operation = stepOperation(step) ?? Object(step.params).kind;
+	return typeof operation === "string" ? [operation] : [];
+}
+
+/** The name of its message as a module shows it */
+export function shownOperation(step: Step): string | undefined {
+	const label: unknown = Object(step.params).label;
+	return typeof label === "string" ? label : stepOperation(step);
 }
 
 /** What a step is about: its message, or the link of a connection */
 function stepSubject(step: Step): string | undefined {
 	const linkId = Object(step.params).linkId as unknown;
-	return stepOperation(step) ?? (typeof linkId === "string" ? linkId : undefined);
+	return shownOperation(step) ?? (typeof linkId === "string" ? linkId : undefined);
 }
 
 /** waitEvent("pong") */
@@ -98,12 +106,13 @@ export function describeWait(
 	hook: Hook,
 	log: ArrivalLog | undefined,
 	steps: readonly Step[] = [],
-	hint?: string
+	hint?: string,
+	names = waitedNames(hook.step)
 ): ErrorDetails {
 	const { step } = hook;
 	const label = stepLabel(step);
 	const type = stepOperation(step);
-	const arrival = log?.find(waitedNames(step));
+	const arrival = log?.find(names);
 	const details = { awaited: describeAwaited(step), arrived: describeArrived(log, arrival) };
 
 	if (arrival?.takenBy) {
@@ -154,10 +163,10 @@ function findLaterCause(step: Step, type: string | undefined, steps: readonly St
 function describeArrived(log: ArrivalLog | undefined, awaited: Arrival | undefined): string {
 	if (!log?.arrivals.length) return "nothing";
 	const others = log.arrivals.filter((arrival) => arrival !== awaited);
-	const texts = others.map(({ type, count }) => `"${type}" (${count})`);
+	const texts = others.map(({ label, count }) => `${label} (${count})`);
 	if (awaited) {
-		const { type, count, sample } = awaited;
-		texts.unshift(`"${type}" (${count})${sample && `, the first was ${sample}`}`);
+		const { label, count, sample } = awaited;
+		texts.unshift(`${label} (${count})${sample && `, the first was ${sample}`}`);
 	}
 	return shortList(texts, texts.length + log.more);
 }

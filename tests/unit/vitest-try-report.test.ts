@@ -8,15 +8,19 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { ResultArtifact, StepArtifact } from "../../packages/vitest/src/messages";
 import { TryReport } from "../../packages/vitest/src/try-report";
 
-const { sent, settings } = vi.hoisted(() => ({
+const { sent, results, settings } = vi.hoisted(() => ({
 	sent: [] as string[],
+	results: [] as object[],
 	settings: { oneProcess: false, steps: true, payloads: false },
 }));
 
 vi.mock("../../packages/vitest/src/vitest-api", () => ({
 	reporterSettings: () => settings,
 	currentAttempt: () => 1,
-	sendArtifact: async (_: unknown, { type }: StepArtifact | ResultArtifact) => void sent.push(type),
+	sendArtifact: async (_: unknown, artifact: StepArtifact | ResultArtifact) => {
+		sent.push(artifact.type);
+		if (artifact.type === "testurio:result") results.push(artifact.result);
+	},
 }));
 
 const start = { startTime: 1, errors: [] };
@@ -37,7 +41,10 @@ const result: TestCaseResult = {
 	skippedSteps: 0,
 };
 
-beforeEach(() => void sent.splice(0));
+beforeEach(() => {
+	sent.splice(0);
+	results.splice(0);
+});
 
 it("sends no steps of a test case that ends at once", async (context) => {
 	const report = new TryReport(context, { shown: new Set(), places: [] });
@@ -62,4 +69,16 @@ it("sends the steps of a test case that takes longer, before its result", async 
 		start
 	);
 	expect(sent).toEqual(["testurio:step", "testurio:result"]);
+});
+
+it("T-12: the result of a flow has no attachments when none of its test cases has a file", async (context) => {
+	const report = new TryReport(context, { shown: new Set(), places: [] });
+	report.add(result);
+	report.add(result);
+	await report.end(
+		testCase("Pay", () => {}),
+		start
+	);
+	expect(results).toHaveLength(1);
+	expect(results[0]).not.toHaveProperty("attachments");
 });

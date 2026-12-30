@@ -12,6 +12,7 @@ import { toHeaderList } from "./headers";
 import type { HttpHeaders, HttpResponse } from "./http.types";
 import { encodeContent } from "./proxy";
 import { isQueryValue, queryValues } from "./query";
+import { accepts, plainValue } from "./query-values";
 import { compilePath, fieldsOfSchema, METHOD, routeOfSchema } from "./routes";
 import { stopOf } from "./web-body";
 import type { EncodedResponse } from "./wire.types";
@@ -124,14 +125,6 @@ export function requestForSchema(schema: SchemaLike | undefined, request: unknow
 	return view;
 }
 
-/** The result of a schema with the real path instead of the template, and with the parameters of the path */
-export function requestFromSchema(schema: SchemaLike | undefined, result: unknown, request: unknown): unknown {
-	const template = routeOfSchema(schema).path;
-	if (!isObject(result) || !isObject(request) || template === undefined || result.path !== template) return result;
-	const { path, params } = request;
-	return { ...(params !== undefined && { params }), ...result, path };
-}
-
 function isPathOf(template: string, path: string): boolean {
 	if (!template.includes("{")) return false;
 	try {
@@ -141,32 +134,17 @@ function isPathOf(template: string, path: string): boolean {
 	}
 }
 
-function accepts(schema: unknown, value: unknown): boolean {
-	if (!isObject(schema) || typeof schema.parse !== "function") return false;
-	try {
-		schema.parse(value);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 /** Everything in a query is text. A value becomes a number, true, false or a list where its schema wants that. */
 function typedQuery(query: Record<string, unknown>, fields: Record<string, unknown>): Record<string, unknown> {
 	return Object.fromEntries(
 		Object.entries(query).map(([name, value]) => {
-			const texts = Array.isArray(value) ? value : [value];
-			if (!texts.every((text) => typeof text === "string")) return [name, value];
-			const values = texts.map(plainValue);
-			const candidates = Array.isArray(value) ? [value, values] : [value, values[0], texts, values];
+			const items = Array.isArray(value) ? value : [value];
+			if (!items.every((item) => ["string", "number", "boolean"].includes(typeof item))) return [name, value];
+			const values = items.map((item) => plainValue(item) ?? item);
+			const candidates = Array.isArray(value) ? [value, values] : [value, values[0], items, values];
 			return [name, candidates.find((candidate) => accepts(fields[name], candidate)) ?? value];
 		})
 	);
-}
-
-function plainValue(text: string): unknown {
-	if (text === "true" || text === "false") return text === "true";
-	return text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : text;
 }
 
 function withNamesOf(fields: Record<string, unknown>, headers: Record<string, unknown>): Record<string, unknown> {

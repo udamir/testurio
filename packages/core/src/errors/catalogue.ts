@@ -17,8 +17,8 @@ export const ERRORS = {
 	ERR_DUPLICATE_COMPONENT: {
 		type: "UsageError",
 		text: [
-			'Two different components are named "{name}" ({typeA} and {typeB}).',
-			"  Fix: give every component its own name, or pass the same object to use().",
+			'{what|Two different components are named} "{name}" ({typeA} and {typeB}).',
+			"  Fix: {hint|give every component its own name, or pass the same object to use().}",
 		],
 	},
 	ERR_ASYNC_BUILDER: {
@@ -68,6 +68,20 @@ export const ERRORS = {
 		text: [
 			'{componentType} "{component}": {handler}() after {answer}() in {hook}("{operation}") would never run.',
 			"  Fix: put {handler}() before {answer}().",
+		],
+	},
+	ERR_MODULE_CONTRACT: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" was made for another version of testurio: by {madeBy} with contract {contract}, this is {version} with contract {known}.',
+			"  Fix: install a version of the module for this testurio.",
+		],
+	},
+	ERR_OTHER_COPY: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" comes from testurio {madeBy}, but testurio {version} runs this scenario.',
+			"  Fix: install one version of testurio, or let the module take the component as an argument.",
 		],
 	},
 	ERR_OVERLAPPING_MOCK: {
@@ -221,9 +235,13 @@ export const ERRORS = {
 			"  Fix: {hint}",
 		],
 	},
+	ERR_ACTION_TIMEOUT: {
+		type: "TimeoutError",
+		text: ['Timeout after {timeout}ms: {componentType} "{component}" did not end {method}.'],
+	},
 	ERR_STEP_TIMEOUT: {
 		type: "TimeoutError",
-		text: ['Step timeout after {timeout}ms: DataSource "{component}" exec("{description}"){attempts}.'],
+		text: ['Step timeout after {timeout}ms: {componentType} "{component}" {method}("{description}"){attempts}.'],
 	},
 	ERR_RETRY_TIMEOUT: {
 		type: "RetryTimeoutError",
@@ -231,6 +249,13 @@ export const ERRORS = {
 			"Retry exhausted after {elapsed}ms / {attempts} attempt(s) for {target}.",
 			"  last result: {lastResult}",
 			"  last error: {lastError}",
+		],
+	},
+	ERR_NO_MATCHER: {
+		type: "UsageError",
+		text: [
+			"The check {description} checks nothing: expect() was called without a matcher.",
+			"  Fix: call one, for example {example}",
 		],
 	},
 	ERR_ASSERTION: {
@@ -333,6 +358,27 @@ export const ERRORS = {
 			"  Received: {actual}",
 		],
 	},
+	ERR_TEST_CASE_ENDED: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}": {what|signal was aborted at} the end of {subject}.',
+			"  Fix: stop this work when signal is aborted.",
+		],
+	},
+	ERR_EVENT_TWICE: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}" has two events "{event}", and a hook for one never gets the other.',
+			'  Fix: call event("{event}") once, outside of steps(), and use of() for its names.',
+		],
+	},
+	ERR_NAME_UNKNOWN: {
+		type: "UsageError",
+		text: [
+			'{componentType} "{component}": no {what|event} has the name "{name}". Names: {names}.',
+			"  Fix: correct the name, or declare the step that gives it.",
+		],
+	},
 	ERR_LINK_UNKNOWN: {
 		type: "UsageError",
 		text: [
@@ -421,6 +467,33 @@ export const WARNINGS = {
 			"  What belonged to the old one is gone: login, subscriptions.",
 		],
 	},
+	WARN_PAGE_ERROR: {
+		text: ['{componentType} "{component}": the page threw {errorName}: {reason}'],
+	},
+	WARN_UNEXPECTED_DIALOG: {
+		text: [
+			'{componentType} "{component}": no onDialog() took the {kind} "{text}", so it was {answer}.',
+			"  Fix: answer it with onDialog() before the step that opens it.",
+		],
+	},
+	WARN_PAGE_CONNECTION: {
+		text: ['{componentType} "{component}": the {kind} {address} of the page does not work: {reason}.'],
+	},
+	WARN_PAGE_LEFT: {
+		text: [
+			'{componentType} "{component}": the page is at {address} at the end, not at {target}. testurio does not see its requests there.',
+			"  Fix: set keepHost in the HttpProtocol of the proxy, or check the address with toHaveURL().",
+		],
+	},
+	WARN_MODULE_FAILED: {
+		text: ["{module} failed in {method}(): {reason}."],
+	},
+	WARN_FILE_NOT_SHOWN: {
+		text: ['{module} attached "{name}" in {method}(), and no test case shows it: {path}'],
+	},
+	WARN_LATE_ERROR: {
+		text: ['{componentType} "{component}" had an error {when}, no test case shows it: {reason}'],
+	},
 	WARN_REPORTER_FAILED: {
 		text: ['Reporter "{reporter}" failed in {method}(): {reason}. The result of the run is not affected.'],
 	},
@@ -440,5 +513,11 @@ export type VitestErrorCode =
 	| "ERR_KEPT_PARALLEL"
 	| "ERR_KEPT_PROCESSES";
 
-export type ErrorCode = CatalogueCode | VitestErrorCode;
-export type WarningCode = keyof typeof WARNINGS;
+/** Warnings that have their text here */
+export type CatalogueWarning = keyof typeof WARNINGS;
+
+/** Codes of modules begin with the name of the module: "shell/EXIT" */
+export type ModuleCode = `${string}/${string}`;
+
+export type ErrorCode = CatalogueCode | VitestErrorCode | ModuleCode;
+export type WarningCode = CatalogueWarning | ModuleCode;

@@ -29,6 +29,8 @@ export interface DispatchOptions {
 	names?: readonly string[];
 	/** When the message arrived, on the clock of performance.now(), if it had to wait since then. Default: now. */
 	arrivedAt?: number;
+	/** The message is for every test case that runs, so a wait of each one gets it. Default: only the first wait. */
+	isForAll?: boolean;
 	/** Further condition of the component, for example the connection */
 	accepts?: (hook: Hook) => boolean;
 }
@@ -41,7 +43,7 @@ export interface Dispatch {
 	deciding?: Hook;
 	/** `on...` hooks that only look at the message */
 	observers: readonly Hook[];
-	/** The first wait step that was still open */
+	/** The first wait step that was still open. With `isForAll` others in `hooks` get the message too */
 	wait?: Hook;
 	/** ERR_OVERLAPPING_MOCK, already reported to both test cases. No hook gets the message. */
 	overlap?: UsageError;

@@ -62,9 +62,18 @@ export function endToEnd(headers: HeaderList): HeaderList {
 	return withoutHeaders(headers, [...HOP_BY_HOP, ...named]);
 }
 
-/** Headers of a request that a proxy sends on. The backend has another host, and the server has answered `Expect`. */
-export function forwardedHeaders(headers: HeaderList): HeaderList {
-	return withoutHeaders(endToEnd(headers), ["host", "expect"]);
+/**
+ * Headers of a request that a proxy sends on. The server has answered `Expect`.
+ *
+ * @param keepHost - The backend has another host, so without it the client writes that one
+ */
+export function forwardedHeaders(headers: HeaderList, keepHost = false): HeaderList {
+	return withoutHeaders(endToEnd(headers), keepHost ? ["expect"] : ["host", "expect"]);
+}
+
+/** The same for a request that asks for a WebSocket */
+export function upgradeHeaders(headers: HeaderList, keepHost?: boolean): HeaderList {
+	return [...forwardedHeaders(headers, keepHost), ["Connection", "Upgrade"], ["Upgrade", "websocket"]];
 }
 
 /** Apply what a hook changed between two records. All other headers keep their case, order and repetition. */

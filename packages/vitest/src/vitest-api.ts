@@ -146,21 +146,22 @@ export async function sendArtifact(task: RunningTest, artifact: StepArtifact | R
 }
 
 /**
- * Add a warning to a test that runs. Vitest takes the line for it from the stack of the call. There the test is not:
- * the warning is known when it has ended. So the stack is replaced while the call reads it.
+ * Add a warning, or a file, to a test that runs. Vitest takes the line for it from the stack of the call. There the
+ * test is not: both are known when it has ended. So the stack is replaced while the call reads it.
  *
  * @param places - Lines of a stack. Without one in the file of the test GitHub Actions shows nothing.
  */
 export async function annotate(
 	{ annotate }: Pick<TestContext, "annotate">,
 	text: string,
-	places: ReadonlyArray<string | undefined>
+	places: ReadonlyArray<string | undefined>,
+	{ type = "warning", file }: { type?: string; file?: { path: string; contentType: string } } = {}
 ): Promise<void> {
 	const { prepareStackTrace } = Error;
 	Error.prepareStackTrace = () => ["Error", ...places.filter(Boolean)].join("\n");
 	let sent: Promise<unknown>;
 	try {
-		sent = annotate(text, "warning");
+		sent = annotate(text, type, file);
 	} finally {
 		Error.prepareStackTrace = prepareStackTrace;
 	}

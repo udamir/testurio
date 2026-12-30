@@ -394,4 +394,271 @@ export function run(port: number) {
 		expect(response.safeParse({ code: 200, body: { value: "zod.string()", [key]: 1 } }).success).toBe(false);
 		expect(read("operations", "__proto__", "response").safeParse({ code: 200, body: "x" }).success).toBe(true);
 	});
+
+	describe("fields with a default", () => {
+		const ACCOUNT = {
+			...{ mode: "demo", currency: "USD", base: "USD", limits: { max: 1 }, default: "x", required: [] },
+			taken: "name that is taken",
+		};
+
+		it("T-09 has a default only where the document allows that the field is missing", async () => {
+			const file = await output.generate(path.join(FIXTURES, "defaults.yaml"), "defaults.ts");
+			const usage = await output.write(
+				"defaults.usage.ts",
+				`import type { Defaults } from "./defaults";
+type Account = Defaults["addAccount"]["request"]["body"];
+type Optional<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T];
+type Same<A, B> = [A, B] extends [B, A] ? true : false;
+export const fields: Same<Optional<Account>, "note" | "second"> = true;
+export const received: Same<Optional<Defaults["findAccounts"]["response"]["body"]>, "note" | "second"> = true;
+export const limits: Same<Optional<Account["limits"]>, "min"> = true;
+export const query: Same<Optional<NonNullable<Defaults["findAccounts"]["request"]["query"]>>, "size"> = true;
+`
+			);
+			expect(compile([file, usage])).toEqual([]);
+
+			const read = await loadSchemas(file);
+			const body = read("addAccountBody");
+			expect(body.parse(ACCOUNT)).toEqual({ ...ACCOUNT, limits: { max: 1, min: 0 }, note: "none", second: "USD" });
+			for (const name of Object.keys(ACCOUNT)) {
+				expect(body.safeParse({ ...ACCOUNT, [name]: undefined }).success, name).toBe(false);
+			}
+			expect(body.safeParse({ ...ACCOUNT, limits: {} }).success).toBe(false);
+
+			const query = read("findAccountsQueryParams");
+			expect(query.parse({ page: 1, sort: "asc" })).toEqual({ page: 1, size: 10, sort: "asc" });
+			expect(query.safeParse({ sort: "asc" }).success).toBe(false);
+			expect(query.safeParse({ page: 1 }).success).toBe(false);
+		});
+
+		it("T-09 does the same for a schema that refers to itself", async () => {
+			const file = await output.generate(path.join(FIXTURES, "recursive-defaults.yaml"), "recursive-defaults.ts");
+			expect(compile([file])).toEqual([]);
+			const response = (await loadSchemas(file))("getFolderResponse");
+			const folder = { parent: { parent: { name: "a" } } };
+			expect(response.safeParse({ folder }).success).toBe(true);
+			expect(response.safeParse({}).success).toBe(false);
+			expect(response.safeParse({ folder: { parent: {} } }).success).toBe(false);
+		});
+
+		describe.each(["3.0.3", "3.1.0"])("T-15 wrapped references of OpenAPI %s", (version) => {
+			const refTo = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+			const answer = (schema: object) => ({
+				responses: { 200: { description: "ok", content: { "application/json": { schema } } } },
+			});
+			const Fields = {
+				described: { allOf: [refTo("Currency")], description: "the usual way to describe a reference" },
+				chain: { allOf: [refTo("Third")] },
+				one: { oneOf: [refTo("Currency")] },
+				any: { anyOf: [refTo("Currency"), { type: "integer" }] },
+				orNull: version.startsWith("3.0")
+					? { nullable: true, allOf: [refTo("Currency")] }
+					: { anyOf: [refTo("Currency"), { type: "null" }] },
+				inner: { allOf: [{ oneOf: [refTo("Currency")] }] },
+				loop: refTo("Loop"),
+			};
+			const document = {
+				openapi: version,
+				info: { title: "Wrapped", version: "1" },
+				paths: {
+					"/fields": {
+						get: {
+							operationId: "getFields",
+							parameters: [
+								{ name: "x-currency", in: "header", required: true, schema: { allOf: [refTo("Currency")] } },
+								{ name: "x-other", in: "header", schema: { allOf: [refTo("Currency")] } },
+							],
+							...answer(refTo("Fields")),
+						},
+					},
+				},
+				components: {
+					schemas: {
+						Currency: { type: "string", default: "USD" },
+						Second: refTo("Currency"),
+						Third: refTo("Second"),
+						Loop: { default: 5, anyOf: [{ type: "integer" }, { type: "array", items: refTo("Loop") }] },
+						// The names of copies are taken: in another case, and exactly
+						currency_required: { type: "integer" },
+						SecondRequired: { type: "integer" },
+						Fields: {
+							type: "object",
+							required: [...Object.keys(Fields), "taken", "taken2"],
+							properties: {
+								...Fields,
+								taken: refTo("currency_required"),
+								taken2: refTo("SecondRequired"),
+								spare: { allOf: [refTo("Currency")] },
+							},
+						},
+					},
+				},
+			};
+
+			it("has no default for a required field or header, and keeps the names that are taken", async () => {
+				const input = await output.write(`wrapped-${version}.json`, JSON.stringify(document));
+				const file = await output.generate(input, `wrapped-${version}.ts`);
+				const usage = await output.write(
+					`wrapped-${version}.usage.ts`,
+					`import type { Wrapped } from "./wrapped-${version}";
+type Optional<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T];
+type Same<A, B> = [A, B] extends [B, A] ? true : false;
+type Get = Wrapped["getFields"];
+export const fields: Same<Optional<Get["response"]["body"]>, "spare"> = true;
+export const headers: Same<Optional<NonNullable<Get["request"]["headers"]>>, "x-other"> = true;
+export const taken: Same<Get["response"]["body"]["taken" | "taken2"], number> = true;
+`
+				);
+				expect(compile([file, usage])).toEqual([]);
+
+				const read = await loadSchemas(file);
+				const names = Object.keys(Fields);
+				const right = { ...Object.fromEntries(names.map((name) => [name, "EUR"])), loop: 1, taken: 1, taken2: 1 };
+				const body = read("getFieldsResponse");
+				expect(body.parse(right)).toEqual({ ...right, spare: "USD" });
+				for (const name of names) expect(body.safeParse({ ...right, [name]: undefined }).success, name).toBe(false);
+				expect(read("getFieldsHeader").parse({ "x-currency": "EUR" })).toMatchObject({ "x-currency": "EUR" });
+				expect(read("getFieldsHeader").safeParse({}).success).toBe(false);
+				for (const name of ["CurrencyRequired", "SecondRequired"])
+					expect(read(name).safeParse(1).success, name).toBe(true);
+			});
+		});
+
+		it("T-15 comes to an end when a schema is one of its own forms", async () => {
+			const Loop = { default: "x", oneOf: [{ type: "string" }, { $ref: "#/components/schemas/Loop" }] };
+			const schema = {
+				type: "object",
+				required: ["loop"],
+				properties: { loop: { $ref: "#/components/schemas/Loop" } },
+			};
+			const responses = { 200: { description: "ok", content: { "application/json": { schema } } } };
+			const input = await output.write(
+				"own-form.json",
+				JSON.stringify({
+					openapi: "3.0.3",
+					info: { title: "Loop", version: "1" },
+					paths: { "/loop": { get: { responses } } },
+					components: { schemas: { Loop } },
+				})
+			);
+			expect(await readFile(await output.generate(input, "own-form.ts"), "utf8")).toContain("LoopRequired");
+		});
+
+		it("T-10 fails the check of an answer without a required field that has a default", async () => {
+			await output.generate(path.join(FIXTURES, "defaults.yaml"), "answer.ts");
+			const usage = await output.write(
+				"answer.usage.ts",
+				`import { Client, HttpProtocol, TestScenario, testCase } from "testurio";
+import { operations } from "./answer";
+export function run(port: number) {
+	const client = new Client("api", {
+		protocol: new HttpProtocol({ schema: operations }),
+		targetAddress: { host: "127.0.0.1", port },
+	});
+	const test = testCase("find", (test) => {
+		const api = test.use(client);
+		api.request("findAccounts", { method: "GET", path: "/accounts", query: { page: 1, sort: "asc" } });
+		api.onResponse("findAccounts").assert(({ body }) => body.currency.length === 3);
+	});
+	return new TestScenario({ name: "defaults", components: [client] }).run(test);
+}
+`
+			);
+			expect(compile([usage])).toEqual([]);
+
+			const { currency: _, ...missing } = ACCOUNT;
+			const answers: object[] = [ACCOUNT, missing];
+			const server = createServer((_request, response) => {
+				response.setHeader("content-type", "application/json").end(JSON.stringify(answers.shift()));
+			});
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+			try {
+				const { port } = z.object({ port: z.number() }).parse(server.address());
+				const { run }: { run: (port: number) => Promise<TestResult> } = await import(pathToFileURL(usage).href);
+				const [right, wrong] = [await run(port), await run(port)];
+				expect(right.passed, JSON.stringify(right.testCases)).toBe(true);
+				expect(wrong.testCases[0]?.failure).toMatchObject({ code: "ERR_VALIDATION" });
+				expect(wrong.testCases[0]?.error).toContain("body.currency");
+			} finally {
+				server.close();
+			}
+		});
+	});
+
+	it("T-16 gives the types of schemas that refer to themselves, at every depth", async () => {
+		await output.generate(path.join(FIXTURES, "recursive-forms.yaml"), "recursive-forms.ts");
+		const right = `{
+	person: { name: "ann", manager: { name: "bob", manager: { name: "cid", age: 40 } } },
+	node: { id: "1", children: [{ id: "2", children: [] }], named: { x: { id: "3", children: [] } }, currencies: ["USD"], rates: { a: "1" } },
+	link: { url: "a", next: { url: "b", next: { url: "c" } } },
+	category: { title: "a", parent: { title: "b", parent: { title: "c" } } },
+	value: ["a", ["b", ["c"]]],
+	folder: { name: "a", inner: { name: "b" } },
+	account: { currency: "EUR", owner: { currency: "USD" } },
+}`;
+		const usageOf = (lines: string) => `import { Client, HttpProtocol, Server, type TestCaseBuilder } from "testurio";
+import { operations } from "./recursive-forms";
+import type { Forms } from "./recursive-forms";
+const protocol = new HttpProtocol({ schema: operations });
+const api = new Client("api", { protocol, targetAddress: { host: "localhost", port: 1 } });
+const mock = new Server("mock", { protocol, listenAddress: { host: "localhost", port: 1 } });
+type Body = Forms["saveForms"]["request"]["body"];
+const right: Body = ${right};
+export const uses = (test: TestCaseBuilder) => {
+	const save = test.use(mock).onRequest("saveForms");
+	const people = test.use(mock).onRequest("getPeople");
+${lines}
+	return [save, people, api, right];
+};
+`;
+		const reads = await output.write(
+			"recursive-forms.reads.ts",
+			usageOf(`	test.use(api).request("saveForms", { method: "POST", path: "/forms", body: right });
+	test.use(api).onResponse("saveForms").assert((res) => res.code === 404 ? res.body.manager?.name.length === 1 : (
+		res.body.person.manager?.manager?.name.length === 3 &&
+		res.body.node.children[0]?.children[0]?.id.length === 1 &&
+		res.body.node.named?.x?.id.length === 1 &&
+		res.body.node.currencies?.[0]?.length === 3 &&
+		res.body.link.next?.next?.url.length === 1 &&
+		res.body.category.parent?.parent?.title.length === 1 &&
+		typeof res.body.value !== "string" && res.body.value[0]?.length === 1 &&
+		res.body.folder.inner?.name.length === 1 &&
+		res.body.account.owner?.owner?.currency.length === 3
+	));
+	test.use(api).onResponse("getPeople").assert((res) => res.body[0]?.manager?.age === undefined);
+	save.assert(({ body }) => body.link.next?.url === "b").mockResponse(({ body }) => ({ code: 200, body }));
+	people.mockResponse(() => ({ code: 200, body: [{ name: "ann", manager: { name: "bob" } }] }));`)
+		);
+		expect(compile([reads])).toEqual([]);
+
+		// Every line is one mistake, and nothing else is wrong
+		const wrong = [
+			"person: { name: 'ann', manager: { name: 5 } }",
+			"node: { id: '1', children: [{ id: 5, children: [] }] }",
+			"node: { id: '1', children: [], named: { x: { id: 5, children: [] } } }",
+			"link: { url: 'a', next: { url: 'b', next: { url: 5 } } }",
+			"category: { title: 'a', parent: { title: 'b', parent: { title: 5 } } }",
+			"value: ['a', ['b', [5]]]",
+			"folder: { name: 'a', inner: { name: 5 } }",
+			"account: { currency: 'EUR', owner: {} }",
+			"account: { currency: 'EUR', owner: { currency: 5 } }",
+		].map((field) => `	save.mockResponse(() => ({ code: 200, body: { ...right, ${field} } }));`);
+		wrong.push(
+			"	save.mockResponse(() => ({ code: 404, body: { name: 'ann', manager: {} } }));",
+			"	people.mockResponse(() => ({ code: 200, body: [{ name: 'ann', manager: { name: 5 } }] }));"
+		);
+		const usage = await output.write("recursive-forms.wrong.ts", usageOf(wrong.join("\n")));
+		const first = usageOf("//").split("\n").indexOf("//") + 1;
+		const lines = new Set(
+			compile([usage]).map((error) => Number(/^recursive-forms\.wrong\.ts:(\d+) /.exec(error)?.[1]))
+		);
+		expect([...lines].sort((a, b) => a - b)).toEqual(wrong.map((_, index) => first + index));
+
+		const read = await loadSchemas(output.file("recursive-forms.ts"));
+		// A folder has a default, so it may be missing where it is not required
+		expect(read("Folder").parse(undefined)).toEqual({ name: "top" });
+		expect(read("Person").parse({ name: "ann" })).toEqual({ name: "ann", age: 18 });
+		expect(read("Account").safeParse({ owner: { currency: "USD" } }).success).toBe(false);
+		expect(read("Account").parse({ currency: "EUR" })).toEqual({ currency: "EUR", note: "none" });
+	}, 60_000);
 });

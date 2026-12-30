@@ -16,6 +16,7 @@ import {
 } from "./headers";
 import type { HttpHeaders, HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
 import { queryText, queryValues } from "./query";
+import { withOriginalTexts } from "./query-values";
 import { hasOwnType } from "./web-body";
 import type { BodyBytes, EncodedRequest, EncodedResponse, FullRequest, FullResponse, HeaderList } from "./wire.types";
 
@@ -120,20 +121,26 @@ function changeContent(
  *
  * @param received - The request as `receiveRequest()` gave it
  * @param request - What the hooks made of it, or the same object
+ * @param keepHost - Option of the protocol
  */
-export function requestToForward(received: HttpRequest, request: HttpRequestOptions): EncodedRequest | undefined {
+export function requestToForward(
+	received: HttpRequest,
+	request: HttpRequestOptions,
+	keepHost?: boolean
+): EncodedRequest | undefined {
 	const original = requests.get(received);
 	if (!original) return undefined;
 	const before = parseRequest(original);
 	const { wire } = original;
 	const [, text] = splitTarget(wire.target);
-	const { path, query = {} } = request;
+	const { path, query: sent = {} } = request;
+	const query = typeof sent === "string" ? sent : withOriginalTexts(received, sent, before.query ?? {});
 	const isSameQuery = query === text || isDeepStrictEqual(query, before.query);
 	return {
 		method: request.method,
 		// Written again, the same values can be other bytes
 		target: isSameQuery && path === before.path ? wire.target : targetOf({ path, query: isSameQuery ? text : query }),
-		...changeContent({ headers: forwardedHeaders(wire.headers), body: wire.body }, before, request),
+		...changeContent({ headers: forwardedHeaders(wire.headers, keepHost), body: wire.body }, before, request),
 	};
 }
 

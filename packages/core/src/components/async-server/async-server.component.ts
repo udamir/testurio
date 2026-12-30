@@ -30,6 +30,7 @@ import type {
 	IAsyncProtocol,
 	IAsyncServerAdapter,
 	Message,
+	ProtocolContext,
 	TlsConfig,
 } from "../../protocols/base";
 import { createDeferred, type Deferred, toError } from "../../utils";
@@ -109,7 +110,12 @@ interface RunningProxy {
  * The function receives the protocol context of the connection (as the matcher of
  * onConnection() does; {} when the protocol has none). A `DisconnectReason` instead of an address refuses the connection.
  */
-export type ProxyTarget = Address | ((context: unknown) => ProxyRoute | Promise<ProxyRoute>);
+export type ProxyTarget<TContext = unknown> = Address | RouteChoice<TContext>["choose"];
+
+/** A method, so that AsyncServerOptions of one protocol still fit where those of any protocol are expected */
+interface RouteChoice<TContext> {
+	choose(context: TContext): ProxyRoute | Promise<ProxyRoute>;
+}
 
 export type ProxyRoute = Address | DisconnectReason;
 
@@ -117,7 +123,7 @@ export interface AsyncServerOptions<P extends IAsyncProtocol = IAsyncProtocol> {
 	protocol: P;
 	listenAddress: Address;
 	/** Set for a proxy: the address of the backend, or a function that chooses it */
-	targetAddress?: ProxyTarget;
+	targetAddress?: ProxyTarget<ProtocolContext<P>>;
 	/** TLS of the server */
 	tls?: TlsConfig;
 	/** TLS of a proxy for its connection to the backend. Default: `tls` */
@@ -894,6 +900,20 @@ export class AsyncServer<P extends IAsyncProtocol = IAsyncProtocol> extends Serv
 					await this.sendToClient(connection, { type: eventType, payload: eventPayload });
 				}
 				return undefined;
+			}
+
+			case "transform": {
+				const result = await this.executeCommonHandler(handler, step, payload, signal);
+				const operation = stepOperation(step);
+				// The types refuse it, JavaScript does not. The other side would get nothing, and the test would pass
+				if (result !== undefined || payload === undefined || operation === undefined) return result;
+				throw createError("ERR_INVALID_ANSWER", {
+					...this.place(),
+					method: "transform",
+					operation,
+					received: "undefined",
+					expected: "the message, or drop() to stop it",
+				});
 			}
 
 			case "link":

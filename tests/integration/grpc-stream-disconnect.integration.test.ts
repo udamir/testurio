@@ -7,7 +7,6 @@
  * Port allocation: the server binds to port 0, the system chooses a free port.
  */
 
-import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
 import { GrpcStreamProtocol, loadGrpcSchema } from "@testurio/protocol-grpc";
 import type { DisconnectReason } from "testurio";
 import { AsyncClient, AsyncServer, DataSource, TestScenario, testCase } from "testurio";
@@ -949,8 +948,8 @@ describe("gRPC Stream Disconnect Reason", () => {
 					methodName: STREAM_METHOD,
 				}),
 				listenAddress: { host: "127.0.0.1", port },
-				targetAddress: (context) =>
-					(context as GrpcConnectionContext).metadata["client-id"]
+				targetAddress: ({ metadata }) =>
+					metadata["client-id"]
 						? { code: grpc.status.UNAVAILABLE, message: "no route" }
 						: { host: "127.0.0.1", port: backendPort },
 			});

@@ -100,6 +100,10 @@ const getUser = testCase('Get a user', () => {
 
 With `includePayloads: true` each step gets its requests, responses and messages as attachments. Passwords, tokens, cookies and keys are [replaced by `***`](/guide/errors-and-warnings#secrets-are-hidden).
 
+### Files
+
+Components can attach files to a test case: a [`Browser`](/guide/browser#pictures-and-traces) a picture and a trace, components made with [`testurio/extend`](/advanced/extend#files) what their authors choose, such as a log. Vitest shows them at the test, and Allure at the test case. In the [result](/api/core#testcaseresult) they are in `attachments`.
+
 ### Assertions
 
 Each `.assert()` is a step of its own below the step it belongs to, with its description and status:

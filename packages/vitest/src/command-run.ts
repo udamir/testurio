@@ -275,13 +275,22 @@ class CommandRun implements RunHooks {
 		this.signals.filesQueued();
 	}
 
-	afterTests(modules: readonly TestModule[]): void {
+	async afterTests(modules: readonly TestModule[]): Promise<void> {
 		this.signals.end();
 		this.shownErrors = this.vitest?.state.getUnhandledErrors().length ?? 0;
 		const tests = modules.flatMap((module) => [...module.children.allTests()]);
 		this.hasRunTests = tests.some((test) => ["passed", "failed"].includes(test.result().state));
 		this.hasSkippedTests = !this.hasRunTests && tests.some((test) => this.isKept(test));
-		if (this.vitest && !this.vitest.config.watch) this.watchKept(this.vitest);
+		if (!this.vitest || this.vitest.config.watch) return;
+		this.watchKept(this.vitest);
+		await this.keptStopped(this.vitest.config.teardownTimeout);
+	}
+
+	/** They may need a server that ends in the teardown of globalSetup, for example to remove their data */
+	private async keptStopped(limit: number): Promise<void> {
+		const endsAt = performance.now() + limit;
+		const isRunning = () => readKeptState(this.keptLog).running.some(({ pid }) => isAlive(pid));
+		while (isRunning() && performance.now() < endsAt) await delay(10);
 	}
 
 	/** By the filter. Of a test that `skip` leaves out nobody tells whether its tags match */

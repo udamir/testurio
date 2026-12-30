@@ -18,6 +18,7 @@ With [`@testurio/vitest`](/guide/test-runner):
 - With the reporter `blob` the payloads of all test files stay in memory until the end of the run, because Vitest writes them into its file then.
 - Ctrl+C in `testurio run` ends ordinary tests of Vitest at once, without `afterAll()`, and test files that call `scenario.run()` themselves without `after()` and `stop()`.
 - With `testurio run --watch` a changed `testurio.config.ts` counts after a new start.
+- On macOS the watch mode, `testurio run --watch` and `vitest`, can stand still for a minute, at the start or after Ctrl+C, when the service of the system for file changes is slow. Set `server: { watch: { usePolling: true } }` in `vitest.config.ts`. A restart of the Mac may help too. The setting costs more CPU in large projects. The variable `CHOKIDAR_USEPOLLING` does not work on macOS.
 - `expect.requireAssertions` in the config of Vitest counts only its own `expect()`. A test without one fails, also when all checks of testurio have passed.
 - `toMatchSnapshot()` of Vitest does not work in test cases that run at the same time.
 - **Editors:** a config in a variable, `scenarioTest(config)`, shows an entry `config` that is no test. Write the object into the call.
@@ -27,7 +28,8 @@ With [`@testurio/vitest`](/guide/test-runner):
 
 - HTTP/1.1 only.
 - Server-Sent Events and other endless answers do not work. A `Client` waits for the end of the body and fails with `ERR_REQUEST_TIMEOUT`, and a mock can only send a whole body. A proxy sends an answer on when it has all of it, so the other side gets no event.
-- HTTP and WebSocket cannot share one port. A proxy with `HttpProtocol` does not pass a WebSocket connection on, and an `AsyncServer` answers an ordinary request with the status 426. Put a router such as nginx before two components.
+- HTTP and WebSocket cannot share one port in a mock: an `AsyncServer` answers an ordinary request with the status 426. Put a router such as nginx before two components. A proxy with `HttpProtocol` passes a WebSocket on, but its hooks do not see the connection or its messages.
+- A proxy passes a WebSocket on only with Node 24.9 or newer.
 - Redirects are returned, not followed.
 - Compressed bodies are not decoded. Without your own `Accept-Encoding` header servers normally send none.
 - Received forms are not parsed: `multipart/form-data` arrives as bytes, `application/x-www-form-urlencoded` as text. See [Forms and Files](/examples/http#forms-and-files).
@@ -37,6 +39,17 @@ With [`@testurio/vitest`](/guide/test-runner):
 - An address has no base path. Write the whole path in the requests and routes.
 - A path template is recognised in a schema object with one literal, `z.object({ path: z.literal('/users/{id}') })`, but not inside a `z.union()`.
 - A request schema that refuses unknown fields, such as `z.strictObject()`, also refuses the `timeout` of a request. Add `timeout: z.number().optional()` to it. This also applies to gRPC.
+
+## Browser
+
+With [`@testurio/browser`](/guide/browser):
+
+- Event streams do not work through a proxy, see [HTTP](#http). The test case has the warning `WARN_PAGE_CONNECTION`. A stream that the page reads with `fetch()` has no warning.
+- [`sent`](/guide/browser#test-cases-at-the-same-time) knows only requests to the address of the page.
+- A dialog or an error that the page causes with a timer or after an answer, when the last step is over, is not reported.
+- Ctrl+C in `vitest run` can leave the browser running: often with `pool: 'threads'`, and sometimes with the default pool on a busy machine, because Vitest can end its process before the browser is closed. `testurio run` closes the browser. `kill -9` leaves it in all cases.
+- A browser that does not react when it is closed is no error: testurio waits 2.5 s, and the browser can stay up to 30 s. If the run ends before that, it can stay until it reacts again. With a `stopTimeout` below 2.5 s it is an error, and a scenario that starts at once cannot use the component. One that is kept is replaced for the next scenario.
+- While `trace: true` is set, a step on a page that hangs ends about 6 s after its limit.
 
 ## gRPC
 

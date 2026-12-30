@@ -464,9 +464,9 @@ export function buildOperationsMap(
 
 	const operationsMap = `// ===== Operations =====\n\n/**\n * Unified operations artifact — single source of truth for runtime validation\n * AND TypeScript types.\n *\n * Runtime validation:\n *   new HttpProtocol({ schema: operations })\n *\n * Explicit-generic typing:\n *   new HttpProtocol<typeof operations>()\n *\n * The \`value\` of a path with parameters is its route, for the hooks of a server.\n */\nexport const operations = {\n${opsEntries.join(",\n")},\n};`;
 
-	// Inline mapped type — derives the service interface from `operations` via z.infer.
+	// Inline mapped type — derives the service interface from `operations`: the messages as they are sent.
 	// Self-contained: depends only on `zod` (already imported), no testurio import needed.
-	const serviceInterface = `// ===== Service Type (derived) =====\n\nexport type ${serviceName} = {\n  [K in keyof typeof operations]: {\n    request: z.infer<(typeof operations)[K]["request"]>;\n    response: z.infer<(typeof operations)[K]["response"]>;\n  };\n};`;
+	const serviceInterface = `// ===== Service Type (derived) =====\n\nexport type ${serviceName} = {\n  [K in keyof typeof operations]: {\n    request: z.input<(typeof operations)[K]["request"]>;\n    response: z.input<(typeof operations)[K]["response"]>;\n  };\n};`;
 
 	const typeHelpers = `// ===== Type Helpers =====\n\nexport type ${serviceName}Operations = typeof operations;\nexport type ${serviceName}OperationId = keyof ${serviceName};`;
 

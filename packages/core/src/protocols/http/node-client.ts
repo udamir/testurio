@@ -10,7 +10,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { addressText } from "./address";
 import { getHeader } from "./headers";
 import { pairs } from "./node-server";
-import type { WireClient, WireRequest, WireResponse } from "./wire.types";
+import type { UpgradeAnswer, WireClient, WireRequest, WireResponse } from "./wire.types";
 
 /** Methods that may be repeated, RFC 9110 9.2.2 */
 const REPEATABLE = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"]);
@@ -101,7 +101,27 @@ export function createNodeClient(options: NodeClientOptions): WireClient {
 			else pipeline(body, req, () => {});
 		});
 
+	const upgrade = (request: WireRequest, signal: AbortSignal): Promise<UpgradeAnswer> =>
+		new Promise((resolve, reject) => {
+			const { method, target: path } = request;
+			const req = start({ host, port, method, path, headers: headersOf(request), agent: false, ...tls, signal });
+			const responseOf = ({ statusCode: status = 0, statusMessage: reason, rawHeaders }: http.IncomingMessage) => ({
+				status,
+				reason,
+				headers: pairs(rawHeaders),
+			});
+			req.on("upgrade", (res, connection, head) => {
+				// Its first bytes may come together with the answer
+				if (head.length > 0) connection.unshift(head);
+				resolve({ response: responseOf(res), connection });
+			});
+			req.on("response", (res) => resolve({ response: { ...responseOf(res), body: res } }));
+			req.on("error", (error) => reject(signal.aborted ? signal.reason : error));
+			req.end();
+		});
+
 	return {
+		upgrade,
 		async send(request, signal) {
 			if (Object.keys(agent.freeSockets).length > 0 && performance.now() - lastFree > FRESH_TIME) {
 				// Two turns of the event loop read what has arrived: a connection that the server has closed

@@ -35,7 +35,8 @@ export interface RunHooks {
 	beforeTests(specifications: readonly TestSpecification[]): Promise<void>;
 	/** All reporters are ready, a worker loads the first files */
 	onFileQueued(): void;
-	afterTests(modules: readonly TestModule[]): void;
+	/** Vitest waits for it before the teardown of globalSetup */
+	afterTests(modules: readonly TestModule[]): Promise<void>;
 }
 
 /** The reporter of --output-file, and its path */
@@ -163,8 +164,8 @@ class HookReporter implements Reporter {
 		this.hooks.onFileQueued();
 	}
 
-	onTestRunEnd(modules: readonly TestModule[]): void {
-		this.hooks.afterTests(modules);
+	onTestRunEnd(modules: readonly TestModule[]): Promise<void> {
+		return this.hooks.afterTests(modules);
 	}
 }
 

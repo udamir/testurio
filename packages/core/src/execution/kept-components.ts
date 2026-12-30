@@ -18,6 +18,8 @@ interface Kept {
 	starting: Promise<void>;
 	/** While a further scenario begins to use it. A stop waits for it. */
 	resuming?: Promise<void>;
+	/** Adapters of components that run on. The last scenario that used them has left them, with the component to name */
+	readonly resources: Map<object, Component>;
 	stopping?: Promise<TesturioError | undefined>;
 }
 
@@ -37,6 +39,24 @@ export function keptComponents(): Component[] {
 	return [...keptOnes().keys()];
 }
 
+/**
+ * Leaves an adapter to a component that runs on, which has it until `stopKept()` or a further scenario takes it.
+ * Returns false when none has it.
+ */
+export function leaveResource(object: object): boolean {
+	for (const [component, { resources }] of keptOnes()) {
+		if (!component.getResources?.().includes(object)) continue;
+		resources.set(object, component);
+		return true;
+	}
+	return false;
+}
+
+/** A scenario begins to use the adapter, and leaves or closes it at its end */
+export function takeResource(object: object): void {
+	for (const { resources } of keptOnes().values()) resources.delete(object);
+}
+
 /** Runs `start`, or `resume()` when the component runs already. One that has ended in the meantime starts again. */
 export async function startKept(component: Component, stopTimeout: number, start: () => Promise<void>): Promise<void> {
 	const kept = keptOnes();
@@ -48,7 +68,7 @@ export async function startKept(component: Component, stopTimeout: number, start
 		return known.resuming;
 	}
 
-	const entry: Kept = { stopTimeout, starting: start() };
+	const entry: Kept = { stopTimeout, starting: start(), resources: known?.resources ?? new Map() };
 	kept.set(component, entry);
 	try {
 		await entry.starting;
@@ -71,7 +91,8 @@ async function resume(component: Component): Promise<void> {
  * Stop the components that are kept with `lifetime`, for scripts that run scenarios without a test runner.
  *
  * @param lifetime - "file" stops only those of a file, "run" stops all
- * @returns The errors of components that did not stop. It never waits longer than their `stopTimeout`.
+ * @returns The errors of components that did not stop. It waits their `stopTimeout` for the components, and
+ * then as long for their adapters.
  */
 export async function stopKept(lifetime: "file" | "run" = "run"): Promise<TesturioError[]> {
 	if (lifetime !== "file" && lifetime !== "run") {
@@ -84,12 +105,41 @@ export async function stopKept(lifetime: "file" | "run" = "run"): Promise<Testur
 		});
 	}
 	const due = keptComponents().filter((component) => lifetime === "run" || component.lifetime === "file");
+	const left = due.flatMap((component) => keptOnes().get(component) ?? []);
 	const errors: TesturioError[] = [];
 	for (const group of stopGroups(due)) {
 		const outcomes = await Promise.all(group.map(stopOne));
 		errors.push(...outcomes.filter((error) => error !== undefined));
 	}
-	return errors;
+	// Two components may share one, so none is closed before all have stopped
+	const closed = await Promise.all(left.map(closeAll));
+	return [...errors, ...closed.flat()];
+}
+
+async function closeAll({ stopTimeout, resources }: Kept): Promise<TesturioError[]> {
+	const mine = [...resources];
+	resources.clear();
+	const outcomes = await Promise.all(mine.map(([object, component]) => closeResource(object, component, stopTimeout)));
+	return outcomes.filter((error) => error !== undefined);
+}
+
+/** With `dispose()`, when it has one. A DataSource closes its adapter when it stops, as it opens it when it starts */
+export async function closeResource(
+	object: object,
+	component: Component,
+	limit: number
+): Promise<TesturioError | undefined> {
+	if ("init" in object || !hasDispose(object)) return undefined;
+	try {
+		await withLimit((async () => object.dispose())(), limit, () => new Error(`no answer within ${limit} ms`));
+		return undefined;
+	} catch (error) {
+		return stopError(component, error);
+	}
+}
+
+export function hasDispose(object: object): object is { dispose: () => unknown } {
+	return "dispose" in object && typeof object.dispose === "function";
 }
 
 /** Resolves when a stop of this component that is under way has ended */

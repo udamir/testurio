@@ -31,7 +31,8 @@ export function isDockerAvailable(): boolean {
 	}
 
 	try {
-		execSync("docker info", { stdio: "ignore", timeout: 5000 });
+		// The first call on a machine of CI can take more than 5 s
+		execSync("docker info", { stdio: "ignore", timeout: 30_000 });
 		dockerAvailable = true;
 	} catch {
 		dockerAvailable = false;

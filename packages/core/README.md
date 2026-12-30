@@ -13,6 +13,7 @@ A declarative E2E/integration testing framework for distributed systems with mul
 - **Multi-Protocol Support** - HTTP, gRPC (Unary & Streaming), WebSocket, TCP
 - **Message Queue Support** - Publisher/Subscriber for Kafka, RabbitMQ, Redis Pub/Sub
 - **DataSource Integration** - Direct SDK access to Redis, PostgreSQL, MongoDB, ClickHouse
+- **Browser Steps** - Click in a web page, and check and mock the requests behind it, with [Playwright](https://udamir.github.io/testurio/guide/browser)
 - **Declarative API** - Write tests in execution order with clear, readable syntax
 - **Component-Based** - Define clients, mocks, proxies, publishers, subscribers, and data sources as reusable components
 - **Type-Safe** - Full TypeScript support with automatic type inference
@@ -21,6 +22,7 @@ A declarative E2E/integration testing framework for distributed systems with mul
 - **Flexible Mocking** - Mock responses, add delays, drop messages, or proxy through
 - **Clear Failures** - Every error has a [code](https://udamir.github.io/testurio/api/errors) and says what arrived instead; warnings name mocks that were never used
 - **Test Runner** - Run test cases with Vitest or `testurio run`: filter, retries, reports, cleanup on Ctrl+C
+- **Own Components** - Build [components](https://udamir.github.io/testurio/advanced/extend) with typed steps for other protocols, programs or the API of a service
 - **Schema Generation CLI** - Auto-generate Zod schemas and service interfaces from OpenAPI and `.proto` files
 
 ## Installation
@@ -78,6 +80,31 @@ const result = await scenario.run(getUser);
 if (!result.passed) process.exitCode = 1;
 ```
 
+## Web Pages
+
+[`@testurio/browser`](https://udamir.github.io/testurio/guide/browser) adds steps in a page to the same test:
+
+```typescript
+import { Browser, definePage, role } from '@testurio/browser';
+
+const browser = new Browser('browser', { targetAddress: { host: 'localhost', port: 4000 } });
+
+const checkout = definePage({
+  path: '/checkout',
+  elements: {
+    amount: (page) => page.getByLabel('Amount'),
+    pay: role('button', { name: 'Pay' }),
+    status: (page) => page.locator('#status'),
+  },
+});
+
+const pays = testCase('Pay an order', (test) => {
+  const ui = test.use(browser).page(checkout);
+
+  ui.open().fill('amount', '10').click('pay').expect('status').toHaveText('Paid');
+});
+```
+
 ## Packages
 
 | Package                                                                                      | Description                          |
@@ -92,6 +119,7 @@ if (!result.passed) process.exitCode = 1;
 | [`@testurio/adapter-pg`](https://www.npmjs.com/package/@testurio/adapter-pg)                 | PostgreSQL adapter                   |
 | [`@testurio/adapter-mongo`](https://www.npmjs.com/package/@testurio/adapter-mongo)           | MongoDB adapter                      |
 | [`@testurio/adapter-clickhouse`](https://www.npmjs.com/package/@testurio/adapter-clickhouse) | ClickHouse adapter (HTTP)            |
+| [`@testurio/browser`](https://www.npmjs.com/package/@testurio/browser)                       | Steps in a web page, with Playwright |
 | [`@testurio/vitest`](https://www.npmjs.com/package/@testurio/vitest)                         | Test cases as tests of Vitest        |
 | [`@testurio/reporter-allure`](https://www.npmjs.com/package/@testurio/reporter-allure)       | Allure reporter                      |
 | [`@testurio/codec-protobuf`](https://www.npmjs.com/package/@testurio/codec-protobuf)         | Protobuf codec for message queues    |

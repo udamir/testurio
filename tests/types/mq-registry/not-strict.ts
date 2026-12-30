@@ -15,9 +15,9 @@ interface Topics {
 }
 /** Every field is optional, as in types from a .proto file */
 interface Service {
-	getUser: { request: { id?: string }; response: { name?: string } };
+	getUser: { request: { payload: { id?: string } }; response: { payload: { name?: string } } };
 	/** Messages without fields */
-	ping: { request: Record<never, never>; response: Record<never, never> };
+	ping: { request: { payload: Record<never, never> }; response: { payload: Record<never, never> } };
 }
 const url = "amqp://localhost";
 const host = "localhost";
@@ -100,13 +100,13 @@ export function subscribe(test: TestCaseBuilder): void {
 
 export function call(test: TestCaseBuilder, client: Client<GrpcUnaryProtocol<Service>>): void {
 	const steps = test.use(client);
-	steps.request("getUser", { id: "1", timeout: 500 });
-	steps.onResponse("getUser").assert((response) => response.name === "Ann" && response.code === 0);
+	steps.request("getUser", { payload: { id: "1" }, timeout: 500 });
+	steps.onResponse("getUser").assert((response) => response.payload.name === "Ann" && response.code === 0);
 	steps.onResponse("ping").assert((response) => response.code === 0);
 	// @ts-expect-error a field that an empty message does not have
-	steps.onResponse("ping").assert((response) => response.name === "Ann");
+	steps.onResponse("ping").assert((response) => response.payload.name === "Ann");
 	// @ts-expect-error a wrong name
-	steps.request("getUser", { ids: "1" });
+	steps.request("getUser", { payload: { ids: "1" } });
 	// @ts-expect-error a wrong name
-	steps.onResponse("getUser").assert((response) => response.names === "Ann");
+	steps.onResponse("getUser").assert((response) => response.payload.names === "Ann");
 }

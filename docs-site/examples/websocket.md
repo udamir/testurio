@@ -132,8 +132,6 @@ if (!talked.passed) process.exitCode = 1;
 ## Path and Headers
 
 ```typescript
-import type { WsConnectionContext } from '@testurio/protocol-ws';
-
 const pathServer = new AsyncServer('path-server', {
   protocol: new WebSocketProtocol<ChatService>(),
   listenAddress: { host: 'localhost', port: 8081 },
@@ -148,10 +146,7 @@ const withHeaders = testCase('path and headers', (test) => {
   test.use(pathClient).connect({ headers: { Authorization: 'Bearer token' } });
 
   test.use(pathServer).onConnection('user', {
-    matcher: (context) => {
-      const { path, headers } = context as WsConnectionContext;
-      return path === '/ws/chat' && headers.authorization === 'Bearer token';
-    },
+    matcher: ({ path, headers }) => path === '/ws/chat' && headers.authorization === 'Bearer token',
   });
 });
 

@@ -54,8 +54,22 @@ const TYPE_TESTS = [
 	"mq-adapters.test.ts",
 	"wait-order.test.ts",
 	"http-body-types.test.ts",
+	"service-forms.test.ts",
+	"service-steps.test.ts",
+	"validate-types.test.ts",
+	"wire-types.test.ts",
+	// The two keep their place in the project: the types of the kit and a module that they import
+	"types/extend-types.test.ts",
+	"kit/server.ts",
+	"types/extend-connections-types.test.ts",
+	"kit/async-server.ts",
+	"kit/client.ts",
+	"kit/rest.ts",
+	"types/extend-steps-types.test.ts",
+	"kit/terminal.ts",
+	"kit/with-login.ts",
 ];
-const FIXTURES = ["smoke.ts", "users.test.ts", "vitest.config.ts"];
+const FIXTURES = ["smoke.ts", "builders.ts", "users.test.ts", "vitest.config.ts"];
 
 function tsconfigOf(files: string[], strict = true): string {
 	const compilerOptions = {
@@ -75,6 +89,7 @@ async function createProject(name: string, type: "module" | "commonjs", archives
 	const dependencies = {
 		"@types/node": manifestOf(".").devDependencies?.["@types/node"],
 		...Object.fromEntries(folders.map((folder, index) => [manifestOf(folder).name, `file:${archives[index]}`])),
+		playwright: manifestOf(".").devDependencies?.playwright,
 		vitest: manifestOf(".").devDependencies?.vitest,
 		zod: manifestOf(".").devDependencies?.zod,
 	};
@@ -102,6 +117,14 @@ async function runTests(dir: string): Promise<string> {
 async function runSmoke(dir: string): Promise<SmokeOutput> {
 	const { stdout } = await run(process.execPath, ["smoke.js"], { cwd: dir, timeout: 30_000 });
 	return JSON.parse(stdout);
+}
+
+/** Runs builders.ts, or what a compiler has made of it: every builder is a class, and its steps are instances of it */
+async function expectBuilders(dir: string, file: string): Promise<void> {
+	const { stdout } = await run(process.execPath, [file], { cwd: dir, timeout: 30_000 });
+	const found: Record<string, boolean> = JSON.parse(stdout);
+	expect(Object.keys(found)).toHaveLength(16);
+	expect(Object.entries(found).filter(([, isInstance]) => !isInstance)).toEqual([]);
 }
 
 beforeAll(async () => {
@@ -137,6 +160,7 @@ describe("Packed packages", () => {
 		expect(frames.slice(0, 5).join("\n")).toContain(path.join(dir, "smoke.js"));
 		// The bundler must not rename classes: errors have their names
 		expect(output.stack.join("\n")).toContain('of Server "server"');
+		await expectBuilders(dir, "builders.js");
 		// T-54
 		const tests = await runTests(dir);
 		expect(tests).toContain("✓ users.test.ts > Users > Get user");
@@ -164,7 +188,10 @@ describe("Packed packages", () => {
 
 		beforeAll(async () => {
 			await createProject(`types-${type}`, type, folders.map(archiveOf));
-			for (const name of TYPE_TESTS) cpSync(path.join(ROOT_DIR, "tests/types", name), path.join(dir, name));
+			for (const name of TYPE_TESTS) {
+				const folder = name.includes("/") ? "tests" : "tests/types";
+				cpSync(path.join(ROOT_DIR, folder, name), path.join(dir, name));
+			}
 			cpSync(path.join(ROOT_DIR, "tests/types/mq-registry"), dir, { recursive: true });
 			cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/references"), path.join(dir, "references"), {
 				recursive: true,
@@ -182,6 +209,25 @@ describe("Packed packages", () => {
 				writeFileSync(path.join(dir, project), tsconfigOf(files, files !== NOT_STRICT));
 				await runIn(dir, `../${compiler}/bin/tsc`, "--noEmit", "--project", project);
 			}
+		});
+
+		it("T-23: the builders are classes for Node, which only removes the types", { timeout: 60_000 }, async () => {
+			cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/builders.ts"), path.join(dir, "stripped.mts"));
+			await expectBuilders(dir, "stripped.mts");
+		});
+
+		it.each(compilers)("T-23: the builders are classes with verbatimModuleSyntax, with %s", {
+			timeout: 60_000,
+		}, async (compiler) => {
+			const name = `verbatim-${compiler}`;
+			cpSync(path.join(ROOT_DIR, "tests/fixtures/packages/builders.ts"), path.join(dir, `${name}.mts`));
+			const { compilerOptions } = JSON.parse(tsconfigOf([]));
+			writeFileSync(
+				path.join(dir, `tsconfig.${name}.json`),
+				JSON.stringify({ compilerOptions: { ...compilerOptions, verbatimModuleSyntax: true }, files: [`${name}.mts`] })
+			);
+			await runIn(dir, `../${compiler}/bin/tsc`, "--project", `tsconfig.${name}.json`);
+			await expectBuilders(dir, `${name}.mjs`);
 		});
 
 		it.each(compilers)("T-23: projects with references, with %s", { timeout: 180_000 }, async (compiler) => {

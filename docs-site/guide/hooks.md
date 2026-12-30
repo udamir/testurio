@@ -138,7 +138,7 @@ wsMock.onMessage('ping').mockEvent('pong', (msg) => ({
 
 ### `.transform(fn)` / `.transform(description, fn)`
 
-Change the payload for the handlers after it. In a proxy the result is what the other side gets.
+Change the message for the handlers after it. In a proxy the result is what the other side gets, so it must be a message that the service allows. Without a `return` the test case fails with [`ERR_INVALID_ANSWER`](/api/errors#err_invalid_answer).
 
 ```typescript
 proxy.onRequest('createUser', { method: 'POST', path: '/users' }).transform((req) => ({
@@ -146,6 +146,8 @@ proxy.onRequest('createUser', { method: 'POST', path: '/users' }).transform((req
   body: { name: req.body.name.trim() },
 }));
 ```
+
+Nothing is sent on after a hook of a `Client` or `AsyncClient`. There `transform()` may return any value: `.transform((res) => res.code).assert((code) => code === 200)`.
 
 ### `.delay(ms)` / `.delay(description, ms)`
 
@@ -186,7 +188,7 @@ proxy.onRequest('getUser', { method: 'GET', path: '/users/{id}' }).proxy((req) =
 
 ### `.validate()` / `.validate(schema)`
 
-Validate the whole request, response or message against the schema of the protocol, or against your own. The handlers after it get the result of `schema.parse()`.
+Check the whole request, response or message against the schema of the protocol, or against your own. The handlers after it get the message, not the result of the schema. After `.validate(schema)` it has the type that the schema accepts. See [Validation in a Step](/guide/schema-validation#validation-in-a-step).
 
 ```typescript
 import { z } from 'zod';

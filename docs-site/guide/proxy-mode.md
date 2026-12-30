@@ -127,9 +127,25 @@ const mockSome = testCase('answer deletes in the proxy', (test) => {
 });
 ```
 
+### Host of the Caller
+
+The backend gets its own address in the header `Host`. With `keepHost: true` it gets the one that the caller has used. A system needs that when it compares `Host` with `Origin`, or makes absolute redirects of it:
+
+```typescript
+const keeping = new Server('proxy', {
+  protocol: new HttpProtocol<UserApi>({ keepHost: true }),
+  listenAddress: { host: 'localhost', port: 3000 },
+  targetAddress: { host: 'localhost', port: 4000 },
+});
+```
+
+### WebSocket on the Same Port
+
+An HTTP proxy passes a WebSocket connection on to the backend, and looks at neither the connection nor its messages. A refusal of the backend goes to the client as it is. When the backend cannot be reached, it is a request like any other: the test case fails, unless a hook answers. For hooks use a proxy with [`WebSocketProtocol`](#websocket-tcp-and-grpc-streams).
+
 ### When the Backend Fails
 
-If the backend cannot be reached, the client gets `502`, on a timeout `504` (gRPC: `UNAVAILABLE` or `DEADLINE_EXCEEDED`), and the test case fails with `ERR_UPSTREAM`.
+If the backend cannot be reached, the client gets `502`, on a timeout `504` (gRPC: `UNAVAILABLE` or `DEADLINE_EXCEEDED`), and the test case fails with `ERR_UPSTREAM`. After an error of the proxy itself the client gets `500` (gRPC: `INTERNAL`), and the test case fails with this error. Without a hook every test case that runs at this time fails.
 
 ## WebSocket, TCP and gRPC Streams
 
@@ -212,7 +228,7 @@ A message that does not match the schema of a proxy fails the test case and is s
 ```typescript
 import type { TcpConnectionContext } from '@testurio/protocol-tcp';
 
-const isLocal = (context: unknown) => (context as TcpConnectionContext).remoteAddress === '127.0.0.1';
+const isLocal = ({ remoteAddress }: TcpConnectionContext) => remoteAddress === '127.0.0.1';
 
 const router = new AsyncServer('router', {
   protocol: new TcpProtocol<JobService>(),
@@ -231,15 +247,14 @@ Return a reason instead of an address to refuse the client. gRPC sends it as the
 
 ```typescript
 import { status } from '@grpc/grpc-js';
-import { GrpcStreamProtocol, type GrpcConnectionContext } from '@testurio/protocol-grpc';
+import { GrpcStreamProtocol } from '@testurio/protocol-grpc';
 
 const backends = new Map([['client-1', { host: 'localhost', port: 50051 }]]);
 
 const grpcRouter = new AsyncServer('grpc-router', {
   protocol: new GrpcStreamProtocol({ protoPath: 'chat.proto', serviceName: 'ChatService', methodName: 'Chat' }),
   listenAddress: { host: 'localhost', port: 50050 },
-  targetAddress: (context) => {
-    const { metadata } = context as GrpcConnectionContext;
+  targetAddress: ({ metadata }) => {
     const address = backends.get(String(metadata['client-id']));
     return address ?? { code: status.UNAVAILABLE, message: 'no backend for this client' };
   },

@@ -11,33 +11,55 @@ const HIDDEN = "***";
 const HIDDEN_OTHER = "*** (other value)";
 /** Stands for it in a text while the other patterns read that: like HIDDEN, no pattern ends inside of it */
 const OTHER_PLACE = `${HIDDEN}\uE000`;
-const SECRET_NAME =
-	/^(?:.*(?:password|passwd|passphrase|secret|token|api[-_]?key)|(?:proxy-)?authorization|(?:set-)?cookie|private[-_]?key)$/i;
-const SECRET_WORD =
-	"[\\w-]*(?:password|passwd|passphrase|secret|token|api[-_]?key|private[-_]?key)|(?:proxy-)?authorization|(?:set-)?cookie";
+/** Names that modules have added, for all copies of testurio in the process */
+const ADDED = Symbol.for("testurio.secretNames");
+const given: unknown = Reflect.get(globalThis, ADDED);
+const added: Set<string> = given instanceof Set ? given : new Set();
+Reflect.set(globalThis, ADDED, added);
+export function addSecretNames(names: readonly string[] = []): void {
+	for (const name of names) added.add(name.replace(/[^\w-]/g, "\\$&"));
+}
+let builtFor = -1;
+let SECRET_NAME: RegExp;
+let QUOTED: RegExp;
+let PLAIN: RegExp;
+let SECRET_FORM_NAME: RegExp;
+let MAY_HAVE_SECRET: RegExp;
+function patterns(): void {
+	if (builtFor === added.size) return;
+	builtFor = added.size;
+	const more = [...added].map((name) => `|${name}`).join("");
+	const SECRET_WORD = `[\\w-]*(?:password|passwd|passphrase|secret|token|api[-_]?key|private[-_]?key)|(?:proxy-)?authorization|(?:set-)?cookie${more}`;
+	SECRET_NAME = new RegExp(
+		`^(?:.*(?:password|passwd|passphrase|secret|token|api[-_]?key)|(?:proxy-)?authorization|(?:set-)?cookie|private[-_]?key${more})$`,
+		"i"
+	);
+	QUOTED = new RegExp(
+		`(?<![\\w-])((?:\\\\?["'])?(?:${SECRET_WORD})(?:\\\\?["'])?\\s*[:=]\\s*)(\\\\?["'])([\\s\\S]*?)(?:\\2|$)`,
+		"gi"
+	);
+	PLAIN = new RegExp(`((?:^|[^\\w-])(?:${SECRET_WORD})\\s*[=:]\\s*)(?!\\\\?["']|\\*{3})([^\\s&,;"'}\\])]+)`, "gi");
+	SECRET_FORM_NAME = new RegExp(`\\bname="(?:${SECRET_WORD})"`, "i");
+	MAY_HAVE_SECRET = new RegExp(
+		`(?:pass(?:word|wd|phrase)|secret|token|key|authorization|cookie${more})(?:\\\\?["'])?\\s*[:=]|PRIVATE KEY|form-data;|[a-z\\d+.-]:\\/\\/[^ \\r\\n/:?#"']*:[^ \\r\\n/?#"']*@`,
+		"i"
+	);
+}
 
 const PEM_KEY = /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?(?:-----END \1PRIVATE KEY-----|$)/g;
 const URL_PASSWORD = /(?<![a-z\d+.-])([a-z][a-z\d+.-]*:\/\/[^\s:/?#@"']*):([^\s/?#"']*)@/gi;
-/** `"password": "x"` of JSON and of printed objects; the backslash is for JSON inside of JSON */
-const QUOTED = new RegExp(
-	`(?<![\\w-])((?:\\\\?["'])?(?:${SECRET_WORD})(?:\\\\?["'])?\\s*[:=]\\s*)(\\\\?["'])([\\s\\S]*?)(?:\\2|$)`,
-	"gi"
-);
 const HEADER = /\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*:\s*)(?!["'\\*])([^\r\n"']+)/gi;
-const PLAIN = new RegExp(`((?:^|[^\\w-])(?:${SECRET_WORD})\\s*[=:]\\s*)(?!\\\\?["']|\\*{3})([^\\s&,;"'}\\])]+)`, "gi");
 /** The headers of a field of a multipart body, and the empty line before its value. Without that line it matches too. */
 const FORM_HEADERS = /form-data;[^\r\n]*(?:\r\n[^\r\n]+)*(\r\n\r\n)?/gi;
-const SECRET_FORM_NAME = new RegExp(`\\bname="(?:${SECRET_WORD})"`, "i");
 
 /**
  * Every pattern above needs one of these. Most texts and bytes have none, and the search for one is fast in large
  * ones. A name alone is not enough: "key" and "://" are in most large random values.
  */
-const MAY_HAVE_SECRET =
-	/(?:pass(?:word|wd|phrase)|secret|token|key|authorization|cookie)(?:\\?["'])?\s*[:=]|PRIVATE KEY|form-data;|[a-z\d+.-]:\/\/[^ \r\n/:?#"']*:[^ \r\n/?#"']*@/i;
 
 /** Hide secrets in a text. `known` are secrets of the component that a driver may repeat in its texts. */
 export function redactText(text: string, known: readonly string[] = []): string {
+	patterns();
 	let result = text;
 	for (const secret of known) {
 		if (secret) result = result.replaceAll(secret, HIDDEN);
@@ -49,6 +71,7 @@ export function redactText(text: string, known: readonly string[] = []): string 
 type Hide = (secret: string, pattern: RegExp) => string;
 
 function hideIn(text: string, hide: Hide): string {
+	patterns();
 	if (!MAY_HAVE_SECRET.test(text)) return text;
 	const plain = text
 		.replace(PEM_KEY, (key: string) => hide(key, PEM_KEY))
@@ -104,6 +127,7 @@ export function plainValue(value: unknown): unknown {
 
 /** Whether the field `name` of `holder` is a secret. `key` alone is a normal field, for example of a Kafka message. */
 export function isSecretField(holder: object, name: string): boolean {
+	patterns();
 	return SECRET_NAME.test(name) || (name === "key" && ("cert" in holder || "ca" in holder));
 }
 
@@ -111,11 +135,15 @@ export function isSecretField(holder: object, name: string): boolean {
 export function isOpenSecret(holder: object, name: string): boolean {
 	if (!isSecretField(holder, name)) return false;
 	try {
-		const secret: unknown = Reflect.get(holder, name);
-		return secret != null && keepMark(secret) !== secret;
+		return isOpen(Reflect.get(holder, name));
 	} catch {
 		return true;
 	}
+}
+
+/** A value under the name of a secret that says something, so it is no mark */
+export function isOpen(secret: unknown): boolean {
+	return secret != null && keepMark(secret) !== secret;
 }
 
 /** The same for the entries of a Map */
@@ -520,6 +548,7 @@ function hideBytes(secret: string): string {
 
 function textOfBytes({ buffer, byteOffset, byteLength }: Uint8Array): string {
 	const text = Buffer.from(buffer, byteOffset, byteLength).toString("latin1");
+	patterns();
 	return MAY_HAVE_SECRET.test(text) ? text.replaceAll("\xA0", BYTE_A0) : text;
 }
 

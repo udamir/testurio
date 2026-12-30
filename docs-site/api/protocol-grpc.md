@@ -194,12 +194,10 @@ It covers any number of endings and does not fail when none comes. The client se
 The matcher of `onConnection()` and `waitConnection()` receives the metadata of the call (names in lower case):
 
 ```typescript
-import type { GrpcConnectionContext } from '@testurio/protocol-grpc';
-
 declare const mock: AsyncServerStepBuilder<GrpcStreamProtocol<ChatMessages>>;
 
 mock.onConnection('first', {
-  matcher: (context) => (context as GrpcConnectionContext).metadata['client-id'] === 'c-1',
+  matcher: ({ metadata }) => metadata['client-id'] === 'c-1',
 });
 ```
 

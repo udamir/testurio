@@ -61,6 +61,15 @@ For message queues and data sources, install the corresponding adapter packages.
 | `@testurio/adapter-mongo` | MongoDB | `npm install @testurio/adapter-mongo` |
 | `@testurio/adapter-clickhouse` | ClickHouse | `npm install @testurio/adapter-clickhouse` |
 
+## Browser
+
+For [steps in a web page](/guide/browser), with Playwright:
+
+```bash
+npm install @testurio/browser playwright --save-dev
+npx playwright install chromium
+```
+
 ## CLI (Schema Generator)
 
 The CLI generates type-safe Zod schemas and service interfaces from OpenAPI specs and `.proto` files:

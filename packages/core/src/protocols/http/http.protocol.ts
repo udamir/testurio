@@ -7,7 +7,14 @@
  * - Proxy servers (real HTTP proxy)
  */
 
-import { checkDuration, checkOptions, checkSchemaMap, type OptionCheck, type OptionRules } from "../../errors/checks";
+import {
+	checkBoolean,
+	checkDuration,
+	checkOptions,
+	checkSchemaMap,
+	type OptionCheck,
+	type OptionRules,
+} from "../../errors/checks";
 import { createError } from "../../errors/create-error";
 import { describeValue } from "../../errors/shorten";
 import type { SyncSchemaInput } from "../../validation/validation.types";
@@ -27,10 +34,12 @@ import type {
 	HttpRequest,
 	HttpRequestOptions,
 	HttpResponse,
+	HttpService,
 	HttpServiceOfSchema,
 	TransformHttpService,
 } from "./http.types";
-import { checkAnswer, checkRequest, requestForSchema, requestFromSchema } from "./message-checks";
+import { checkAnswer, checkRequest, requestForSchema } from "./message-checks";
+import { requestForHooks } from "./query-values";
 import { createRouteMatcher, type Route, routeOfSchema } from "./routes";
 
 /**
@@ -43,6 +52,11 @@ export interface HttpProtocolOptions<S = never> {
 	timeout?: number;
 	/** Limit for the open connections of one client. Default: 128 */
 	maxConnections?: number;
+	/**
+	 * A proxy sends the `Host` of its caller on, not that of `targetAddress`. For a system that compares `Host`
+	 * with `Origin`, or makes absolute addresses of it. Default: false
+	 */
+	keepHost?: boolean;
 }
 
 const DEFAULT_MAX_CONNECTIONS = 128;
@@ -57,6 +71,7 @@ const OPTION_RULES: OptionRules = {
 	schema: (owner, path, value) => checkSchemaMap(owner, path, value, "sync"),
 	timeout: checkDuration,
 	maxConnections: checkConnections,
+	keepHost: checkBoolean,
 };
 
 /**
@@ -88,7 +103,7 @@ type ResolveHttpType<S> = [S] extends [never]
  *
  * @template S - Schema input, explicit service type, or never (loose mode)
  */
-export class HttpProtocol<S = never>
+export class HttpProtocol<S extends HttpService<S> = never>
 	extends BaseSyncProtocol<ResolveHttpType<S>, HttpRequest, HttpResponse>
 	implements ISyncProtocol<ResolveHttpType<S>, HttpRequest, HttpResponse>
 {
@@ -127,8 +142,9 @@ export class HttpProtocol<S = never>
 	 * Component owns the returned adapter
 	 */
 	async createClient(config: ClientProtocolConfig): Promise<ISyncClientAdapter> {
-		const { timeout = DEFAULT_TIMEOUTS.requestTimeout, maxConnections = DEFAULT_MAX_CONNECTIONS } = this.options;
-		return HttpClientAdapter.create(config, { timeout, maxConnections });
+		const { requestTimeout } = DEFAULT_TIMEOUTS;
+		const { timeout = requestTimeout, maxConnections = DEFAULT_MAX_CONNECTIONS, keepHost } = this.options;
+		return HttpClientAdapter.create(config, { timeout, maxConnections, keepHost });
 	}
 
 	/**
@@ -156,11 +172,11 @@ export class HttpProtocol<S = never>
 		return checkAnswer(answer);
 	}
 
-	requestForSchema(operation: string, request: unknown): unknown {
-		return requestForSchema(this.schema?.[operation]?.request, request);
+	requestForHooks(operation: string, request: HttpRequest): unknown {
+		return requestForHooks(operation, this.schema?.[operation]?.request, request);
 	}
 
-	requestFromSchema(operation: string, result: unknown, request: unknown): unknown {
-		return requestFromSchema(this.schema?.[operation]?.request, result, request);
+	requestForSchema(operation: string, request: unknown): unknown {
+		return requestForSchema(this.schema?.[operation]?.request, request);
 	}
 }

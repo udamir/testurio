@@ -53,6 +53,10 @@ A warning tells that a test probably does not test what it seems to. It does not
 | `WARN_DUPLICATE_TEST_NAME` | Two test cases of a run have one name |
 | `WARN_NO_RECEIVER` | A published message or a broadcast reached nobody |
 | `WARN_UNKNOWN_FIELD` | A gRPC message has a field that its `.proto` file does not know |
+| `WARN_PAGE_ERROR` | The page of a [`Browser`](/guide/browser) threw an error |
+| `WARN_UNEXPECTED_DIALOG` | The page opened a dialog that no hook wanted |
+| `WARN_PAGE_CONNECTION` | A WebSocket or an event stream of the page does not work |
+| `WARN_PAGE_LEFT` | The page has left the proxy |
 | `WARN_REPORTER_FAILED` | A reporter threw an error or took more than 10 s |
 
 They are in `warnings` of the test case and of the run:

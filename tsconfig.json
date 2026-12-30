@@ -24,6 +24,7 @@
     "skipLibCheck": true,
     "paths": {
       "testurio/internal": ["./packages/core/src/internal.ts"],
+      "testurio/extend": ["./packages/core/src/extend.ts"],
       "testurio": ["./packages/core/src"],
       "@testurio/protocol-grpc": ["./packages/protocol-grpc/src"],
       "@testurio/protocol-ws": ["./packages/protocol-ws/src"],
@@ -38,6 +39,7 @@
       "@testurio/codec-protobuf": ["./packages/codec-protobuf/src"],
       "@testurio/vitest/reporter": ["./packages/vitest/src/reporter.ts"],
       "@testurio/vitest": ["./packages/vitest/src"],
+      "@testurio/browser": ["./packages/browser/src"],
       "@testurio/cli": ["./packages/cli/src"],
       "@testurio/cli/*": ["./packages/cli/src/*"]
     }

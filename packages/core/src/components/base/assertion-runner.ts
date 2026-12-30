@@ -7,6 +7,7 @@ import { createError } from "../../errors/create-error";
 import { describeValue } from "../../errors/shorten";
 import { AssertionFailedError } from "../../errors/testurio-error";
 import type { AssertionResult } from "../../execution/execution.types";
+import { withoutText } from "../../extend/secret";
 import { recordAssertion } from "./assertion-recording";
 import { captureSourceFrame, formatSourceFrame, type SourceFrame } from "./expect/source-frame";
 import type { Handler, Step } from "./step.types";
@@ -31,7 +32,7 @@ function declaredAt(handler: Handler): SourceFrame | undefined {
  * Run an assertion and record its result on the step. A failure throws, and so does an error of the
  * predicate: see `callUser()`.
  */
-export async function runAssertion(step: Step, handler: Handler, value: unknown): Promise<void> {
+export async function runAssertion(step: Step, handler: Handler, value: unknown, isSecret = false): Promise<void> {
 	const { description } = handler;
 	const { predicate } = handler.params as { predicate: (value: unknown) => unknown };
 	try {
@@ -39,7 +40,8 @@ export async function runAssertion(step: Step, handler: Handler, value: unknown)
 		if (returned !== undefined && !returned) {
 			throw failedAssertion(handler, returned, value);
 		}
-	} catch (error) {
+	} catch (reason) {
+		const error = isSecret ? withoutText(reason, step, "assert", description) : reason;
 		recordAssertion(step, { passed: false, description, ...describeFailure(error, declaredAt(handler)) });
 		throw error;
 	}

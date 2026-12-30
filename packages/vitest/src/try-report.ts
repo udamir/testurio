@@ -2,7 +2,8 @@
  * What one try of a test tells the reporter in the main process, and its warnings.
  */
 
-import type { TestCase, TestCaseResult } from "testurio";
+import { relative } from "node:path";
+import type { ResultAttachment, TestCase, TestCaseResult } from "testurio";
 import { createWarning, type SessionRunOptions, toError } from "testurio/internal";
 import { StepSender } from "./live/step-sender";
 import {
@@ -114,6 +115,7 @@ export class TryReport {
 				this.send(() => create(false));
 			}
 		}
+		for (const file of result.attachments ?? []) await this.attach(file);
 		for (const text of hiddenWarnings(result.warnings, result.error)) await this.warn(text);
 		await Promise.all(this.sending);
 	}
@@ -130,6 +132,16 @@ export class TryReport {
 			}
 		};
 		this.sending.push(send());
+	}
+
+	private async attach({ name, contentType, path }: ResultAttachment): Promise<void> {
+		const text = `${name}: ${relative(process.cwd(), path)}`;
+		try {
+			await annotate(this.context, text, this.options.places, { type: "file", file: { path, contentType } });
+		} catch {
+			// As in warn(): the path is all that is left to show
+			console.warn(text);
+		}
 	}
 
 	private async warn(text: string): Promise<void> {
@@ -161,6 +173,7 @@ function joinResults(
 	const stepsBefore = steps.length - last.steps.length;
 	const { failure } = last;
 	const [{ startTime }] = results;
+	const attachments = results.flatMap((one) => one.attachments ?? []);
 	return {
 		...last,
 		name: testCase.name,
@@ -175,5 +188,6 @@ function joinResults(
 		error: last.error && (error?.message ?? last.error),
 		failure: failure?.step ? { ...failure, step: failure.step + stepsBefore } : failure,
 		warnings: results.flatMap((one) => one.warnings),
+		...(attachments.length > 0 ? { attachments } : {}),
 	};
 }

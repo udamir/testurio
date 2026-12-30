@@ -1,6 +1,6 @@
 {
   "name": "@testurio/adapter-mongo",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "MongoDB adapter for Testurio DataSource",
   "keywords": [
     "testurio",

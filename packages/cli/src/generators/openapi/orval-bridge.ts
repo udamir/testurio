@@ -10,6 +10,7 @@ import { errorText, invalidSpecError, nameConflictError } from "../../errors.js"
 import { identifier, lowerFirst } from "../../utils/code.js";
 import { NameRegistry } from "../name-registry.js";
 import type { Logger } from "../types.js";
+import { dropDefaultsOfRequired, nameInputs } from "./defaults.js";
 import {
 	deriveOperationId,
 	listOperations,
@@ -59,6 +60,7 @@ export async function generateZodSchemas(
 	const placeholders = new OperationPlaceholders(spec);
 	const orvalSpec = placeholders.apply(spec, operations);
 	protectSlashes(orvalSpec);
+	dropDefaultsOfRequired(orvalSpec);
 
 	// Write bundled spec to temp file (Orval reads from disk)
 	const tempDir = await mkdtemp(path.join(tmpdir(), "testurio-orval-"));
@@ -138,6 +140,7 @@ export async function generateZodSchemas(
 
 		// 2. Replace `zod.` with `z.` everywhere but in strings and comments.
 		schemasContent = replaceZodNamespace(schemasContent);
+		schemasContent = nameInputs(schemasContent, orvalSpec);
 
 		// 3. Put the names of the operations in.
 		const renamed = placeholders.rename(schemasContent, operations, source.input, (operation) => {

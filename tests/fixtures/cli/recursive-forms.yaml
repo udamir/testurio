@@ -1,0 +1,74 @@
+# Schemas that refer to themselves: through an object, a list, a map, a chain of $ref, allOf and oneOf, with defaults
+openapi: 3.1.0
+info: { title: Forms, version: 1.0.0 }
+paths:
+  /forms:
+    post:
+      operationId: saveForms
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/All" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/All" } } } }
+        "404": { description: no, content: { application/json: { schema: { $ref: "#/components/schemas/Person" } } } }
+  /people:
+    get:
+      operationId: getPeople
+      responses:
+        "200":
+          description: ok
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Person" } } } }
+components:
+  schemas:
+    Currency: { type: string, default: USD }
+    All:
+      type: object
+      required: [person, node, link, category, value, folder, account]
+      properties:
+        person: { $ref: "#/components/schemas/Person" }
+        node: { $ref: "#/components/schemas/Node" }
+        link: { $ref: "#/components/schemas/LinkAlias" }
+        category: { $ref: "#/components/schemas/Category" }
+        value: { $ref: "#/components/schemas/Value" }
+        folder: { $ref: "#/components/schemas/Folder" }
+        account: { $ref: "#/components/schemas/Account" }
+    Person:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        age: { type: integer, default: 18 }
+        manager: { $ref: "#/components/schemas/Person" }
+    Node:
+      type: object
+      required: [id, children]
+      properties:
+        id: { type: string }
+        children: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        named: { type: object, additionalProperties: { $ref: "#/components/schemas/Node" } }
+        # An item is always there, so its default says nothing
+        currencies: { type: array, items: { $ref: "#/components/schemas/Currency" } }
+        rates: { type: object, additionalProperties: { $ref: "#/components/schemas/Currency" } }
+    LinkAlias: { $ref: "#/components/schemas/LinkSecond" }
+    LinkSecond: { $ref: "#/components/schemas/Link" }
+    Link:
+      type: object
+      required: [url]
+      properties: { url: { type: string }, next: { $ref: "#/components/schemas/LinkAlias" } }
+    Named: { type: object, required: [title], properties: { title: { type: string } } }
+    Category:
+      allOf:
+        - { $ref: "#/components/schemas/Named" }
+        - { type: object, properties: { parent: { $ref: "#/components/schemas/Category" } } }
+    Value:
+      oneOf: [{ type: string }, { type: array, items: { $ref: "#/components/schemas/Value" } }]
+    # The whole schema has a default
+    Folder:
+      type: object
+      default: { name: top }
+      required: [name]
+      properties: { name: { type: string }, inner: { $ref: "#/components/schemas/Folder" } }
+    # The default is in one part, and another part says that the field is required
+    Money: { type: object, properties: { currency: { type: string, default: USD }, note: { type: string, default: none } } }
+    Account:
+      allOf:
+        - { $ref: "#/components/schemas/Money" }
+        - { type: object, required: [currency], properties: { owner: { $ref: "#/components/schemas/Account" } } }

@@ -25,8 +25,8 @@ function entry(name: string) {
 }
 
 describe("package.json", () => {
-	it("T-PKG-03: there are 14 packages", () => {
-		expect(folders).toHaveLength(14);
+	it("T-PKG-03: there are 15 packages", () => {
+		expect(folders).toHaveLength(15);
 	});
 
 	it.each(folders)("T-PKG-03: %s has everything that npm shows and Node needs", (folder) => {
@@ -69,6 +69,14 @@ describe("package.json", () => {
 		expect(manifest.dependencies).toEqual(drawing);
 	});
 
+	it("T-27: the browser brings no Playwright of its own, and the core knows nothing of it", () => {
+		const { dependencies, peerDependencies, version } = manifestOf("browser");
+		expect(dependencies).toBeUndefined();
+		expect(peerDependencies).toEqual({ playwright: "^1.64.0", testurio: "workspace:^" });
+		expect(version).toBe(manifestOf("core").version);
+		expect(JSON.stringify(manifestOf("core"))).not.toContain("playwright");
+	});
+
 	it("T-64: the command line works without vitest", () => {
 		const { peerDependencies, peerDependenciesMeta } = manifestOf("cli");
 		expect(peerDependencies).toMatchObject({ "@testurio/vitest": "workspace:^", vitest: "^5.1.2" });
@@ -78,8 +86,8 @@ describe("package.json", () => {
 	it.each(
 		folders.filter((folder) => folder !== "vitest")
 	)("T-PKG-03: %s exports types for ES modules and for CommonJS", (folder) => {
-		const expected =
-			folder === "core" ? { ".": entry("index"), "./internal": entry("internal") } : { ".": entry("index") };
+		const more = folder === "core" ? { "./internal": entry("internal"), "./extend": entry("extend") } : {};
+		const expected = { ".": entry("index"), ...more };
 		expect(manifestOf(folder).exports).toEqual(expected);
 	});
 

@@ -73,7 +73,7 @@ describe("Multi-source generation", () => {
 		// Verify OpenAPI output content — unified operations artifact, self-contained (no testurio import)
 		const openapiContent = await readFile(openapiOutput, "utf-8");
 		expect(openapiContent).toContain("export type PetStore = {");
-		expect(openapiContent).toContain('z.infer<(typeof operations)[K]["request"]>');
+		expect(openapiContent).toContain('z.input<(typeof operations)[K]["request"]>');
 		expect(openapiContent).toContain("export const operations");
 		expect(openapiContent).not.toContain("from 'testurio'");
 		expect(openapiContent).not.toContain("InferSyncService");

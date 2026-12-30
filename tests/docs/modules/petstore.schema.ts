@@ -54,8 +54,8 @@ export const operations = {
 
 export type PetStore = {
 	[K in keyof typeof operations]: {
-		request: z.infer<(typeof operations)[K]["request"]>;
-		response: z.infer<(typeof operations)[K]["response"]>;
+		request: z.input<(typeof operations)[K]["request"]>;
+		response: z.input<(typeof operations)[K]["response"]>;
 	};
 };
 

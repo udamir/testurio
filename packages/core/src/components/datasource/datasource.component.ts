@@ -203,6 +203,8 @@ export class DataSource<A extends DataSourceAdapter<unknown, unknown>> extends B
 	private timeoutError(timeout: number | undefined, description = "exec", polled?: Attempts): TimeoutError {
 		return createError("ERR_STEP_TIMEOUT", {
 			component: this.name,
+			componentType: "DataSource",
+			method: "exec",
 			description,
 			timeout,
 			attempts: polled && ` (${describeAttempts(polled)})`,

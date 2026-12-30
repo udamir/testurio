@@ -30,7 +30,7 @@ export interface AllureWriter {
 
 	/**
 	 * Write attachment file and return filename
-	 * @param name - Suggested attachment name
+	 * @param name - Suggested file name. Its ending is used when the type has none
 	 * @param content - Attachment content
 	 * @param mimeType - MIME type of content
 	 * @returns Generated filename for reference

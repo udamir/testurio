@@ -146,6 +146,15 @@ export interface AssertionResult {
 	metadata?: Record<string, unknown>;
 }
 
+/** A file that belongs to a result, for example a screenshot */
+export interface ResultAttachment {
+	name: string;
+	/** MIME type */
+	contentType: string;
+	/** Absolute path */
+	path: string;
+}
+
 /**
  * Test case result
  */
@@ -172,6 +181,8 @@ export interface TestCaseResult {
 	/** Findings that do not fail the test case unless `failOnWarnings` is set */
 	warnings: TestWarning[];
 	assertions?: AssertionResult[];
+	/** Files that components have attached. Missing when there are none */
+	attachments?: ResultAttachment[];
 	testCaseMetadata?: TestCaseMetadata;
 	metadata?: Record<string, unknown>;
 }

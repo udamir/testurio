@@ -3,9 +3,13 @@
  */
 
 import { url as inspectorUrl } from "node:inspector";
+import { isObject } from "../errors/checks";
 
 /** Longest time that a test case waits for handlers that still run when its last step has ended */
 export const DRAIN_LIMIT = 1000;
+
+/** The same after a cancel, for handlers that end because of it. The others are left */
+export const CANCEL_LIMIT = 50;
 
 /** Limit for the stop of one component unless the scenario sets another one */
 export const DEFAULT_STOP_TIMEOUT = 5000;
@@ -101,4 +105,12 @@ export class Deadline {
 		this.release();
 		this.controller.abort();
 	}
+}
+
+/** What a library throws when a signal has ended its work. Others have an error of their own, nobody can know them all */
+export function isEndedBy({ aborted, reason }: AbortSignal, error: unknown): boolean {
+	if (!aborted) return false;
+	for (let at = error, depth = 0; isObject(at) && depth < 5; at = at.cause, depth++)
+		if (at === reason || at.name === "AbortError") return true;
+	return error === reason;
 }

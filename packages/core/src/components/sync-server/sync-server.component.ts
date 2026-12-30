@@ -81,6 +81,8 @@ interface Passing<T> {
 	context: RequestContext;
 	/** When it arrived */
 	era: number;
+	/** What a hook got */
+	viewOf: (hook: Hook) => T;
 }
 
 export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComponent<P, SyncServerStepBuilder<P>> {
@@ -243,10 +245,10 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	): Promise<RequestOutcome<P["$response"]>> {
 		const { era } = this;
 		const dispatch = this.dispatchMessage(requestMessage(type, request));
-		for (const { step } of dispatch.hooks) stampMetadata(step, { request });
-		this.validateRequest(type, request, dispatch);
+		const views = this.prepareRequest(type, request, dispatch);
+		const viewOf = (hook: Hook) => views.get(hook) ?? request;
 
-		const result = await this.runChains(dispatch, request, context);
+		const result = await this.runChains(dispatch, request, { ...context, viewOf });
 		switch (result.decision) {
 			case "answer":
 				for (const { step } of dispatch.hooks) stampMetadata(step, { response: result.answer });
@@ -254,7 +256,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			case "drop":
 				return { kind: "drop" };
 			default:
-				if (this.isProxy) return this.passOn(type, request, { dispatch, result, context, era });
+				if (this.isProxy) return this.passOn(type, request, { dispatch, result, context, era, viewOf });
 				if (era !== this.era) return { kind: "unhandled" };
 				this.findings.noteUnexpected(type, {
 					unhandled: context.unhandled,
@@ -274,10 +276,14 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	}
 
 	/** Run the handlers of all hooks. An error of the deciding one is thrown, for the client. */
-	private async runChains<T>(dispatch: Dispatch, message: T, { signal }: HandlerContext): Promise<HookDecision<T>> {
+	private async runChains<T>(
+		dispatch: Dispatch,
+		message: T,
+		{ signal, viewOf }: HandlerContext & { viewOf?: (hook: Hook) => T }
+	): Promise<HookDecision<T>> {
 		const { deciding, wait } = dispatch;
 		try {
-			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true, cut: this.isProxy });
+			return await this.runHooks(dispatch, message, { context: { signal }, runWait: true, cut: this.isProxy, viewOf });
 		} catch (error) {
 			// That of a wait is known
 			if (deciding !== wait) this.trackUnhandledError(toError(error), deciding?.testCaseId);
@@ -289,14 +295,16 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private async passOn(
 		type: string,
 		request: P["$request"],
-		{ dispatch, result, context, era }: Passing<P["$request"]>
+		{ dispatch, result, context, era, viewOf }: Passing<P["$request"]>
 	): Promise<RequestOutcome<P["$response"]>> {
 		const { deciding, hooks } = dispatch;
 		const owner = deciding ?? hooks[0];
 		let received: P["$response"];
 		try {
-			const message = result.decision === "forward" ? result.message : request;
-			if (deciding && message !== request) {
+			// A hook may also have written into what it got
+			const seen = owner ? viewOf(owner) : request;
+			const message = result.decision === "forward" ? result.message : seen;
+			if (deciding && message !== seen) {
 				this.checkChange(deciding.step, this.protocol.checkRequest?.(message));
 				this.checkOutgoing(deciding.testCaseId, { operation: type, direction: "request", message });
 			}
@@ -304,8 +312,8 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		} catch (error) {
 			// Nobody waits for the answer any more, which also ends the request to the backend
 			if (context.signal?.aborted) return { kind: "drop" };
-			const isUpstream = error instanceof TesturioError && error.code === "ERR_UPSTREAM";
-			if (owner || isUpstream) this.trackUnhandledError(toError(error), owner?.testCaseId, era);
+			// Without a hook it belongs to every test case that runs
+			this.trackUnhandledError(toError(error), owner?.testCaseId, era);
 			throw error;
 		}
 		for (const { step } of hooks) stampMetadata(step, { response: received });
@@ -425,10 +433,8 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 
 			case "validate": {
 				const isRegistered = params.schema === undefined && params.lookupDirection === "request";
-				if (!isRegistered) return this.executeCommonHandler(handler, step, payload);
-				const operation = String(params.lookupKey);
-				const result = await this.executeCommonHandler(handler, step, this.schemaView(operation, payload));
-				return this.protocol.requestFromSchema?.(operation, result, payload) ?? result;
+				const value = isRegistered ? this.schemaView(String(params.lookupKey), payload) : payload;
+				return this.executeCommonHandler(handler, step, value);
 			}
 
 			default: {
@@ -461,19 +467,25 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		return Object.keys(this._schema ?? {}).filter((name) => this.lookupSchema(name, direction));
 	}
 
+	/** A request as the hooks of an operation get it */
+	private requestForHooks(operation: string, request: unknown): unknown {
+		return this.protocol.requestForHooks?.(operation, request) ?? request;
+	}
+
 	/** A request as the schema of its operation describes it */
 	private schemaView(operation: string, request: unknown): unknown {
 		return this.protocol.requestForSchema ? this.protocol.requestForSchema(operation, request) : request;
 	}
 
-	/** Which operation a request is about is known from the hooks that take it */
-	private validateRequest(type: string, request: unknown, { hooks }: Dispatch): void {
-		if (this._validation?.validateRequests === false) return;
-		const operations = new Set(hooks.length > 0 ? hooks.map(({ step }) => stepOperation(step) ?? type) : [type]);
+	/** What each hook gets of a request. An error in it, also one of the check, concerns the test cases of the hooks. */
+	private prepareRequest(type: string, request: P["$request"], { hooks }: Dispatch): Map<Hook, P["$request"]> {
 		try {
-			for (const operation of operations) {
-				this.autoValidate(operation, "request", this.schemaView(operation, request));
-			}
+			const views = new Map(
+				hooks.map((hook) => [hook, this.requestForHooks(stepOperation(hook.step) ?? type, request)])
+			);
+			for (const [{ step }, view] of views) stampMetadata(step, { request: view });
+			this.validateRequest(type, request, hooks);
+			return views;
 		} catch (reason) {
 			const error = toError(reason);
 			for (const hook of hooks) {
@@ -482,6 +494,16 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 			}
 			if (hooks.length === 0) this.trackUnhandledError(error);
 			throw error;
+		}
+	}
+
+	/** Which operation a request is about is known from the hooks that take it */
+	private validateRequest(type: string, request: unknown, hooks: readonly Hook[]): void {
+		if (this._validation?.validateRequests === false) return;
+		const operations = new Set(hooks.length > 0 ? hooks.map(({ step }) => stepOperation(step) ?? type) : [type]);
+		for (const operation of operations) {
+			const value = this.schemaView(operation, this.requestForHooks(operation, request));
+			this.autoValidate(operation, "request", value);
 		}
 	}
 
@@ -558,6 +580,7 @@ export class Server<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 				tls: this._tls,
 			});
 			this._serverAdapter.onRequest((type, request, context) => this.handleIncomingRequest(type, request, context));
+			if (this._target) this._serverAdapter.forwardTo?.(() => this._clientAdapter);
 		} catch (error) {
 			await this.closeAdapters();
 			throw error;

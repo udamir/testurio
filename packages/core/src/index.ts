@@ -63,16 +63,16 @@ export {
 	type AsyncClientOptions,
 	type KeptAsyncClientOptions,
 } from "./components/async-client/async-client.component";
-export type { AsyncClientHookBuilder } from "./components/async-client/async-client.hook-builder";
-export type { AsyncClientStepBuilder } from "./components/async-client/async-client.step-builder";
+export { AsyncClientHookBuilder } from "./components/async-client/async-client.hook-builder";
+export { AsyncClientStepBuilder } from "./components/async-client/async-client.step-builder";
 export {
 	AsyncServer,
 	type AsyncServerOptions,
 	type ProxyRoute,
 	type ProxyTarget,
 } from "./components/async-server/async-server.component";
-export type { AsyncServerHookBuilder } from "./components/async-server/async-server.hook-builder";
-export type { AsyncServerStepBuilder } from "./components/async-server/async-server.step-builder";
+export { AsyncServerHookBuilder } from "./components/async-server/async-server.hook-builder";
+export { AsyncServerStepBuilder } from "./components/async-server/async-server.step-builder";
 export type { ComponentState, Lifetime } from "./components/base/base.types";
 export {
 	type ArrayExpectation,
@@ -87,8 +87,8 @@ export type { AssertPredicate } from "./components/base/hook-builder";
 export type { RetryOptions, RetryPredicate } from "./components/base/retry.types";
 export type { CustomStepTypes, StepMetadata, StepType, ValueOrFactory } from "./components/base/step.types";
 export { DataSource } from "./components/datasource/datasource.component";
-export type { DataSourceHookBuilder } from "./components/datasource/datasource.hook-builder";
-export type { DataSourceStepBuilder } from "./components/datasource/datasource.step-builder";
+export { DataSourceHookBuilder } from "./components/datasource/datasource.hook-builder";
+export { DataSourceStepBuilder } from "./components/datasource/datasource.step-builder";
 export type {
 	DataSourceAdapter,
 	DataSourceAdapterEvents,
@@ -126,24 +126,24 @@ export {
 	type PublisherConstructor,
 	type PublisherOptions,
 } from "./components/publisher/publisher.component";
-export type { PublisherStepBuilder } from "./components/publisher/publisher.step-builder";
-export type { SubscriberSubscribeStepBuilder } from "./components/subscriber/subscriber.action-step-builder";
+export { PublisherStepBuilder } from "./components/publisher/publisher.step-builder";
+export { SubscriberSubscribeStepBuilder } from "./components/subscriber/subscriber.action-step-builder";
 export {
 	Subscriber,
 	type SubscriberConstructor,
 	type SubscriberOptions,
 } from "./components/subscriber/subscriber.component";
-export type { SubscriberHookBuilder } from "./components/subscriber/subscriber.hook-builder";
-export type { SubscriberStepBuilder } from "./components/subscriber/subscriber.step-builder";
+export { SubscriberHookBuilder } from "./components/subscriber/subscriber.hook-builder";
+export { SubscriberStepBuilder } from "./components/subscriber/subscriber.step-builder";
 export { Client, type ClientOptions } from "./components/sync-client/sync-client.component";
-export type { SyncClientHookBuilder } from "./components/sync-client/sync-client.hook-builder";
-export type {
+export { SyncClientHookBuilder } from "./components/sync-client/sync-client.hook-builder";
+export {
 	SyncClientRequestBuilder,
 	SyncClientStepBuilder,
 } from "./components/sync-client/sync-client.step-builder";
 export { Server, type ServerOptions } from "./components/sync-server/sync-server.component";
-export type { SyncServerHookBuilder } from "./components/sync-server/sync-server.hook-builder";
-export type { SyncServerStepBuilder } from "./components/sync-server/sync-server.step-builder";
+export { SyncServerHookBuilder } from "./components/sync-server/sync-server.hook-builder";
+export { SyncServerStepBuilder } from "./components/sync-server/sync-server.step-builder";
 
 // Errors
 export type { ErrorCode, WarningCode } from "./errors/catalogue";
@@ -167,6 +167,7 @@ export {
 // Test cases, scenarios and their results
 export type {
 	AssertionResult,
+	ResultAttachment,
 	Severity,
 	TestCaseMetadata,
 	TestCaseResult,
@@ -179,10 +180,11 @@ export type {
 } from "./execution/execution.types";
 export { stopKept } from "./execution/kept-components";
 export { TestCase, testCase } from "./execution/test-case";
-export type { TestCaseBuilder } from "./execution/test-case-builder";
+export { TestCaseBuilder } from "./execution/test-case-builder";
 export { scenario, TestScenario, type TestScenarioConfig } from "./execution/test-scenario";
 
 // Contract of the protocols
+export { type AnswerWork, answerWork } from "./protocols/base/answer-work";
 export { BaseAsyncProtocol, BaseProtocol, BaseSyncProtocol } from "./protocols/base/base.protocol";
 export {
 	type Address,
@@ -203,13 +205,17 @@ export {
 	type Message,
 	type MessageDirection,
 	type MessageMatcher,
+	type MessageService,
 	type MQValidationOptions,
 	type Operations,
+	type ProtocolContext,
+	type ProtocolMessages,
 	type RequestContext,
 	type RequestOptions,
 	type RequestOutcome,
 	type RequestResult,
 	type SchemaDefinition,
+	type ServerMessages,
 	type ServerProtocolConfig,
 	type StatusFields,
 	type SyncOperation,
@@ -229,11 +235,13 @@ export { HttpProtocol, type HttpProtocolOptions } from "./protocols/http/http.pr
 export type {
 	DefaultHttpOperations,
 	HttpHeaders,
+	HttpOperation,
 	HttpOperations,
 	HttpQuery,
 	HttpRequest,
 	HttpRequestOptions,
 	HttpResponse,
+	HttpService,
 } from "./protocols/http/http.types";
 
 // Reporters

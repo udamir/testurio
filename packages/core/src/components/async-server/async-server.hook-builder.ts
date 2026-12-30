@@ -9,9 +9,18 @@
  * - All execution logic is in the Component
  */
 
-import type { SchemaLike } from "../../validation";
+import type { SchemaLike, Validated } from "../../validation";
 import { argumentsOf } from "../base/arguments";
-import { type DescribedArguments, PayloadHookBuilder, type ProxyArguments } from "../base/hook-builder";
+import {
+	type BaseHookBuilder,
+	type DescribedArguments,
+	PayloadHookBuilder,
+	type ProxyArguments,
+} from "../base/hook-builder";
+
+/** What a function may return for a message. One without data needs no `return` */
+// biome-ignore lint/suspicious/noConfusingVoidType: the result of a function without `return`
+export type MessageResult<T> = T | (undefined extends T ? void : never);
 
 /**
  * Async Server Hook Builder
@@ -19,18 +28,33 @@ import { type DescribedArguments, PayloadHookBuilder, type ProxyArguments } from
  * Builder for handling messages/events in a declarative way.
  * Adds handlers to the step that will be executed by the component.
  *
- * @template TPayload - Message/event payload type (what comes in)
+ * @template TPayload - What the next function gets: the message, with the type of the schema after validate(schema), or
+ *   what transform() has returned
+ * @template TEvents - What mockEvent() may send, by name
+ * @template TMessage - The message of the service: what transform() and proxy() may return
  */
-export class AsyncServerHookBuilder<TPayload = unknown> extends PayloadHookBuilder<TPayload> {
+export class AsyncServerHookBuilder<
+	TPayload = unknown,
+	TEvents = Record<string, unknown>,
+	TMessage = TPayload,
+> extends PayloadHookBuilder<TPayload> {
 	/**
-	 * Add transform handler to modify the payload.
+	 * Change the message. The function returns the message that goes on, everything that the service allows. Without a
+	 * result the test case fails, use drop() to stop a message.
 	 *
 	 * @param args - The function, or a description and the function
-	 * @returns new hook builder with transformed type
+	 * @returns hook builder with the type of the result
 	 */
-	transform<TResult = TPayload>(
+	transform<TResult extends MessageResult<TMessage>>(
+		handler: (payload: TPayload) => TResult | Promise<TResult>
+	): AsyncServerHookBuilder<TResult, TEvents, TMessage>;
+	transform<TResult extends MessageResult<TMessage>>(
+		description: string,
+		handler: (payload: TPayload) => TResult | Promise<TResult>
+	): AsyncServerHookBuilder<TResult, TEvents, TMessage>;
+	transform<TResult extends MessageResult<TMessage>>(
 		...args: DescribedArguments<(payload: TPayload) => TResult | Promise<TResult>>
-	): AsyncServerHookBuilder<TResult> {
+	): AsyncServerHookBuilder<TResult, TEvents, TMessage> {
 		return this.addFunction("transform", args);
 	}
 
@@ -38,41 +62,51 @@ export class AsyncServerHookBuilder<TPayload = unknown> extends PayloadHookBuild
 	 * Send event to the client connection that triggered this handler (mock mode).
 	 * NOT a broadcast - only sends to the specific connection.
 	 *
-	 * @param eventType - Event type to send
+	 * @param eventType - Event type to send, one of the service
 	 * @param args - The function, or a description and the function
 	 * @returns this for chaining
 	 */
-	mockEvent<TEvent = unknown>(
-		eventType: string,
-		...args: DescribedArguments<(payload: TPayload) => TEvent | Promise<TEvent>>
+	mockEvent<K extends keyof TEvents & string>(
+		eventType: K,
+		handler: (payload: TPayload) => MessageResult<TEvents[K]> | Promise<MessageResult<TEvents[K]>>
+	): this;
+	mockEvent<K extends keyof TEvents & string>(
+		eventType: K,
+		description: string,
+		handler: (payload: TPayload) => MessageResult<TEvents[K]> | Promise<MessageResult<TEvents[K]>>
+	): this;
+	mockEvent<K extends keyof TEvents & string>(
+		eventType: K,
+		...args: DescribedArguments<(payload: TPayload) => MessageResult<TEvents[K]> | Promise<MessageResult<TEvents[K]>>>
 	): this {
 		argumentsOf(this.step, "mockEvent").name("eventType", eventType);
 		return this.addFunction("mockEvent", args, { eventType });
 	}
 
 	/**
-	 * Add proxy handler (forward message to backend, optionally transform).
-	 * In proxy mode, the transformed payload is sent to the backend server.
+	 * Send the message on. A function may change it, and returns a whole message of the service.
 	 *
 	 * @param args - The function, or a description and the function
-	 * @returns this for chaining
+	 * @returns hook builder with the message that goes on. Without a function the type stays
 	 */
-	proxy(...args: ProxyArguments<(payload: TPayload) => TPayload | Promise<TPayload>>): this {
+	proxy(): this;
+	proxy<TResult extends TMessage, TText extends string = never>(
+		...args: ProxyArguments<(payload: TPayload) => TResult | Promise<TResult>, TText>
+	): AsyncServerHookBuilder<[TText] extends [never] ? TResult & TMessage : TPayload, TEvents, TMessage>;
+	proxy(...args: ProxyArguments<(payload: TPayload) => unknown>): BaseHookBuilder {
 		return this.addProxy(args);
 	}
 
 	/**
-	 * Validate the message/event payload against a schema.
+	 * Check the message/event payload with a schema. The message stays as it is: the next function gets it, and not what the
+	 * schema returns.
 	 *
-	 * No-args: looks up schema from protocol/component registry at runtime.
-	 * With schema: uses explicit schema and narrows the type.
-	 *
-	 * @param schema - Optional explicit schema (overrides registry lookup)
-	 * @returns hook builder with validated type
+	 * @param schema - Without it the schema of the component or its protocol checks
+	 * @returns hook builder with the type that the schema accepts. Without a schema the type stays
 	 */
 	validate(): this;
-	validate<TOutput>(schema: SchemaLike<TOutput>): AsyncServerHookBuilder<TOutput>;
-	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): AsyncServerHookBuilder<TOutput> {
+	validate<S extends SchemaLike>(schema: S): AsyncServerHookBuilder<Validated<TPayload, S>, TEvents, TMessage>;
+	validate(schema?: SchemaLike): BaseHookBuilder {
 		const stepParams = this.step.params as Record<string, unknown>;
 		return this.addValidation(
 			schema,

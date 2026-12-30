@@ -77,8 +77,8 @@ export class FileSystemWriter implements AllureWriter {
 	/**
 	 * Write attachment file and return filename
 	 */
-	writeAttachment(_name: string, content: Buffer, mimeType: string): string {
-		const extension = MIME_TO_EXTENSION[mimeType] || "bin";
+	writeAttachment(name: string, content: Buffer, mimeType: string): string {
+		const extension = MIME_TO_EXTENSION[mimeType] || path.extname(name).slice(1) || "bin";
 		const uuid = randomUUID();
 		const filename = `${uuid}-attachment.${extension}`;
 		const filePath = path.join(this.resultsDir, filename);

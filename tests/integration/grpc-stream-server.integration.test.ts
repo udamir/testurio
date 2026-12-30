@@ -43,7 +43,7 @@ const ping = (id: string) => ({ request_id: id, ping: { timestamp: 1 } });
 const pong = (id: string) => ({ request_id: id, pong: { timestamp: 1 } });
 
 const hasClientId = (id: string) => ({
-	matcher: (context: unknown) => (context as GrpcConnectionContext).metadata["client-id"] === id,
+	matcher: ({ metadata }: GrpcConnectionContext) => metadata["client-id"] === id,
 });
 
 describe("gRPC stream server", () => {
@@ -180,10 +180,8 @@ describe("gRPC stream server", () => {
 				["c-2", address2],
 			]);
 			const proxy = createServer("proxy", proxyAddress, {
-				targetAddress: async (context) => {
-					const { metadata } = context as GrpcConnectionContext;
-					return routes.get(String(metadata["client-id"])) ?? { code: status.UNAVAILABLE, message: "no route" };
-				},
+				targetAddress: async ({ metadata }) =>
+					routes.get(String(metadata["client-id"])) ?? { code: status.UNAVAILABLE, message: "no route" },
 			});
 			const clients = ["c-1", "c-2", "c-3"].map((id) => createClient(id, proxyAddress));
 			const scenario = new TestScenario({ name: "Routes", components: [...backends, proxy, ...clients] });

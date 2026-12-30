@@ -527,10 +527,9 @@ describe("Connection Linking", () => {
 			});
 
 			const contexts: unknown[] = [];
-			const isLocal = (context: unknown) => {
+			const isLocal = (context: TcpConnectionContext) => {
 				contexts.push(context);
-				const { remoteAddress } = context as TcpConnectionContext;
-				return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remoteAddress);
+				return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(context.remoteAddress);
 			};
 
 			// Link with matcher on protocol context (TCP context has remoteAddress)

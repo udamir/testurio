@@ -97,7 +97,7 @@ npx allure-commandline serve allure-results
 |---|---|
 | `{uuid}-result.json` | A test case, or what failed outside of them |
 | `{uuid}-container.json` | The test cases of a scenario |
-| `{uuid}-attachment.{ext}` | A payload |
+| `{uuid}-attachment.{ext}` | A payload, or a file of a component such as the picture of a [`Browser`](/guide/browser#pictures-and-traces) |
 | `environment.properties` | `environmentInfo` |
 
 If a file cannot be written, the result of the run has a `WARN_REPORTER_FAILED` warning.

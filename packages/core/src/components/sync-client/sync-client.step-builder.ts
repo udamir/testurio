@@ -31,7 +31,7 @@ import type { WaitOptions } from "../base/wait-options";
 import { DeclaredRequests } from "./declared-requests";
 import type { Client } from "./sync-client.component";
 import { SyncClientHookBuilder } from "./sync-client.hook-builder";
-import type { ExtractClientResponse, ExtractRequestData } from "./sync-client.types";
+import type { ExtractClientResponse, ExtractRequestData, ProtocolRawResponse } from "./sync-client.types";
 
 /**
  * Sync Client Request Hook Builder
@@ -196,11 +196,15 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 * @param messageType - Message type to match
 	 * @param traceId - Optional traceId for explicit correlation
 	 */
-	onResponse<K extends SyncOperationId<P>, TResponse = ExtractClientResponse<P, K>>(
+	onResponse<K extends SyncOperationId<P>, TLoose = ProtocolRawResponse<P>>(
 		messageType: K,
 		traceId?: string
-	): SyncClientHookBuilder<TResponse> {
-		return this.responseStep<TResponse>("onResponse", this.requestOf("onResponse", messageType, traceId), { traceId });
+	): SyncClientHookBuilder<ExtractClientResponse<P, K, TLoose>> {
+		return this.responseStep<ExtractClientResponse<P, K, TLoose>>(
+			"onResponse",
+			this.requestOf("onResponse", messageType, traceId),
+			{ traceId }
+		);
 	}
 
 	/**
@@ -211,15 +215,15 @@ export class SyncClientStepBuilder<P extends ISyncProtocol = ISyncProtocol> exte
 	 * @param traceIdOrOptions - Trace id for explicit correlation, alone or in the options. With
 	 *   `strictOrder: true` a response before this step is an error.
 	 */
-	waitResponse<K extends SyncOperationId<P>, TResponse = ExtractClientResponse<P, K>>(
+	waitResponse<K extends SyncOperationId<P>, TLoose = ProtocolRawResponse<P>>(
 		messageType: K,
 		traceIdOrOptions?: string | WaitResponseOptions
-	): SyncClientHookBuilder<TResponse> {
+	): SyncClientHookBuilder<ExtractClientResponse<P, K, TLoose>> {
 		const options = typeof traceIdOrOptions === "string" ? { traceId: traceIdOrOptions } : (traceIdOrOptions ?? {});
 		this.argumentsOf("waitResponse").hookOptions(options, ["traceId", "strictOrder"]);
 		const { traceId, strictOrder } = options;
 		const request = this.requestOf("waitResponse", messageType, traceId);
-		return this.responseStep<TResponse>("waitResponse", request, { traceId, strictOrder });
+		return this.responseStep<ExtractClientResponse<P, K, TLoose>>("waitResponse", request, { traceId, strictOrder });
 	}
 
 	private requestOf(method: ResponseStepType, operation: string, traceId?: string): Step {

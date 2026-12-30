@@ -2,17 +2,20 @@
  * One run of a scenario: init(), test cases, stop() and the components around them.
  */
 
-import type { Component } from "../components/base/base.types";
+import type { Component, PhaseReport, UnhandledError } from "../components/base/base.types";
 import { findKeptTarget, findProxyLoop } from "../components/base/component-roles";
+import type { WarningCode } from "../errors/catalogue";
 import { createError, createWarning, type TestWarning } from "../errors/create-error";
 import { addPlace } from "../errors/place";
 import { TesturioError } from "../errors/testurio-error";
+import { resolveComponent } from "../extend/contract";
+import { type FromModule, moduleFailed, moduleName, presentFiles, SharedLimit, takeStepFiles } from "../extend/life";
 import type { EventRef, TestCaseEventRef, TestReporter } from "../recording/reporter";
 import { ReporterQueue } from "../recording/reporter-queue";
 import { toError } from "../utils";
 import { callDeclaration, type StepDeclaration } from "./argument-checks";
 import { ComponentPool } from "./component-pool";
-import type { TestCaseResult, TestResult, TestStepResult, TestStepStart } from "./execution.types";
+import type { ResultAttachment, TestCaseResult, TestResult, TestStepResult, TestStepStart } from "./execution.types";
 import { type HandlerWatch, isThenable } from "./handler-watch";
 import { runInContext } from "./run-context";
 import { StepRun } from "./step-executor";
@@ -50,10 +53,25 @@ export interface SessionRunOptions {
 	onStepComplete?: (step: TestStepResult) => void;
 }
 
+/** Not for `failOnWarnings`: the test does not depend on its reporters, and a file of a good init() is no mistake */
+const HARMLESS: ReadonlySet<WarningCode> = new Set<WarningCode>(["WARN_REPORTER_FAILED", "WARN_FILE_NOT_SHOWN"]);
+
+interface ModuleFailure extends FromModule {
+	cause: unknown;
+}
+
+function errorsOf(unhandled: UnhandledErrors): Set<unknown> {
+	return new Set(unhandled.collect().map(({ error }) => error));
+}
+
 function checkRoutes(components: Iterable<Component>): void {
 	const all = [...components];
 	const error = findProxyLoop(all) ?? findKeptTarget(all);
 	if (error) throw error;
+}
+
+function notShown({ module, method, file: { name, path } }: FromModule & { file: ResultAttachment }): TestWarning {
+	return createWarning("WARN_FILE_NOT_SHOWN", { module, method, name, path });
 }
 
 export class ScenarioRun {
@@ -68,6 +86,12 @@ export class ScenarioRun {
 	private readonly reporters: ReporterQueue;
 	private readonly ref: EventRef;
 	private initRun?: StepRun;
+	private stopRun?: StepRun;
+	/** Also those that only one test case uses */
+	private readonly used = new Set<Component>();
+	/** Files of init(), for the test cases that it breaks */
+	private readonly initFiles: Array<FromModule & { file: ResultAttachment }> = [];
+	private areInitFilesShown = false;
 	/** Keeps the test cases from running */
 	private startError?: DescribedError;
 	private readonly results: TestCaseResult[] = [];
@@ -78,7 +102,12 @@ export class ScenarioRun {
 
 	constructor(private readonly parts: ScenarioParts) {
 		const { id, config, reporters, scenario, checkKept } = parts;
-		this.components = new Map((config.components ?? []).map((component) => [component.name, component]));
+		this.components = new Map(
+			(config.components ?? []).map((given) => {
+				const { component } = resolveComponent(given);
+				return [component.name, component];
+			})
+		);
 		this.stopTimeout = config.stopTimeout ?? DEFAULT_STOP_TIMEOUT;
 		this.pool = new ComponentPool(config.name, this.stopTimeout, checkKept);
 		this.ref = { scenario: { id, name: config.name } };
@@ -125,6 +154,12 @@ export class ScenarioRun {
 		if (this.initRun && !this.cancelled.signal.aborted)
 			this.warnings.push(...unusedHooks(this.initRun, this.startError && 0));
 		for (const error of await this.stop()) this.fail(error);
+		// Of stop(), and what steps of init() have attached since then
+		const left = [this.initRun, this.stopRun].flatMap((run) => takeStepFiles(run?.steps ?? [], this.warnings));
+		for (const component of new Set([...this.components.values(), ...this.used])) {
+			this.warnings.push(...(component.takeUntold?.() ?? []));
+		}
+		this.warnings.push(...[...(this.areInitFilesShown ? [] : this.initFiles), ...left].map(notShown));
 
 		const result = this.compose(results);
 		this.reporters.send("onComplete", { ...result, ...this.ref });
@@ -208,13 +243,82 @@ export class ScenarioRun {
 
 	/** The action steps of init() */
 	private async runInit(): Promise<void> {
-		if (!this.initRun) return;
+		const { initRun } = this;
+		if (!initRun) return;
 		const unhandled = new UnhandledErrors([...this.components.values()]);
-		await this.initRun.execute();
-		this.initRun.keepHooks();
-		this.throwStepError(this.initRun);
-		const [outside] = unhandled.collect();
-		if (outside) throw this.phaseError("init", "a handler", outside.error);
+		await initRun.execute();
+		initRun.keepHooks();
+		const noticed = unhandled.collect();
+		this.initFiles.push(...takeStepFiles(initRun.steps, this.warnings));
+		const failures = await this.endInit(initRun.hasFailed || unhandled.certain().length > 0, unhandled);
+
+		// The client behind a proxy may have expected an ending meanwhile
+		const left = errorsOf(unhandled);
+		const outside = noticed.find(({ error }) => left.has(error));
+		// The error of init() itself comes first
+		const [failedStep] = this.stepErrors(initRun, "init");
+		const own = failedStep ?? (outside && this.hookError("init", initRun, outside));
+		if (outside) this.noteTold([outside]);
+		const [first] = own ? [] : failures.splice(0, 1);
+		this.warnings.push(...failures.map(({ module, method, cause }) => moduleFailed(module, method, cause)));
+		if (own) throw own;
+		if (first) throw this.phaseError("init", `${first.method}() of ${first.module}`, first.cause);
+	}
+
+	/**
+	 * Tell the components that init() has ended, and let them close what only init() needed.
+	 *
+	 * @param unhandled - Errors that components report meanwhile count like those that they throw
+	 * @returns What the components have thrown and reported
+	 */
+	private async endInit(failed: boolean, unhandled: UnhandledErrors): Promise<ModuleFailure[]> {
+		// After a cancel the cleanup begins at once
+		if (this.cancelled.signal.aborted) return [];
+		const components = [...this.components.values()];
+		const known = errorsOf(unhandled);
+		const failures: Array<ModuleFailure & { isReported: boolean }> = [];
+		const add = (component: Component, method: string, cause: unknown, isReported: boolean) => {
+			known.add(cause);
+			failures.push({ module: moduleName(component), method, cause, isReported });
+		};
+		// All at once, so that one that hangs takes no time from the others
+		const ask = async <T>(method: string, call: (component: Component) => Promise<T>): Promise<T[]> => {
+			const outcomes = await Promise.allSettled(components.map(call));
+			for (const [index, outcome] of outcomes.entries()) {
+				if (outcome.status === "rejected") add(components[index], method, outcome.reason, false);
+			}
+			for (const { component, error } of unhandled.collect()) {
+				if (!known.has(error)) add(component, method, error, true);
+			}
+			return outcomes.flatMap((outcome) => (outcome.status === "fulfilled" ? [outcome.value] : []));
+		};
+
+		const limit = new SharedLimit(this.stopTimeout);
+		// The name that the author of a module knows
+		const method = "stepsEnded";
+		const reports = await ask(method, async (component) => {
+			const report = await limit.run(async () => component.initEnded?.({ failed }));
+			const module = moduleName(component);
+			return { module, found: report?.warnings ?? [], ...presentFiles(module, method, report?.attachments) };
+		});
+		for (const { module, files, warnings, found } of reports) {
+			this.initFiles.push(...files.map((file) => ({ module, method, file })));
+			this.warnings.push(...warnings, ...found);
+		}
+		const closed = await ask("close", (component) => this.closeInitOf(component));
+		this.warnings.push(...closed.flatMap((report) => report?.warnings ?? []));
+
+		const left = errorsOf(unhandled);
+		return failures.filter(({ cause, isReported }) => !isReported || left.has(cause));
+	}
+
+	private async closeInitOf(component: Component): Promise<PhaseReport | undefined> {
+		const deadline = new Deadline(this.stopTimeout, () => new Error(`no answer within ${this.stopTimeout} ms`));
+		try {
+			return (await deadline.race(async () => component.closeInit?.(deadline.signal))) ?? undefined;
+		} finally {
+			deadline.end();
+		}
 	}
 
 	private throwStepError(run: StepRun): void {
@@ -244,13 +348,30 @@ export class ScenarioRun {
 
 		const unhandled = new UnhandledErrors([...this.components.values()]);
 		const run = this.createStepRun(builder, "stop");
+		this.stopRun = run;
 		await run.registerHooks();
 		await run.execute();
 		await run.drain();
+		if (!this.cancelled.signal.aborted) this.warnings.push(...(await this.endStop()));
 		run.end();
 		errors.push(...this.stepErrors(run, "stop"));
-		errors.push(...unhandled.collect().map(({ error }) => this.phaseError("stop", "a handler", error)));
+		const outside = unhandled.collect();
+		this.noteTold(outside);
+		errors.push(...outside.map((entry) => this.hookError("stop", run, entry)));
 		return errors;
+	}
+
+	private async endStop(): Promise<TestWarning[]> {
+		const limit = new SharedLimit(this.stopTimeout);
+		const reports = [...this.components.values()].map(async (component) => {
+			if (!component.stopEnded || !component.isStarted()) return [];
+			try {
+				return (await limit.run(async () => component.stopEnded?.()))?.warnings ?? [];
+			} catch (error) {
+				return [moduleFailed(moduleName(component), "stopEnded", error)];
+			}
+		});
+		return (await Promise.all(reports)).flat();
 	}
 
 	private createBuilder(components: Map<string, Component>, phase: "init" | "stop"): TestCaseBuilder {
@@ -297,6 +418,15 @@ export class ScenarioRun {
 			const step = run.steps[index];
 			return addPlace(this.phaseError(phase, stepName(step), failure.error), run.placeOf(step));
 		});
+	}
+
+	private noteTold(entries: readonly UnhandledError[]): void {
+		for (const component of this.components.values()) component.noteTold?.(entries.map(({ error }) => error));
+	}
+
+	private hookError(phase: "init" | "stop", run: StepRun, { error, step }: UnhandledError): TesturioError {
+		const failure = this.phaseError(phase, step ? stepName(step) : "a handler", error);
+		return step ? addPlace(failure, run.placeOf(step)) : failure;
 	}
 
 	private phaseError(phase: "init" | "stop", step: string, cause: unknown): TesturioError {
@@ -346,6 +476,7 @@ export class ScenarioRun {
 		});
 		this.reporters.send("onTestCaseStart", { name: testCase.name, ...ref() });
 		const result = await run.run();
+		for (const component of builder.getComponents()) this.used.add(component);
 		this.reporters.send("onTestCaseComplete", { ...result, ...ref() });
 		await this.reporters.settled();
 		return result;
@@ -372,7 +503,9 @@ export class ScenarioRun {
 		const { name } = testCase;
 		const id = testCase.renewId();
 		const ref: TestCaseEventRef = { ...this.ref, testCase: { id, name } };
-		const result = brokenResult(testCase, id, Date.now(), error);
+		const files = this.initFiles.map(({ file }) => file);
+		const result = brokenResult(testCase, id, Date.now(), error, files);
+		this.areInitFilesShown = true;
 		this.reporters.send("onTestCaseStart", { name, ...ref });
 		this.reporters.send("onTestCaseComplete", { ...result, ...ref });
 		return result;
@@ -381,8 +514,7 @@ export class ScenarioRun {
 	private compose(testCases: TestCaseResult[]): TestResult {
 		const { warnings, startTime } = this;
 		const { config } = this.parts;
-		// The test does not depend on its reporters
-		const failing = config.failOnWarnings ? warnings.filter(({ code }) => code !== "WARN_REPORTER_FAILED") : [];
+		const failing = config.failOnWarnings ? warnings.filter(({ code }) => !HARMLESS.has(code)) : [];
 		const texts = [...this.errors.map(({ text }) => text), ...failing.map(({ message }) => message)];
 		return composeResult({
 			name: config.name,

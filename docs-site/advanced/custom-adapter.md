@@ -309,7 +309,7 @@ Name it `testurio-adapter-*` and let the user install `testurio`:
 ```json
 {
   "peerDependencies": {
-    "testurio": "^0.10.0"
+    "testurio": "^0.10.0 || ^0.11.0"
   }
 }
 ```

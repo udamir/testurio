@@ -36,7 +36,8 @@ import type {
 import { queueError } from "../mq.base/queue-error";
 import { SubscriberStepBuilder } from "./subscriber.step-builder";
 
-export interface SubscriberOptions<T = DefaultTopics, A = UnknownSubscriberAdapter> {
+/** The options of a Subscriber but its schema */
+interface CommonOptions<A> {
 	/**
 	 * Message queue adapter, for example `KafkaAdapter`. It creates a subscriber for each test case.
 	 */
@@ -46,8 +47,6 @@ export interface SubscriberOptions<T = DefaultTopics, A = UnknownSubscriberAdapt
 	 * Defaults to JSON codec.
 	 */
 	codec?: Codec;
-	/** Schemas of the payloads by topic. An invalid message fails the wait for its topic. */
-	schema?: TopicSchemas<T>;
 	/** Control auto-validation behavior */
 	validation?: MQValidationOptions;
 	/**
@@ -58,6 +57,16 @@ export interface SubscriberOptions<T = DefaultTopics, A = UnknownSubscriberAdapt
 	 * - `false`: the test must call `subscribe()` itself.
 	 */
 	autoSubscribe?: boolean;
+}
+
+export interface SubscriberOptions<T = DefaultTopics, A = UnknownSubscriberAdapter> extends CommonOptions<A> {
+	/** Schemas of the payloads by topic. An invalid message fails the wait for its topic. */
+	schema?: TopicSchemas<T>;
+}
+
+/** With schemas that give the topics their types */
+export interface SubscriberSchemaOptions<S, A> extends CommonOptions<A> {
+	schema: S;
 }
 
 /** What belongs to one test case */
@@ -498,13 +507,13 @@ export class Subscriber<
 		return this._schemas.has(topic) ? [topic] : names.filter((name) => this._schemas.has(name));
 	}
 
-	/** The result of the first schema that accepts the payload. Patterns that overlap may describe different ones. */
+	/** Passes when one of the schemas accepts the payload. Patterns that overlap may describe different ones. */
 	private validateAsOneOf(
 		names: readonly string[],
 		topic: string,
 		payload: unknown,
 		check: { direction: string; kind?: string }
-	): unknown {
+	): undefined | Promise<void> {
 		const place = { ...this.place(), operation: topic, ...check };
 		const issues: string[] = [];
 		for (const name of names) {
@@ -514,6 +523,7 @@ export class Subscriber<
 					place: { ...place, schemaOf },
 					schema: this.lookupSchema(name),
 					known: this.schemaNames(),
+					isStep: check.kind === undefined,
 				});
 			} catch (error) {
 				if (names.length === 1 || !(error instanceof ValidationError)) throw error;
@@ -552,8 +562,8 @@ export class Subscriber<
 		const found = ofHook.length > 0 ? ofHook : ofMessage;
 		const value = hasPayload ? payload.payload : payload;
 		// Without a schema the topic is the one to ask for
-		const validated = this.validateAsOneOf(found.length > 0 ? found : [topic], topic, value, { direction: "message" });
-		return hasPayload ? { ...payload, payload: validated } : validated;
+		await this.validateAsOneOf(found.length > 0 ? found : [topic], topic, value, { direction: "message" });
+		return undefined;
 	}
 
 	// =========================================================================

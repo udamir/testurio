@@ -2,7 +2,7 @@
  * Fills the templates of the catalogue.
  */
 
-import { type CatalogueCode, ERRORS, type ErrorCode, WARNINGS, type WarningCode } from "./catalogue";
+import { type CatalogueCode, type CatalogueWarning, ERRORS, type ErrorCode, WARNINGS } from "./catalogue";
 import { isSecretField, redactText } from "./redact";
 import { describeValue, shorten, shortList } from "./shorten";
 
@@ -71,7 +71,7 @@ export function renderError(code: ErrorCode, details: ErrorDetails): string {
 	return isInCatalogue(code) ? renderText(ERRORS[code].text, details) : "";
 }
 
-export function renderWarning(code: WarningCode, details: ErrorDetails): string {
+export function renderWarning(code: CatalogueWarning, details: ErrorDetails): string {
 	return renderText(WARNINGS[code].text, details);
 }
 

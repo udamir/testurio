@@ -51,6 +51,7 @@ import type {
 	GrpcErrorAnswer,
 	GrpcOperationRequest,
 	GrpcOperationResponse,
+	GrpcService,
 	GrpcStatusFields,
 	GrpcUnaryOperations,
 	GrpcUnaryProtocolOptions,
@@ -95,7 +96,7 @@ type ResolveGrpcUnaryType<S> = [S] extends [never]
  * const protocol = new GrpcUnaryProtocol<MyService>({ protoPath: './service.proto' });
  * ```
  */
-export class GrpcUnaryProtocol<S = never>
+export class GrpcUnaryProtocol<S extends GrpcService<S> = never>
 	extends BaseSyncProtocol<ResolveGrpcUnaryType<S>, GrpcOperationRequest, GrpcOperationResponse>
 	implements ISyncProtocol<ResolveGrpcUnaryType<S>, GrpcOperationRequest, GrpcOperationResponse>
 {
@@ -177,7 +178,7 @@ export class GrpcUnaryProtocol<S = never>
  *
  * @template S - Schema input, explicit service type, or never (loose mode)
  */
-export function createGrpcUnaryProtocol<S = never>(
+export function createGrpcUnaryProtocol<S extends GrpcService<S> = never>(
 	options: GrpcUnaryProtocolOptions<S> = {} as GrpcUnaryProtocolOptions<S>
 ): GrpcUnaryProtocol<S> {
 	return new GrpcUnaryProtocol<S>(options);

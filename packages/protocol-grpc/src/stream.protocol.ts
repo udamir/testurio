@@ -39,6 +39,7 @@ import type {
 	IAsyncServerAdapter,
 	InferAsyncMessages,
 	MessageDirection,
+	MessageService,
 	SchemaDefinition,
 	ServerProtocolConfig,
 	UnknownFields,
@@ -49,7 +50,12 @@ import { checkFields } from "./message-checks";
 import { COMMON_RULES, checkName, NO_PATH_HINT } from "./options";
 import { type GrpcMethodDefinition, type GrpcSchema, refuseUnary, SchemaRegistry } from "./schema-loader";
 import { GrpcStreamClientAdapter, GrpcStreamServerAdapter } from "./stream.adapters";
-import type { DefaultGrpcStreamMessages, GrpcStreamConnectParams, GrpcStreamProtocolOptions } from "./types";
+import type {
+	DefaultGrpcStreamMessages,
+	GrpcConnectionContext,
+	GrpcStreamConnectParams,
+	GrpcStreamProtocolOptions,
+} from "./types";
 
 const OWNER = "GrpcStreamProtocol";
 const OPTION_RULES: OptionRules = {
@@ -70,9 +76,9 @@ type ResolveGrpcStreamType<S> = [S] extends [never]
 	? DefaultGrpcStreamMessages
 	: S extends AsyncSchemaInput
 		? InferAsyncMessages<S>
-		: S extends DefaultGrpcStreamMessages
+		: S extends MessageService
 			? S
-			: DefaultGrpcStreamMessages;
+			: never;
 
 /**
  * gRPC Stream Protocol
@@ -90,9 +96,9 @@ type ResolveGrpcStreamType<S> = [S] extends [never]
  *   - If AsyncSchemaInput: schema inference mode
  *   - If explicit type: strict mode (only defined message types allowed)
  */
-export class GrpcStreamProtocol<S = never>
-	extends BaseAsyncProtocol<ResolveGrpcStreamType<S>, GrpcStreamConnectParams>
-	implements IAsyncProtocol<ResolveGrpcStreamType<S>, GrpcStreamConnectParams>
+export class GrpcStreamProtocol<S extends MessageService | AsyncSchemaInput = never>
+	extends BaseAsyncProtocol<ResolveGrpcStreamType<S>, GrpcStreamConnectParams, GrpcConnectionContext>
+	implements IAsyncProtocol<ResolveGrpcStreamType<S>, GrpcStreamConnectParams, GrpcConnectionContext>
 {
 	readonly type = "grpc-stream";
 	readonly noPathHint = NO_PATH_HINT;
@@ -168,7 +174,7 @@ export class GrpcStreamProtocol<S = never>
 /**
  * Create gRPC stream protocol factory
  */
-export function createGrpcStreamProtocol<S = never>(
+export function createGrpcStreamProtocol<S extends MessageService | AsyncSchemaInput = never>(
 	options: GrpcStreamProtocolOptions<S> = {} as GrpcStreamProtocolOptions<S>
 ): GrpcStreamProtocol<S> {
 	return new GrpcStreamProtocol<S>(options);
