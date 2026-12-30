@@ -57,12 +57,15 @@ export abstract class BaseSyncProtocol<
  *
  * @template T - Message definition type
  * @template TConnectParams - Protocol-specific connection parameters type
+ * @template TContext - What the protocol tells about a connection of a server
  */
 export abstract class BaseAsyncProtocol<
 	T extends AsyncMessages = AsyncMessages,
 	TConnectParams = unknown,
+	TContext = unknown,
 > extends BaseProtocol<T> {
 	readonly kind = "async";
 
 	declare readonly $connectParams?: TConnectParams;
+	declare readonly $context?: TContext;
 }

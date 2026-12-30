@@ -153,11 +153,55 @@ function literal(schema: SchemaLike | undefined, field: string): string | undefi
 	}
 }
 
-/** The fields of an object schema, also when it is optional or has a default */
+/**
+ * What the schemas of zod 4 have in `_zod.def`. Their JSON Schema is not enough: it does not show `z.preprocess()` and
+ * `z.coerce`, and the schemas of `zod/mini` have none.
+ */
+export function definitionOf(schema: unknown): Record<string, unknown> {
+	const inner = isObject(schema) ? schema._zod : undefined;
+	return isObject(inner) && isObject(inner.def) ? inner.def : {};
+}
+
+/** Throws for a schema without an end: a getter can make a new one each time. No schema of a message is as deep as this. */
+export function checkDepth(depth: number): void {
+	if (depth > 100) throw new Error("the schema has no end");
+}
+
+/**
+ * The fields of an object schema, also when it is optional, has a default, is converted or is a part of `.and()`.
+ * undefined for one that cannot be read.
+ */
 export function fieldsOfSchema(schema: unknown): Record<string, unknown> | undefined {
+	try {
+		return readFields(schema, 0);
+	} catch {
+		// It runs code of the user, for example that of a getter
+		return undefined;
+	}
+}
+
+function readFields(schema: unknown, depth: number): Record<string, unknown> | undefined {
+	checkDepth(depth);
 	if (!isObject(schema)) return undefined;
 	if (isObject(schema.shape)) return schema.shape;
-	return typeof schema.unwrap === "function" ? fieldsOfSchema(schema.unwrap()) : undefined;
+	if (typeof schema.unwrap === "function") return readFields(schema.unwrap(), depth + 1);
+	const { type, in: input, left, right } = definitionOf(schema);
+	if (type === "pipe") return readFields(input, depth + 1);
+	if (type !== "intersection") return undefined;
+	const [ofLeft, ofRight] = [readFields(left, depth + 1), readFields(right, depth + 1)];
+	if (!ofLeft || !ofRight) return ofLeft ?? ofRight;
+	const names = Object.keys(ofRight).filter((name) => Object.hasOwn(ofLeft, name));
+	const shared = names.map((name) => [name, bothOf(ofLeft[name], ofRight[name])]);
+	return { ...ofLeft, ...ofRight, ...Object.fromEntries(shared) };
+}
+
+/** A field that both sides of `.and()` have */
+function bothOf(left: unknown, right: unknown) {
+	const parse = (value: unknown) => {
+		for (const side of [left, right]) if (isObject(side) && typeof side.parse === "function") side.parse(value);
+		return value;
+	};
+	return { parse, _zod: { def: { type: "intersection", left, right } } };
 }
 
 /** Method and path that the request schema of an operation has as literals */

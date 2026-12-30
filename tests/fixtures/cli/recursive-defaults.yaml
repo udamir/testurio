@@ -1,0 +1,28 @@
+# A schema with a default that refers to itself, in a required field
+openapi: 3.1.0
+info: { title: Folders, version: 1.0.0 }
+paths:
+  /folder:
+    get:
+      operationId: getFolder
+      responses:
+        "200":
+          description: ok
+          content: { application/json: { schema: { $ref: "#/components/schemas/Top" } } }
+components:
+  schemas:
+    Top:
+      type: object
+      required: [folder]
+      properties:
+        folder: { $ref: "#/components/schemas/Folder" }
+        spare: { $ref: "#/components/schemas/Folder" }
+    Folder:
+      default: { name: top }
+      oneOf:
+        - type: object
+          required: [parent]
+          properties: { parent: { $ref: "#/components/schemas/Folder" } }
+        - type: object
+          required: [name]
+          properties: { name: { type: string } }

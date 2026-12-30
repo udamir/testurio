@@ -10,7 +10,7 @@
  */
 
 import type { UsageError } from "../../errors/testurio-error";
-import type { SchemaLike } from "../../validation";
+import type { SchemaLike, Validated } from "../../validation";
 import { type ArgumentCheck, argumentsOf } from "../base/arguments";
 import {
 	type BaseHookBuilder,
@@ -32,39 +32,53 @@ const NEEDS_TARGET = "it needs targetAddress, the address of the backend to whic
  * Builder for handling requests in a declarative way.
  * Adds handlers to the step that will be executed by the component.
  *
- * @template TPayload - Request payload type (what comes in)
+ * @template TPayload - What the next function gets: the message, with the type of the schema after validate(schema), or
+ *   what transform() has returned
  * @template TResponse - Response type (what mockResponse should return)
- * @template TSent - What proxy() may return as well, where the receiver gets another value than the one that was sent
+ * @template TSent - What transform() and proxy() may return as well, where the receiver gets another value than the one
+ *   that was sent
+ * @template TMessage - The message of the service: what transform() and proxy() may return
  */
 export class SyncServerHookBuilder<
 	TPayload = unknown,
 	TResponse = unknown,
 	TSent = never,
+	TMessage = TPayload,
 > extends PayloadHookBuilder<TPayload> {
 	/**
-	 * Add transform handler to modify the request before processing.
+	 * Change the request or the response. The function returns the message that goes on, everything that the service
+	 * allows.
 	 *
 	 * @param args - The function, or a description and the function
-	 * @returns this for chaining
+	 * @returns hook builder with the type of the result
 	 */
-	transform<TResult = TPayload>(
+	transform<TResult extends TMessage | TSent>(
+		handler: (payload: TPayload) => TResult | Promise<TResult>
+	): SyncServerHookBuilder<TResult, TResponse, TSent, TMessage>;
+	transform<TResult extends TMessage | TSent>(
+		description: string,
+		handler: (payload: TPayload) => TResult | Promise<TResult>
+	): SyncServerHookBuilder<TResult, TResponse, TSent, TMessage>;
+	transform<TResult extends TMessage | TSent>(
 		...args: DescribedArguments<(payload: TPayload) => TResult | Promise<TResult>>
-	): SyncServerHookBuilder<TResult, TResponse, TSent> {
+	): SyncServerHookBuilder<TResult, TResponse, TSent, TMessage> {
 		return this.addFunction("transform", args);
 	}
 
 	/**
-	 * Add proxy handler (forward message, optionally transform).
-	 * In proxy mode, the transformed payload is sent to the target server.
+	 * Send the message on. A function may change it, and returns a whole message of the service.
 	 *
 	 * @param args - The function, or a description and the function. It returns the message as it arrived, or as
 	 *   a client or a mock writes it, for example with a FormData as body.
-	 * @returns this for chaining
+	 * @returns hook builder with the message that goes on. Without a function the type stays
 	 */
-	proxy(...args: ProxyArguments<(payload: TPayload) => TPayload | Promise<TPayload>>): this;
+	proxy(): this;
+	proxy<TResult extends TMessage, TText extends string = never>(
+		...args: ProxyArguments<(payload: TPayload) => TResult | Promise<TResult>, TText>
+	): SyncServerHookBuilder<[TText] extends [never] ? TResult & TMessage : TPayload, TResponse, TSent, TMessage>;
 	proxy(
-		...args: DescribedArguments<(payload: TPayload) => TPayload | TSent | Promise<TPayload | TSent>>
-	): SyncServerHookBuilder<TPayload | TSent, TResponse, TSent>;
+		...args: DescribedArguments<(payload: TPayload) => TMessage | TSent | Promise<TMessage | TSent>>
+	): SyncServerHookBuilder<TMessage | TSent, TResponse, TSent, TMessage>;
 	proxy(...args: ProxyArguments<(payload: TPayload) => unknown>): BaseHookBuilder {
 		const { component } = this.step;
 		if ("isProxy" in component && !component.isProxy) throw needsTarget(argumentsOf(this.step, "proxy"));
@@ -84,17 +98,15 @@ export class SyncServerHookBuilder<
 	}
 
 	/**
-	 * Validate the request payload against a schema.
+	 * Check the request payload with a schema. The message stays as it is: the next function gets it, and not what the
+	 * schema returns.
 	 *
-	 * No-args: looks up schema from protocol/component registry at runtime.
-	 * With schema: uses explicit schema and narrows the type.
-	 *
-	 * @param schema - Optional explicit schema (overrides registry lookup)
-	 * @returns hook builder with validated type
+	 * @param schema - Without it the schema of the component or its protocol checks
+	 * @returns hook builder with the type that the schema accepts. Without a schema the type stays
 	 */
 	validate(): this;
-	validate<TOutput>(schema: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse, TSent>;
-	validate<TOutput = TPayload>(schema?: SchemaLike<TOutput>): SyncServerHookBuilder<TOutput, TResponse, TSent> {
+	validate<S extends SchemaLike>(schema: S): SyncServerHookBuilder<Validated<TPayload, S>, TResponse, TSent, TMessage>;
+	validate(schema?: SchemaLike): BaseHookBuilder {
 		const stepParams = this.step.params as Record<string, unknown>;
 		return this.addValidation(schema, stepParams.messageType, this.step.type === "onResponse" ? "response" : "request");
 	}

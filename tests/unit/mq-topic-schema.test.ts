@@ -150,7 +150,7 @@ describe("Schema of a topic", () => {
 		expect(result.passed, errorOf(result)).toBe(true);
 		expect(payloads).toEqual([
 			[{ refund: "r" }, undefined],
-			[{ id: 1, note: "none" }, "k"],
+			[VALID, "k"],
 		]);
 	});
 

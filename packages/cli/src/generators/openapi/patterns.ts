@@ -8,19 +8,26 @@ const MAPS = new Set(
 /** Keywords that hold values, not schemas */
 const VALUES = new Set(["default", "example", "examples", "enum", "const"]);
 
+/** Visits every object that describes something. The values of `example` and the like describe nothing. */
+export function visitNodes(node: unknown, visit: (node: object) => void): void {
+	if (typeof node !== "object" || node === null) return;
+	if (!Array.isArray(node)) visit(node);
+	for (const [name, value] of Object.entries(node)) {
+		if (VALUES.has(name)) continue;
+		if (MAPS.has(name) && typeof value === "object" && value !== null) {
+			for (const child of Object.values(value)) visitNodes(child, visit);
+		} else visitNodes(value, visit);
+	}
+}
+
 /**
  * Orval cuts a slash at the start and at the end of a `pattern`, as if it were a literal of JavaScript.
  * Writes patterns with such a slash so that they mean the same and have it no longer there.
  */
-export function protectSlashes(node: unknown): void {
-	if (Array.isArray(node)) node.forEach(protectSlashes);
-	if (typeof node !== "object" || node === null || Array.isArray(node)) return;
-	if ("pattern" in node && typeof node.pattern === "string") node.pattern = protectPattern(node.pattern);
-	for (const [name, value] of Object.entries(node)) {
-		if (VALUES.has(name)) continue;
-		if (MAPS.has(name) && typeof value === "object" && value !== null) Object.values(value).forEach(protectSlashes);
-		else protectSlashes(value);
-	}
+export function protectSlashes(spec: object): void {
+	visitNodes(spec, (node) => {
+		if ("pattern" in node && typeof node.pattern === "string") node.pattern = protectPattern(node.pattern);
+	});
 }
 
 function protectPattern(pattern: string): string {

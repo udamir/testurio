@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [master]
-  # A new version of Vitest 5 may change what @testurio/vitest needs
+  # A new version of Vitest 5 or of Playwright may change what our packages need
   schedule:
     - cron: "23 4 * * 1"
 
@@ -54,11 +54,11 @@ jobs:
         run: pnpm typecheck
 
       - name: Unit tests
-        run: pnpm test:unit
+        run: pnpm test:unit --exclude tests/unit/browser-roles.test.ts
 
       # Installs the packed packages in new projects, with this version of Node
       - name: Package tests
-        run: pnpm test:packages
+        run: pnpm test:packages --exclude tests/packages/browser.test.ts
 
       # The live view of @testurio/vitest in a terminal of node-pty
       - name: Terminal tests
@@ -75,9 +75,9 @@ jobs:
         continue-on-error: true
         run: pnpm bench:short
 
-      # Starts Docker containers (Kafka, RabbitMQ, Redis, databases) through testcontainers
+      # Starts Docker containers (Kafka, RabbitMQ, Redis, databases) through testcontainers. The job "browser" has a browser
       - name: Integration tests
-        run: pnpm test:integration
+        run: pnpm test:integration --exclude "tests/integration/browser-*"
 
   coverage:
     name: Coverage
@@ -106,8 +106,13 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
       - name: Tests with coverage
         run: pnpm test:coverage
+        env:
+          PLAYWRIGHT_CHROMIUM: "1"
 
       - name: Upload report
         if: ${{ !cancelled() }}
@@ -176,6 +181,50 @@ jobs:
       - name: Package tests
         if: ${{ matrix.vitest }}
         run: pnpm exec vitest run --config tests/no-containers.config.ts tests/packages/packaging.test.ts
+
+  browser:
+    name: "@testurio/browser: ${{ matrix.name }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Playwright of the lockfile }
+          - { name: newest Playwright 1, playwright: 1 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright ${{ matrix.playwright }}
+        if: ${{ matrix.playwright }}
+        run: pnpm -r update playwright@${{ matrix.playwright }}
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Build
+        run: pnpm build
+
+      # One file after the other: each one starts a browser. Starts Kafka and PostgreSQL for the full example
+      - name: Tests with a browser
+        run: pnpm exec vitest run --maxWorkers 1 tests/integration/browser- tests/unit/browser-roles tests/types/browser-types tests/packages/browser tests/docs/browser-examples
+        env:
+          PLAYWRIGHT_CHROMIUM: "1"
 
   audit:
     name: Dependency audit

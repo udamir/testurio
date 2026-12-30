@@ -176,4 +176,6 @@ const mixed = await httpScenario.run(selective);
 if (!mixed.passed) process.exitCode = 1;
 ```
 
+For a web page behind a proxy see [Browser](/guide/browser#a-first-test).
+
 See [Proxy Mode](/guide/proxy-mode) for the rules.

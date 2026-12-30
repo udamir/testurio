@@ -1,0 +1,61 @@
+{
+  "name": "@testurio/browser",
+  "version": "0.10.0",
+  "description": "Steps in a web page for Testurio, on top of Playwright",
+  "keywords": [
+    "testurio",
+    "playwright",
+    "browser",
+    "testing",
+    "e2e",
+    "integration"
+  ],
+  "author": "Damir Yusipov",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/udamir/testurio.git",
+    "directory": "packages/browser"
+  },
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts --sourcemap --clean",
+    "test": "vitest run",
+    "lint": "biome check src",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "playwright": "^1.64.0",
+    "testurio": "workspace:^"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.7",
+    "@types/node": "^24.19.5",
+    "playwright": "1.66.1",
+    "testurio": "workspace:*",
+    "tsup": "^8.5.1",
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
+  }
+}

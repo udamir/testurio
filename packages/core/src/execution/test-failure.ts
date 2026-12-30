@@ -5,6 +5,7 @@
 import type { Component } from "../components/base/base.types";
 import { formatSourceFrame } from "../components/base/expect/source-frame";
 import { thrownAt } from "../components/base/user-function";
+import { isObject } from "../errors/checks";
 import { createError } from "../errors/create-error";
 import { addPlace, type TestPlace } from "../errors/place";
 import { redactText } from "../errors/redact";
@@ -46,10 +47,11 @@ function asError(reason: unknown): Error {
 	return new Error("Error without a message", { cause: reason });
 }
 
-/** Assertion libraries agree on this name */
-function isFailedCheck(error: unknown): boolean {
+/** Assertion libraries agree on the name. Jest and Playwright throw a plain Error with the result of the matcher */
+export function isFailedCheck(error: unknown): boolean {
 	if (error instanceof AssertionFailedError || error instanceof ValidationError) return true;
-	return error instanceof Error && read(error, "name") === "AssertionError";
+	if (!(error instanceof Error)) return false;
+	return read(error, "name") === "AssertionError" || isObject(read(error, "matcherResult"));
 }
 
 export function describeError(reason: unknown, place: TestPlace = {}): DescribedError {

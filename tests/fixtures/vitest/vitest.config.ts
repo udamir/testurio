@@ -13,6 +13,8 @@ const code = (folder: string, name = "index") =>
 
 export default defineConfig({
 	root: import.meta.dirname,
+	// On macOS the service of the system for changes of files can block Vite for a minute, at the start and at the end
+	server: { watch: process.env.POLL_WATCH ? { usePolling: true, interval: 300 } : {} },
 	test: {
 		watch: false,
 		// As an installed package: it is loaded by Node itself
@@ -21,8 +23,10 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"testurio/internal": code("core", "internal"),
+			"testurio/extend": code("core", "extend"),
 			testurio: code("core"),
 			"@testurio/adapter-rabbitmq": code("adapter-rabbitmq"),
+			"@testurio/browser": code("browser"),
 			"@testurio/protocol-grpc": code("protocol-grpc"),
 			"@testurio/protocol-tcp": code("protocol-tcp"),
 			"@testurio/protocol-ws": code("protocol-ws"),

@@ -20,6 +20,7 @@ import type {
 	IAsyncServerAdapter,
 	InferAsyncMessages,
 	InvalidPart,
+	MessageService,
 	ServerProtocolConfig,
 } from "testurio";
 import { BaseAsyncProtocol } from "testurio";
@@ -32,7 +33,7 @@ import {
 	type OptionRules,
 } from "testurio/internal";
 import { invalidClose } from "./ending";
-import type { WsConnectParams, WsProtocolOptions, WsServiceDefinition } from "./types";
+import type { WsConnectionContext, WsConnectParams, WsProtocolOptions, WsServiceDefinition } from "./types";
 import { WsClientAdapter, WsServerAdapter } from "./ws.adapters";
 
 const OPTION_RULES: OptionRules = {
@@ -61,9 +62,9 @@ type ResolveWsType<S> = [S] extends [never]
 	? WsServiceDefinition
 	: S extends AsyncSchemaInput
 		? InferAsyncMessages<S>
-		: S extends WsServiceDefinition
+		: S extends MessageService
 			? S
-			: WsServiceDefinition;
+			: never;
 
 /**
  * WebSocket Protocol
@@ -89,9 +90,9 @@ type ResolveWsType<S> = [S] extends [never]
  * const protocol = new WebSocketProtocol<MyWsService>();
  * ```
  */
-export class WebSocketProtocol<S = never>
-	extends BaseAsyncProtocol<ResolveWsType<S>, WsConnectParams>
-	implements IAsyncProtocol<ResolveWsType<S>, WsConnectParams>
+export class WebSocketProtocol<S extends MessageService | AsyncSchemaInput = never>
+	extends BaseAsyncProtocol<ResolveWsType<S>, WsConnectParams, WsConnectionContext>
+	implements IAsyncProtocol<ResolveWsType<S>, WsConnectParams, WsConnectionContext>
 {
 	readonly type = "websocket";
 	override readonly schema?: AsyncSchemaInput;
@@ -133,6 +134,8 @@ export class WebSocketProtocol<S = never>
 /**
  * Create WebSocket protocol factory
  */
-export function createWebSocketProtocol<S = never>(options?: WsProtocolOptions<S>): WebSocketProtocol<S> {
+export function createWebSocketProtocol<S extends MessageService | AsyncSchemaInput = never>(
+	options?: WsProtocolOptions<S>
+): WebSocketProtocol<S> {
 	return new WebSocketProtocol<S>(options);
 }

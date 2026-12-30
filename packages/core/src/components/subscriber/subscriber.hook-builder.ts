@@ -5,8 +5,8 @@
  * Pure data builder - contains NO execution logic.
  */
 
-import type { SchemaLike } from "../../validation";
-import { type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
+import type { SchemaLike, Validated } from "../../validation";
+import { type BaseHookBuilder, type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
 
 /**
  * Subscriber Hook Builder
@@ -29,17 +29,15 @@ export class SubscriberHookBuilder<TMessage> extends PayloadHookBuilder<TMessage
 	}
 
 	/**
-	 * Validate against a schema.
+	 * Check the message with a schema. The message stays as it is: the next function gets it, and not what the schema
+	 * returns.
 	 *
-	 * Without an argument the payload is checked with the schema of its topic, as the component has it.
-	 * With one the whole message is checked, and the next handler gets the result.
-	 *
-	 * @param schema - Optional explicit schema (overrides registry lookup)
-	 * @returns hook builder with validated type
+	 * @param schema - For the whole message. Without it the payload is checked with the schema of its topic
+	 * @returns hook builder with the type that the schema accepts. Without a schema the type stays
 	 */
 	validate(): this;
-	validate<TOutput>(schema: SchemaLike<TOutput>): SubscriberHookBuilder<TOutput>;
-	validate<TOutput = TMessage>(schema?: SchemaLike<TOutput>): SubscriberHookBuilder<TOutput> {
+	validate<S extends SchemaLike>(schema: S): SubscriberHookBuilder<Validated<TMessage, S>>;
+	validate(schema?: SchemaLike): BaseHookBuilder {
 		const stepParams = this.step.params as Record<string, unknown>;
 		const topics = stepParams.topics as string[] | undefined;
 		return this.addValidation(schema, topics?.[0], "message");

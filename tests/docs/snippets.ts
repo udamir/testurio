@@ -20,6 +20,15 @@ const SUPPORT_DIR = path.join(import.meta.dirname, "modules");
 /** The process of the compiler ends together with this one */
 const api = new API();
 
+/** The pages of testurio/extend: a block that begins with `// name.ts` is a file, and the others import it */
+export const KIT_PAGES = [
+	"docs-site/advanced/extend.md",
+	"docs-site/examples/udp-server.md",
+	"docs-site/examples/rest-api.md",
+];
+/** The name that the first line of a block gives it */
+export const FILE_NAME = /^\/\/ ([\w.-]+\.ts)\n/;
+
 export interface Block {
 	/** Path of the page below the project */
 	page: string;
@@ -67,12 +76,22 @@ export function blocksOf(page: string, text = readPage(page)): Block[] {
 /** The blocks of a page that are programs, each with the names of the earlier ones */
 export function modulesOf(page: string, blocks = blocksOf(page)): SnippetModule[] {
 	const declaredIn = new Map<string, string>();
+	/** By the name that the first line of a block gives it: the module of the block */
+	const files = new Map<string, string>();
 	const prefix = page.replace(/\.md$/, "").replaceAll(/[^\w]+/g, "_");
 	return blocks
 		.filter((block) => !block.fragment)
 		.map((block) => {
 			const name = `${prefix}_${block.line}`;
-			const { used, declared, exported, types } = namesOf(block.code);
+			const code = KIT_PAGES.includes(page)
+				? block.code.replaceAll(/(from ['"]\.\/)([\w.-]+)(?=['"])/g, (all, from, file) =>
+						files.has(file) ? `${from}${files.get(file)}.ts` : all
+					)
+				: block.code;
+			const printed = FILE_NAME.exec(block.code)?.[1];
+			// With its extension, because Node finds it only by that
+			if (printed) files.set(printed, name);
+			const { used, declared, exported, types } = namesOf(code);
 			const imports = [...used]
 				.filter((used) => !declared.has(used) && declaredIn.has(used))
 				.map((used) => `import { ${used} } from "./${declaredIn.get(used)}";`);
@@ -80,7 +99,7 @@ export function modulesOf(page: string, blocks = blocksOf(page)): SnippetModule[
 			const open = [...declared].filter((own) => !exported.has(own));
 			const values = open.filter((own) => !types.has(own));
 			const footer = `export { ${values.join(", ")} };\nexport type { ${open.filter((own) => types.has(own)).join(", ")} };`;
-			return { ...block, name, source: [...imports, block.code, footer].join("\n"), offset: imports.length };
+			return { ...block, name, source: [...imports, code, footer].join("\n"), offset: imports.length };
 		});
 }
 

@@ -30,6 +30,9 @@
     "*": {
       "internal": [
         "./dist/internal.d.ts"
+      ],
+      "extend": [
+        "./dist/extend.d.ts"
       ]
     }
   },
@@ -53,6 +56,16 @@
         "types": "./dist/internal.d.ts",
         "default": "./dist/internal.js"
       }
+    },
+    "./extend": {
+      "import": {
+        "types": "./dist/extend.d.mts",
+        "default": "./dist/extend.mjs"
+      },
+      "require": {
+        "types": "./dist/extend.d.ts",
+        "default": "./dist/extend.js"
+      }
     }
   },
   "sideEffects": false,
@@ -63,7 +76,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "tsup src/index.ts src/internal.ts --format cjs,esm --splitting --keep-names --dts --sourcemap --clean",
+    "build": "tsup src/index.ts src/internal.ts src/extend.ts --format cjs,esm --splitting --keep-names --dts --sourcemap --clean",
     "test": "vitest run",
     "lint": "biome check src",
     "typecheck": "tsc --noEmit",

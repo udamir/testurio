@@ -7,6 +7,7 @@
 
 import type { TestWarning } from "../../errors/create-error";
 import type { ErrorDetails } from "../../errors/render";
+import type { ResultAttachment } from "../../execution/execution.types";
 import type { Address } from "../../protocols/base/base.types";
 import type { StepContext } from "./dispatch.types";
 import type { Hook } from "./hook.types";
@@ -22,6 +23,8 @@ export interface UnhandledError {
 	testCaseId?: string;
 	/** Set by a proxy that passed a failed ending on to its client: `endingKey()` */
 	ending?: string;
+	/** The hook of the test that has found it, for the place in the message */
+	step?: Step;
 }
 
 /**
@@ -32,6 +35,17 @@ export type Lifetime = "scenario" | "file" | "run";
 
 /** Part of a component in the test, for the order in which components start and stop */
 export type ComponentRole = "resource" | "server" | "proxy" | "client";
+
+/** What a component has found in init() or stop(). The warnings are those of the run. */
+export interface PhaseReport {
+	warnings?: readonly TestWarning[];
+}
+
+/** What a component gives at the end of init() */
+export interface InitReport extends PhaseReport {
+	/** For the results of the test cases that a failed init() breaks */
+	attachments: readonly ResultAttachment[];
+}
 
 /** Addresses of a component. Those with a port of 0 or a function are known after its start. */
 export interface ComponentAddresses {
@@ -212,6 +226,54 @@ export interface Component<TStepBuilder = unknown> {
 
 	/** Findings about a test case that do not fail it */
 	getWarnings?(testCaseId: string): readonly TestWarning[];
+
+	/** The result of a test case is known. What the component tells about it later belongs to the run */
+	endTestCase?(testCaseId: string): void;
+
+	/** These errors are in a result */
+	noteTold?(errors: readonly Error[]): void;
+
+	/** What no result has told, asked for once at the end of a scenario */
+	takeUntold?(): readonly TestWarning[];
+
+	// =========================================================================
+	// What has ended. Asked is only a component that has started, and nobody after a cancel
+	// =========================================================================
+
+	/**
+	 * The steps of init() have ended, also when one has failed, and no test case has started. An error breaks the test
+	 * cases. All components are asked at the same time, with one `stopTimeout`.
+	 */
+	initEnded?(end: { failed: boolean }): Promise<InitReport>;
+
+	/**
+	 * Close what only init() needed. Comes after `initEnded()` of all components, and the first test case waits for it.
+	 * An error breaks the test cases.
+	 *
+	 * @param signal - Aborted after `stopTimeout`. Nobody hears of a later error
+	 */
+	closeInit?(signal: AbortSignal): Promise<void> | Promise<PhaseReport>;
+
+	/**
+	 * The steps of stop() have ended, and the component still runs. An error is a warning. All components are asked at
+	 * the same time, with one `stopTimeout`.
+	 */
+	stopEnded?(): Promise<PhaseReport>;
+
+	/**
+	 * A test case has failed. Called once: before its after() steps, or later when the failure is found later, but not
+	 * for an error of `clearHooks()`. An error is a warning. Shares half of `stopTimeout` with `stepsEnded()`.
+	 *
+	 * @returns Files for the result
+	 */
+	testCaseFailed?(testCaseId: string, testCaseName: string): Promise<readonly ResultAttachment[]>;
+
+	/**
+	 * All steps of a test case have ended, also those of after(). Its hooks are still there. An error is a warning.
+	 *
+	 * @returns Files for the result
+	 */
+	stepsEnded?(testCaseId: string, failed: boolean, testCaseName: string): Promise<readonly ResultAttachment[]>;
 }
 
 // =============================================================================

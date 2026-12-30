@@ -11,14 +11,16 @@ import {
 	type TestScenarioConfig,
 	testCase,
 } from "testurio";
-import { type Component, generateId } from "testurio/internal";
+import { generateId } from "testurio/internal";
 import { createFakeAdapter } from "../mocks/fakeDSAdapter";
 
 type Build = (test: TestCaseBuilder) => void;
+/** What a scenario takes: also the components of testurio/extend */
+type Components = NonNullable<TestScenarioConfig["components"]>;
 
 /** Test cases by their name, all at the same time */
 export function runCases(
-	components: Component[],
+	components: Components,
 	cases: Record<string, Build>,
 	config: Partial<TestScenarioConfig> = {}
 ): Promise<TestResult> {
@@ -28,7 +30,7 @@ export function runCases(
 
 /** One test case, or the error that kept it from running in `error` */
 export async function runCase(
-	components: Component[],
+	components: Components,
 	build: Build,
 	config: Partial<TestScenarioConfig> = {}
 ): Promise<TestCaseResult> {

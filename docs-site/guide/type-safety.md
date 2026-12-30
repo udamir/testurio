@@ -67,6 +67,61 @@ Only fields of the service type are known. Add `headers`, `query` or `body` to t
 
 A body may be a `FormData`, a `URLSearchParams` or another [body of the web platform](/api/core#bodies). Handlers then get the type that arrives, for example `Uint8Array` for a `FormData`, and `string | undefined` for a `URLSearchParams`, which can be empty.
 
+### Query in a Hook
+
+A query is text, such as `?page=2&all=true`. Where the [schema](/guide/schema-validation) says number or boolean, a `Server` turns the text into the value when the request arrives. So every hook gets it, also `matcher`, with and without `.validate()`:
+
+| In the schema | `?page=2`, `?all=true`, `?tags=a` | Type in a hook of a server |
+|---|---|---|
+| `page: z.number()`, `z.coerce.number()` | `2` | `number` |
+| `all: z.boolean()` | `true` | `boolean` |
+| `ids: z.array(z.number())` | `2`, one value is no list | `number \| number[]` |
+| `tags: z.array(z.string())` | `'a'` | `string \| string[]` |
+| `code: z.string()`, or a text besides a number | the text, also `'007'` | `string` |
+| `z.coerce.boolean()`, `z.preprocess(…)`, `z.coerce.number().pipe(…)` | the text | `string \| string[]` |
+
+```typescript
+import { z } from 'zod';
+
+const searchSchema = {
+  search: {
+    request: z.object({
+      method: z.literal('GET'),
+      path: z.literal('/search'),
+      query: z.object({ page: z.number(), tags: z.array(z.string()) }),
+    }),
+    response: z.object({ code: z.literal(200), body: z.object({ page: z.number(), tags: z.array(z.string()) }) }),
+  },
+};
+
+const backend = new Server('backend', {
+  protocol: new HttpProtocol({ schema: searchSchema }),
+  listenAddress: { host: 'localhost', port: 3000 },
+});
+
+const search = testCase('the second page', (test) => {
+  test
+    .use(backend)
+    .onRequest('search')
+    .assert((req) => req.query.page === 2)
+    .mockResponse((req) => ({
+      code: 200,
+      body: { page: req.query.page, tags: [req.query.tags].flat() },
+    }));
+});
+```
+
+- What is no number stays text, for example `?page=abc` and `?page=`, and the check of the schema fails. A boolean is only `true` or `false`, not `1` or `TRUE`.
+- A proxy sends on what came: `?page=007` reaches the backend as `007`, unless a hook has changed the number. The same is true for each value of a list, also when a hook adds, removes or moves others.
+- A number above 2^53 is rounded in a hook, as everywhere in JavaScript: `?id=9007199254740993` is `9007199254740992` there, and two ids can look the same. A proxy still sends the original text. For such ids write `z.string()`.
+- `z.number().catch(0)` accepts everything. With `?page=abc` the check passes, and the hook gets the text `'abc'` and not `0`, although the type is `number`.
+- `z.coerce.number()` accepts some texts that are no number. With `?page=`, `?page=%20` and `?page=true` the check passes, and the hook gets this text and not `0` or `1`, although the type is `number`. `?page=abc` fails. To refuse the others too, write `z.number()`.
+- Headers are always texts, and typed as texts.
+
+::: warning Without a schema the value stays text
+`new HttpProtocol<SearchApi>()` has only a type, and a type does not exist when the test runs. With `page: number` in the service, `req.query.page` has the type `number`, but its value is `'2'`. Give the protocol a schema, or convert the value with `Number(req.query.page)`. The same is true for an object of your own with `parse()`, which does not tell its fields.
+:::
+
 ### Path Parameters
 
 A path with `{param}` accepts every text at this place:
@@ -120,7 +175,7 @@ auth.onResponse('login').assert((res) => (res.code === 200 ? res.body.token !== 
 
 ### gRPC
 
-The operations are the methods of the service, and the message is always in `payload`:
+The operations are the methods of the service, and the message is always in `payload`. A request may also have `metadata` and `timeout`, a response `code`, `details`, `metadata` and `trailers`. Every other name is a compile error:
 
 ```typescript
 interface UserService {
@@ -166,7 +221,43 @@ wsMock.onMessage('join').mockEvent('joined', (message) => ({ roomId: message.roo
 ws.sendMessage('joined', { roomId: 'general', success: true });
 ```
 
-`TcpProtocol` and `GrpcStreamProtocol` take the same form.
+`TcpProtocol` and `GrpcStreamProtocol` take the same form. A side that sends nothing is an empty type, `serverMessages: {}`.
+
+A matcher of `onConnection()` and `waitConnection()` gets what the protocol knows about the connection:
+
+```typescript
+wsMock.onConnection('from the app', { matcher: (context) => context.path === '/app' });
+// @ts-expect-error no such field
+wsMock.onConnection('from the app', { matcher: (context) => context.paht === '/app' });
+```
+
+## Mistakes in a Service
+
+A service can be an interface or a type. A wrong or missing part is a compile error where you give the service to the protocol:
+
+```typescript
+interface Wrong {
+  getUser: { request: { method: 'GET'; path: '/users/{id}' }; response: { status: 200 } };
+}
+// @ts-expect-error Property 'code' is missing in type '{ status: 200; }'
+const wrongProtocol = new HttpProtocol<Wrong>();
+// @ts-expect-error Property 'serverMessages' is missing
+const halfProtocol = new WebSocketProtocol<Pick<ChatService, 'clientMessages'>>();
+```
+
+A function of your own around a protocol asks for a service in the same way:
+
+```typescript
+import type { HttpService, MessageService } from 'testurio';
+
+const shopHttp = <S extends HttpService<S>>() => new HttpProtocol<S>({ timeout: 5000 });
+const shopWs = <S extends MessageService>() => new WebSocketProtocol<S>({ maxLength: 1024 });
+
+const shopApi = shopHttp<UserApi>();
+const shopChat = shopWs<ChatService>();
+```
+
+For gRPC calls it is `GrpcService` of `@testurio/protocol-grpc`.
 
 ## Message Queues
 
@@ -322,8 +413,7 @@ const onAnyBroker = testCase('order on any broker', (test) => {
 
 ## What Only the Test Run Finds
 
-- The name and the payload of `mockEvent()`. A wrong payload is found only with a schema.
-- The context in the matchers of `onConnection()` and `waitConnection()`: its type is `unknown`.
+- A field too many in the result of a function: `transform((message) => ({ ...message, sqe: 1 }))` compiles. TypeScript does not look for it there.
 - The route of a server hook, `{ method, path }`, when it does not belong to its operation.
 - A message for a pattern whose topic is not declared. The type shows a declared topic; only a [schema](/guide/schema-validation#patterns) checks the data.
 - An option that is `undefined`, such as `{ routingKey: properties.replyTo }` when the request has no `replyTo`. It counts as not given. `exactOptionalPropertyTypes` in the tsconfig finds it.

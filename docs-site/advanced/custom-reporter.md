@@ -73,6 +73,19 @@ const payloadReporter: TestReporter = {
 };
 ```
 
+Files that [components have attached](/advanced/extend#files), for example the picture of a [`Browser`](/guide/browser#pictures-and-traces), are in `attachments` of the result of the test case, each with `name`, `contentType` and an absolute `path`. The field is missing when there are none:
+
+```typescript
+const fileReporter: TestReporter = {
+  name: 'files',
+  onTestCaseComplete({ name, attachments = [] }) {
+    for (const file of attachments) console.log(name, file.name, file.path);
+  },
+};
+```
+
+Copy a file that you want to keep: its component may remove it later.
+
 A reporter that reads payloads sets `needsPayloads: true`. With `scenario.run()` the payloads are always there, also without it. [`TesturioReporter`](#with-vitest) leaves them out when no reporter needs them.
 
 ```typescript
@@ -127,7 +140,7 @@ Name a package `testurio-reporter-*` and make `testurio` a peer dependency. Name
 ```json
 {
   "peerDependencies": {
-    "testurio": "^0.9.0 || ^0.10.0"
+    "testurio": "^0.9.0 || ^0.10.0 || ^0.11.0"
   }
 }
 ```

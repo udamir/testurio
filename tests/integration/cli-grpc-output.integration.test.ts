@@ -89,6 +89,38 @@ export const id: number = node.children[0].children[0].id;
 		expect(folder.safeParse({ folders: { a: { folders: { b: { folders: {}, url: 1 } } } } }).success).toBe(false);
 	});
 
+	it("T-16 gives the types of recursive messages in requests and answers", async () => {
+		const file = await output.generate(path.join(FIXTURES, "recursive.proto"), "recursive-service.ts");
+		const usageOf = (lines: string) => `import { Client, Server, type TestCaseBuilder } from "testurio";
+import { GrpcUnaryProtocol } from "@testurio/protocol-grpc";
+import { treesSchema } from "./recursive-service";
+const protocol = new GrpcUnaryProtocol({ protoPath: "a.proto", serviceName: "tree.Trees", schema: treesSchema });
+const api = new Client("api", { protocol, targetAddress: { host: "localhost", port: 1 } });
+const mock = new Server("mock", { protocol, listenAddress: { host: "localhost", port: 1 } });
+export const uses = (test: TestCaseBuilder) => {
+	const [client, server] = [test.use(api), test.use(mock)];
+${lines}
+	return [client, server];
+};
+`;
+		const right = await output.write(
+			"recursive-service.right.ts",
+			usageOf(`	client.request("GetNode", { payload: { id: "1", children: [{ id: "2", children: [{ id: "3", children: [] }] }] } });
+	client.onResponse("GetNode").assert(({ payload }) => payload?.children[0]?.children[0]?.parent?.id.length === 1);
+	server.onRequest("GetLeft").mockResponse(({ payload }) => ({ payload: { size: 1, left: payload.right?.left } }));
+	client.onResponse("GetFolder").assert(({ payload }) => payload?.folders.a?.folders.b?.target?.url === "u");`)
+		);
+		expect(compile([file, right])).toEqual([]);
+		const wrong = await output.write(
+			"recursive-service.wrong.ts",
+			usageOf(`	client.request("GetNode", { payload: { id: "1", children: [{ id: "2", children: [{ id: 3, children: [] }] }] } });
+	server.onRequest("GetLeft").mockResponse(() => ({ payload: { size: 1, left: { name: 5 } } }));
+	server.onRequest("GetFolder").mockResponse(() => ({ payload: { folders: { a: { folders: { b: { folders: 1 } } } } } }));`)
+		);
+		const lines = new Set(compile([wrong]).map((error) => Number(/wrong\.ts:(\d+) /.exec(error)?.[1])));
+		expect([...lines]).toEqual([9, 10, 11]);
+	});
+
 	describe("messages of the gRPC runtime", () => {
 		const EchoSchema = z.object({
 			Echo: z.object({ request: z.custom<z.ZodType>(), response: z.custom<z.ZodType>() }),

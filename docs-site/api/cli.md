@@ -32,7 +32,7 @@ Runs test files with Vitest, see [Test Runner](/guide/test-runner#the-command). 
 | `--retry <n>` | Repeat a failed test case up to n times |
 | `--bail <n>` | Stop after n failed tests |
 | `--shard <i/n>` | Run one part of the files |
-| `--watch` | Run again when a file changes |
+| `--watch` | Run again when a file changes. On macOS it can [stand still](/guide/limits#vitest) |
 | `--coverage` | Collect coverage |
 | `--reporter <name>` | One more reporter of Vitest: `junit`, `json`, `html`, `blob`. Can be repeated. `default`, `dot` and others that print replace the output |
 | `--output-file <path>` | File for one `--reporter` of `junit`, `json` or `blob`. For several: `-- --outputFile.junit=<path>` |
@@ -88,8 +88,10 @@ Unknown fields and options are refused with `CLI_CONFIG`.
 | Option | Default | Description |
 |---|---|---|
 | `zod.strict.response`, `zod.strict.body` | `false` | Refuse fields that the document does not name |
-| `zod.coerce.query`, `zod.coerce.params` | `false` | Write `z.coerce` into the schemas. Tests do not need it: a number in a query is accepted anyway, and a handler gets the text |
+| `zod.coerce.query`, `zod.coerce.params` | `false` | Write `z.coerce` into the schemas. Tests do not need it: a handler of a server gets a number where the document says number, with and without it. A boolean is one only without it. With it a request may have any value of a query |
 | `operationsMap` | `true` | `false` leaves out `operations` and the types, so that only the single schemas remain |
+
+A field is optional in the schema when the document does not list it in `required`. Its `default` becomes `.default()`. A required field has none, because it must always be sent.
 
 ### gRPC Options
 

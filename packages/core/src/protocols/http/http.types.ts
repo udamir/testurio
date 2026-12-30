@@ -32,8 +32,8 @@
  * ```
  */
 
-import type { InferSyncService, SyncSchemaInput } from "../../validation/validation.types";
-import type { SyncOperation, SyncRequestOptions } from "../base";
+import type { QueryValueOf, ReceivedOf, SyncSchemaInput, WireOf } from "../../validation/validation.types";
+import type { ReceivedSide, SyncOperation, SyncRequestOptions } from "../base";
 
 // =============================================================================
 // Path Template Types
@@ -112,6 +112,15 @@ export type WithRequiredParams<T> = T extends { path: infer P extends string }
 		: WithFlexibleHeaders<ExpandHttpRequest<T>> & { params: ExtractPathParams<P> }
 	: WithFlexibleHeaders<T>;
 
+/** What every operation of a service needs. Interfaces and type literals fit. */
+export interface HttpOperation {
+	request: { method: string; path: string };
+	response: { code: number };
+}
+
+/** The service of an HttpProtocol: an operation for each name, or a schema */
+export type HttpService<S> = { [K in keyof S]: S[K] extends SyncSchemaInput[string] ? S[K] : HttpOperation };
+
 /** A class of the platform; never in a project without the types of Node or of the DOM */
 type PlatformClass<K extends string> = typeof globalThis extends { readonly [P in K]: { prototype: infer T } }
 	? T
@@ -144,16 +153,113 @@ type ReceivedBody<T> = unknown extends T
 
 /** A message as it is received. One without a body of the platform stays as it is. */
 type Received<T> = T extends { body?: infer B }
-	? [B, ReceivedBody<B>] extends [ReceivedBody<B>, B]
+	? [Extract<B, PlatformBody>] extends [never]
 		? T
 		: { [K in keyof T]: K extends "body" ? ReceivedBody<T[K]> : T[K] }
 	: T;
 
+/** A body that does not arrive as it was written */
+type PlatformBody =
+	| PlatformClass<"FormData">
+	| PlatformClass<"URLSearchParams">
+	| PlatformClass<"Blob">
+	| PlatformClass<"ReadableStream">
+	| ArrayBuffer
+	| ArrayBufferView;
+
+/** A value as text, the only form in which a query and headers arrive: a text, or a list when its name comes more than once */
+type ReceivedText<T> = unknown extends T
+	? string | string[]
+	: T extends ReadonlyArray<infer E>
+		? ReceivedText<E> | Array<ReceivedText<E>>
+		: T extends number | boolean | bigint
+			? `${T}`
+			: T;
+
+/**
+ * A value of the query in a hook: a number or a boolean where the service says so, also in a list, and a text everywhere
+ * else. What takes any text as well gets the text.
+ */
+type ReceivedQueryValue<T> = unknown extends T
+	? ReceivedText<T>
+	: string extends T
+		? string | (Extract<T, ReadonlyArray<unknown>> extends never ? never : string[]) | Extract<T, undefined | null>
+		: T extends number | boolean
+			? T
+			: T extends ReadonlyArray<infer E>
+				? ReceivedQueryValue<E> | Array<ReceivedQueryValue<E>>
+				: ReceivedText<T>;
+
+/** The query and the headers as they arrive. `TSent`: also the values that a client writes. `TSchema`: of the request */
+type WithArrived<T, TSent extends boolean, TSchema = unknown> = T extends { query?: unknown } | { headers?: unknown }
+	? {
+			[K in keyof T]: K extends "query"
+				? QueryAsArrived<T[K], TSent, TSchema>
+				: K extends "headers"
+					? Texts<T[K], TSent>
+					: T[K];
+		}
+	: T;
+type QueryAsArrived<T, TSent extends boolean, TSchema> = T extends object
+	? {
+			[K in keyof T]:
+				| ReceivedQueryValue<IsOpen<T[K]> extends true ? NamedValue<TSchema, K, T[K]> : T[K]>
+				| (TSent extends true ? T[K] : never);
+		}
+	: T;
+/** It takes everything or any text, or the items of the list do. The schema can say more, see `NamedValue` */
+type IsOpen<T> = string extends T ? true : string extends ItemOf<T> ? true : false;
+type ItemOf<T> = T extends ReadonlyArray<infer E> ? E : never;
+/**
+ * A value of the query as its schema names it, `T` when it cannot be found: a number for `z.coerce.number()`, which
+ * accepts everything, and for `z.ZodType<number>`, of which zod knows only the result
+ */
+type NamedValue<TSchema, K, T> = TSchema extends { readonly shape: { readonly query: infer Q } } ? FieldOf<Q, K, T> : T;
+type FieldOf<Q, K, T> = Q extends { readonly shape: infer Shape }
+	? K extends keyof Shape
+		? QueryValueOf<Shape[K]>
+		: T
+	: Q extends { readonly _zod: { readonly def: { readonly innerType: infer Inner } } }
+		? FieldOf<Inner, K, T>
+		: T;
+type Texts<T, TSent extends boolean> = T extends object
+	? { [K in keyof T]: ReceivedText<T[K]> | (TSent extends true ? T[K] : never) }
+	: T;
+
+/** A request as a server gets it: a value of the query is a number, a boolean or a text, one of the headers a text */
+type ReceivedRequest<T, TSchema = unknown> = WithArrived<Received<T>, false, TSchema>;
+
+/** A request that a proxy sends on: as it came, as a client writes it, or a mixture of both */
+type ForwardedRequest<T> = WithArrived<T | Received<T>, true>;
+
+/** `z.coerce` accepts everything, but a query can only send these values */
+type SentQuery<T> = T extends { query?: unknown }
+	? { [K in keyof T]: K extends "query" ? QueryValues<T[K]> : T[K] }
+	: T;
+type QueryValues<T> = T extends object ? { [K in keyof T]: unknown extends T[K] ? HttpQuery[string] : T[K] } : T;
+
+/** Any header may be added. With `TMissing` one of the service may be missing. */
+type ChangedHeaders<T, TMissing extends boolean> = {
+	[K in keyof T]: K extends "headers" ? (TMissing extends true ? Partial<T[K]> : T[K]) & HttpHeaders : T[K];
+};
+
+/** A response whose headers may be missing can lack each of them, one with declared headers has them */
+type ChangedResponse<T> = T extends { headers: object } ? ChangedHeaders<T, false> : ChangedHeaders<T, true>;
+
+/** What a proxy may send on: a message as it came or as its sender writes it, also with changed headers */
+interface ForwardedMessages<TRequest, Res> {
+	/** No header of a request is certain before it is checked, also when the service declares it */
+	request: ChangedHeaders<ExpandHttpRequest<TRequest>, true>;
+	response: ChangedResponse<Res | Received<Res>>;
+}
+
 /**
  * Transform an HTTP service definition for type-safe path handling.
  * - `request`: Client perspective - expanded path, no params
- * - `serverRequest`: Server perspective - expanded path, required params
+ * - `serverRequest`: Server perspective - expanded path, required params, values of the query with their types, texts in
+ *   the headers
  * - `response`: What a client gets, `responses`: What a mock returns
+ * - `forwarded`: What `transform()` and `proxy()` may return besides them
  *
  * This transformation happens at the protocol level, keeping
  * component types protocol-agnostic.
@@ -181,9 +287,10 @@ export type TransformHttpService<S> = {
 	[K in keyof S]: S[K] extends { request: infer R; response: infer Res }
 		? {
 				request: ExpandHttpRequest<R>;
-				serverRequest: WithRequiredParams<Received<R>>;
-				response: Received<Res>;
+				serverRequest: WithRequiredParams<ReceivedRequest<ReceivedSide<S[K], "request", R>>>;
+				response: Received<ReceivedSide<S[K], "response", Res>>;
 				responses: Res;
+				forwarded: ForwardedMessages<WithFlexibleHeaders<ForwardedRequest<R>>, Res>;
 			}
 		: S[K];
 };
@@ -202,14 +309,13 @@ type SchemaServerRequest<T> = T extends { path: infer P extends string }
  * `path: z.literal("/users/{id}")` stands for every path that fits.
  */
 export type HttpServiceOfSchema<S extends SyncSchemaInput> = {
-	[K in keyof S]: InferSyncService<S>[K] extends { request: infer R; response: infer Res }
-		? {
-				request: ExpandHttpRequest<R>;
-				serverRequest: SchemaServerRequest<Received<R>>;
-				response: Received<Res>;
-				responses: Res;
-			}
-		: never;
+	[K in keyof S]: {
+		request: ExpandHttpRequest<SentQuery<WireOf<S[K]["request"]>>>;
+		serverRequest: SchemaServerRequest<ReceivedRequest<ReceivedOf<S[K]["request"]>, S[K]["request"]>>;
+		response: Received<ReceivedOf<S[K]["response"]>>;
+		responses: WireOf<S[K]["response"]>;
+		forwarded: ForwardedMessages<ForwardedRequest<WireOf<S[K]["request"]>>, WireOf<S[K]["response"]>>;
+	};
 };
 
 // =============================================================================

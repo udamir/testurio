@@ -81,12 +81,10 @@ A server accepts connections on every path. Matchers of `onConnection()` and `wa
 | `remoteAddress` | IP address of the client |
 
 ```typescript
-import type { WsConnectionContext } from '@testurio/protocol-ws';
-
 const byPath = testCase('a chat connection', (test) => {
   test.use(client).connect();
   test.use(server).onConnection('chat', {
-    matcher: (context) => (context as WsConnectionContext).path === '/chat',
+    matcher: ({ path }) => path === '/chat',
   });
 });
 ```

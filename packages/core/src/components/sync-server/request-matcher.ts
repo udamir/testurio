@@ -62,7 +62,8 @@ export function createRequestMatcher(protocol: ISyncProtocol, step: Step): HookM
 		const { type, operation, request } = message as ServerMessage;
 		if ((type !== operation) !== wantsResponse) return false;
 		if (typeof route === "string" ? route !== operation : !route(operation, request)) return false;
-		return params.matcher ? params.matcher(request) : true;
+		if (!params.matcher) return true;
+		return params.matcher(protocol.requestForHooks?.(params.messageType, request) ?? request);
 	};
 	const types = typeof route === "string" ? [route] : route.messageTypes;
 	if (types) return typedMatcher(wantsResponse ? types.map(responseType) : types, isMatch);

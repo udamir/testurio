@@ -19,6 +19,7 @@ import type {
 	TlsConfig,
 } from "../../protocols/base";
 import { toRequestResult } from "../../protocols/base";
+import { fieldsOfSchema } from "../../protocols/http/routes";
 import { toError } from "../../utils";
 import type { SchemaLike, SyncSchemaInput } from "../../validation";
 import { describeComponent } from "../base/arguments";
@@ -267,7 +268,8 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 	private autoValidate(operation: string, direction: "request" | "response", data: unknown): void {
 		const schema = this.lookupSchema(operation, direction);
 		if (!schema) return;
-		const value = direction === "request" ? (this.protocol.requestForSchema?.(operation, data) ?? data) : data;
+		const message = direction === "request" ? withoutOptions(schema, data) : data;
+		const value = direction === "request" ? (this.protocol.requestForSchema?.(operation, message) ?? message) : message;
 		const place = { ...this.place(), operation, direction, kind: "Auto-validation" };
 		validatePayload(value, { place, schema, known: [] });
 	}
@@ -339,4 +341,13 @@ export class Client<P extends ISyncProtocol = ISyncProtocol> extends ServiceComp
 		}
 		this.clearHooks();
 	}
+}
+
+/** `timeout` of request() is not sent, so the schema does not see it, unless it names a field `timeout` */
+function withoutOptions(schema: SchemaLike, request: unknown): unknown {
+	// What an own object checks is not known
+	if (!("~standard" in schema) || !isObject(request) || !("timeout" in request)) return request;
+	if (fieldsOfSchema(schema)?.timeout !== undefined) return request;
+	const { timeout: _, ...message } = request;
+	return message;
 }

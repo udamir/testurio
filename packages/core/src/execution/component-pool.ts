@@ -15,7 +15,15 @@ import { createError } from "../errors/create-error";
 import { addPlace } from "../errors/place";
 import { TesturioError } from "../errors/testurio-error";
 import { toError } from "../utils";
-import { keptComponents, startKept, stopOfKept } from "./kept-components";
+import {
+	closeResource,
+	hasDispose,
+	keptComponents,
+	leaveResource,
+	startKept,
+	stopOfKept,
+	takeResource,
+} from "./kept-components";
 import { asReason, describeError, stopError } from "./test-failure";
 import { type Deadline, withLimit } from "./time-limit";
 
@@ -164,6 +172,7 @@ export class ComponentPool {
 			});
 		}
 		this.use(object, component);
+		takeResource(object);
 		this.resources.set(object, { object, component });
 	}
 
@@ -288,16 +297,9 @@ export class ComponentPool {
 	private async dispose({ object, component }: Resource): Promise<Error | undefined> {
 		const users = usersOf.get(object);
 		users?.delete(this);
-		// A DataSource disposes its adapter when it stops, as it connects it when it starts
-		if (users?.size || "init" in object || !hasDispose(object)) return undefined;
-		try {
-			await this.limited(async () => {
-				await object.dispose();
-			});
-			return undefined;
-		} catch (error) {
-			return stopError(component, error);
-		}
+		// Its component may run on for the next scenario
+		if (users?.size || leaveResource(object)) return undefined;
+		return closeResource(object, component, this.stopTimeout);
 	}
 
 	private limited(work: () => Promise<void>): Promise<void> {
@@ -320,8 +322,4 @@ function isAdapter(object: object): boolean {
 /** Adapters of message queues make their own connection for each publisher and subscriber */
 function isShared(object: object): boolean {
 	return "createPublisher" in object && "createSubscriber" in object;
-}
-
-function hasDispose(object: object): object is { dispose: () => unknown } {
-	return "dispose" in object && typeof object.dispose === "function";
 }

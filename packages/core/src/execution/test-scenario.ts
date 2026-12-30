@@ -4,8 +4,8 @@
  * Components, common steps and reporters of test cases, and the way to run them.
  */
 
-import type { Component } from "../components/base";
 import { createError } from "../errors/create-error";
+import type { GivenComponent } from "../extend/types";
 import type { TestReporter } from "../recording";
 import { ConsoleReporter } from "../recording";
 import { generateId } from "../utils";
@@ -23,7 +23,7 @@ export interface TestScenarioConfig {
 	name: string;
 	description?: string;
 	/** Components for all test cases. use() starts further ones for a single test case. */
-	components?: Component[];
+	components?: GivenComponent[];
 	/** Limit for one test case (ms); also for the steps of init() and of stop(). undefined or 0: no limit */
 	timeout?: number;
 	/** Limit for the stop of one component (ms), 0: no limit. Default 5000 */

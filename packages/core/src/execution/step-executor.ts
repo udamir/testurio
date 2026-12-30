@@ -28,7 +28,15 @@ import { HandlerWatch } from "./handler-watch";
 import { runInContext } from "./run-context";
 import { stepName } from "./step-names";
 import { describeError, errorText } from "./test-failure";
-import { DEFAULT_STOP_TIMEOUT, Deadline, DRAIN_LIMIT, limitAfterCancel, patience, withLimit } from "./time-limit";
+import {
+	CANCEL_LIMIT,
+	DEFAULT_STOP_TIMEOUT,
+	Deadline,
+	DRAIN_LIMIT,
+	limitAfterCancel,
+	patience,
+	withLimit,
+} from "./time-limit";
 
 // =============================================================================
 // Types
@@ -70,6 +78,10 @@ export interface StepRunOptions extends StepExecutionOptions {
 	locate?: (step: Step) => string | undefined;
 	/** Handlers of init(), which work for every test case */
 	common?: HandlerWatch;
+	/** Called when a step or the setup has failed: before the next step. Not after a cancel. May be called again. */
+	onFailed?: () => Promise<void>;
+	/** Called before after() begins, whatever has happened */
+	beforeCleanup?: () => Promise<void>;
 	/** Its end gives up what the steps wait for, but aborts nothing: their hooks live on */
 	waitLimit?: Deadline;
 }
@@ -128,6 +140,8 @@ export class StepRun {
 	readonly hooks = new Map<Step, Hook>();
 	/** What failed outside of a single step while the hooks were registered */
 	setupError?: unknown;
+	/** The cancel that came while drain() waited. The work that still ran has shown nothing, so nothing has passed */
+	leftFor?: unknown;
 
 	private readonly outcomes = new Map<Step, StepExecutionResult>();
 	private readonly numbers = new Map<Step, number>();
@@ -267,11 +281,17 @@ export class StepRun {
 		this.failed = true;
 	}
 
+	/** Whether a step or the setup has failed */
+	get hasFailed(): boolean {
+		return this.failed;
+	}
+
 	/** Phase 2 */
 	async execute(): Promise<void> {
 		if (this.options.phase === "stop") this.earlier = new Set(this.running);
 		for (const [index, step] of this.steps.entries()) {
 			if (index === this.cleanupFrom) {
+				await this.options.beforeCleanup?.();
 				this.earlier = new Set(this.running);
 				await this.prepareCleanup();
 			}
@@ -283,8 +303,14 @@ export class StepRun {
 				this.options.onStepComplete?.(registration, index);
 			} else if (!isOver) {
 				await this.executeStep(step, index);
+				if (!isCleanup) await this.tellFailed();
 			}
 		}
+		await this.tellFailed();
+	}
+
+	private async tellFailed(): Promise<void> {
+		if (this.failed && !this.options.abortSignal?.aborted) await this.options.onFailed?.();
 	}
 
 	private get isAbandoned(): boolean {
@@ -364,12 +390,24 @@ export class StepRun {
 		const isOver = this.main.signal.aborted;
 		if (isOver && !this.cleanup) return;
 		const ignored = isOver || this.options.phase === "stop" ? this.earlier : new Set();
-		const endsAt = performance.now() + Math.min(DRAIN_LIMIT, (this.cleanup ?? this.main).remaining);
+		let endsAt = performance.now() + Math.min(DRAIN_LIMIT, (this.cleanup ?? this.main).remaining);
+		const { abortSignal } = this.options;
+		const stillRunning = () => this.running.filter((work) => !ignored.has(work));
+		if (stillRunning().length === 0) return;
+		// After an earlier cancel only the cleanup is left, with a time of its own
+		const cancel = new Deadline(undefined, () => new Error("no limit"), abortSignal?.aborted ? undefined : abortSignal);
 		for (;;) {
-			const running = this.running.filter((work) => !ignored.has(work));
+			const running = stillRunning();
 			const left = endsAt - performance.now();
-			if (running.length === 0 || left <= 0) return;
-			await withLimit(Promise.allSettled(running), left, () => new Error("still running")).catch(() => {});
+			if (running.length === 0 || left <= 0) return cancel.end();
+			const ended = () => Promise.allSettled(running);
+			// After the cancel only for what ends because of it, and then tells what it was
+			const work = this.leftFor === undefined ? cancel.race(ended) : ended();
+			await withLimit(work, left, () => new Error("still running")).catch(() => {
+				if (!cancel.signal.aborted || this.leftFor !== undefined) return;
+				this.leftFor = cancel.signal.reason;
+				endsAt = Math.min(endsAt, performance.now() + CANCEL_LIMIT);
+			});
 			// The component gets the result a little later
 			await setImmediate();
 		}

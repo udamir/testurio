@@ -9,8 +9,8 @@
  * - All execution logic is in the Component
  */
 
-import type { SchemaLike } from "../../validation";
-import { type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
+import type { SchemaLike, Validated } from "../../validation";
+import { type BaseHookBuilder, type DescribedArguments, PayloadHookBuilder } from "../base/hook-builder";
 
 /**
  * Sync Client Hook Builder
@@ -34,17 +34,15 @@ export class SyncClientHookBuilder<TResponse = unknown> extends PayloadHookBuild
 	}
 
 	/**
-	 * Validate the response payload against a schema.
+	 * Check the response payload with a schema. The message stays as it is: the next function gets it, and not what the
+	 * schema returns.
 	 *
-	 * No-args: looks up schema from protocol/component registry at runtime.
-	 * With schema: uses explicit schema and narrows the type.
-	 *
-	 * @param schema - Optional explicit schema (overrides registry lookup)
-	 * @returns hook builder with validated type
+	 * @param schema - Without it the schema of the component or its protocol checks
+	 * @returns hook builder with the type that the schema accepts. Without a schema the type stays
 	 */
 	validate(): this;
-	validate<TOutput>(schema: SchemaLike<TOutput>): SyncClientHookBuilder<TOutput>;
-	validate<TOutput = TResponse>(schema?: SchemaLike<TOutput>): SyncClientHookBuilder<TOutput> {
+	validate<S extends SchemaLike>(schema: S): SyncClientHookBuilder<Validated<TResponse, S>>;
+	validate(schema?: SchemaLike): BaseHookBuilder {
 		const stepParams = this.step.params as Record<string, unknown>;
 		return this.addValidation(schema, stepParams.messageType, "response");
 	}

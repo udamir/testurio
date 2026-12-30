@@ -195,6 +195,7 @@ packages/
 ├── adapter-clickhouse/ # @testurio/adapter-clickhouse
 ├── codec-protobuf/    # @testurio/codec-protobuf
 ├── cli/               # @testurio/cli
+├── browser/           # @testurio/browser
 └── reporter-allure/   # @testurio/reporter-allure
 ```
 

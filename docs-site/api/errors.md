@@ -50,11 +50,22 @@ Class `UsageError`, thrown when the test is defined.
 
 ### ERR_DUPLICATE_COMPONENT
 
-Two different component objects with one name are visible to a test case: both in `components`, or use() of a second object.
+Two different component objects with one name are visible to a test case: both in `components`, or use() of a second object. Or `components` has one component twice, also with and without the steps of [`withSteps()`](/advanced/extend#more-steps-on-a-component). Then the text is `The same component is listed twice`, and the fix is to list it once.
 
 ```text
 Two different components are named "{name}" ({typeA} and {typeB}).
   Fix: give every component its own name, or pass the same object to use().
+```
+
+Class `UsageError`, thrown when the test is defined.
+
+### ERR_EVENT_TWICE
+
+A component made with `testurio/extend` uses two events with one name, usually because event() is called inside of steps(), which runs for every test case.
+
+```text
+{componentType} "{component}" has two events "{event}", and a hook for one never gets the other.
+  Fix: call event("{event}") once, outside of steps(), and use of() for its names.
 ```
 
 Class `UsageError`, thrown when the test is defined.
@@ -135,6 +146,28 @@ A handler is added after mockResponse(), mockEvent() or drop() in the same chain
 ```
 
 Class `UsageError`, thrown when the test is defined.
+
+### ERR_MODULE_CONTRACT
+
+A component made with `testurio/extend` of a testurio version that this version cannot run. Its package has its own copy of testurio.
+
+```text
+{componentType} "{component}" was made for another version of testurio: by {madeBy} with contract {contract}, this is {version} with contract {known}.
+  Fix: install a version of the module for this testurio.
+```
+
+Class `UsageError`, thrown when the scenario or the test is defined.
+
+### ERR_OTHER_COPY
+
+A `Client`, `Server` or other component of testurio that comes from another installed version, for example one that a package has made with its own copy. Such a component runs only in its own version. Look for a second version with `npm ls testurio`.
+
+```text
+{componentType} "{component}" comes from testurio {madeBy}, but testurio {version} runs this scenario.
+  Fix: install one version of testurio, or let the module take the component as an argument.
+```
+
+Class `UsageError`, thrown when the scenario or the test is defined.
 
 ### ERR_OVERLAPPING_MOCK
 
@@ -267,6 +300,17 @@ Test case "{testCase}" did not finish within {timeout} ms. It was in {step} for 
 ```
 
 Class `TimeoutError`, thrown while the test runs.
+
+### ERR_TEST_CASE_ENDED
+
+A component made with `testurio/extend` goes on after the end of its test case, or `signal` has ended its work.
+
+```text
+{componentType} "{component}": signal was aborted at the end of {subject}.
+  Fix: stop this work when signal is aborted.
+```
+
+Class `UsageError`, thrown while the test runs.
 
 ### ERR_NOT_STARTED
 
@@ -413,12 +457,22 @@ Strict ordering violation: {awaited} arrived {elapsed} ms before {method}() of {
 
 Class `UsageError`, thrown while the test runs.
 
-### ERR_STEP_TIMEOUT
+### ERR_ACTION_TIMEOUT
 
-exec() of a DataSource runs longer than its timeout().
+A step of a component made with `testurio/extend` runs longer than its timeout().
 
 ```text
-Step timeout after {timeout}ms: DataSource "{component}" exec("{description}"){attempts}.
+Timeout after {timeout}ms: {componentType} "{component}" did not end {method}.
+```
+
+Class `TimeoutError`, thrown while the test runs.
+
+### ERR_STEP_TIMEOUT
+
+exec() of a DataSource, or run() of a [`Browser`](/guide/browser), takes longer than its timeout().
+
+```text
+Step timeout after {timeout}ms: {componentType} "{component}" {method}("{description}"){attempts}.
 ```
 
 Class `TimeoutError`, thrown while the test runs.
@@ -436,6 +490,17 @@ Retry exhausted after {elapsed}ms / {attempts} attempt(s) for {target}.
 Class `RetryTimeoutError`, thrown while the test runs.
 
 ## Checks in the test
+
+### ERR_NO_MATCHER
+
+A check of a [page](/guide/browser#checks) ends after `expect()`, so nothing is checked.
+
+```text
+The check {description} checks nothing: expect() was called without a matcher.
+  Fix: call one, for example {example}
+```
+
+Class `UsageError`, thrown while the test runs.
 
 ### ERR_ASSERTION
 
@@ -527,6 +592,8 @@ Class `TesturioError`, thrown while the test runs.
 
 A mock returns something that cannot be sent: nothing, a status outside 100 to 599, a circular body, a body for 204. The client gets 500 and the test case fails.
 
+Also a `transform()` of a server or proxy that returns nothing. A message then goes on unchanged, and the test case fails.
+
 ```text
 {componentType} "{component}": {method}() of "{operation}" returned {received}, expected {expected}.
 ```
@@ -603,6 +670,17 @@ A TCP connection ends in the middle of a message.
 ```
 
 Class `TransportError`, thrown while the test runs.
+
+### ERR_NAME_UNKNOWN
+
+A step of a component made with `testurio/extend` uses the name of a connection, or of something like it, that no hook or wait gives.
+
+```text
+{componentType} "{component}": no event has the name "{name}". Names: {names}.
+  Fix: correct the name, or declare the step that gives it.
+```
+
+Class `UsageError`, thrown while the test runs.
 
 ### ERR_LINK_UNKNOWN
 
@@ -976,6 +1054,78 @@ An `AsyncClient` with a `lifetime` lost its connection between two test cases.
 ```
 
 Reported while the test runs.
+
+### WARN_PAGE_ERROR
+
+The page of a [`Browser`](/guide/browser) threw an error, and no `onPageError()` took it.
+
+```text
+{componentType} "{component}": the page threw {errorName}: {reason}
+```
+
+Reported at the end of the test case. One of `init()` or `stop()` is a warning of the scenario.
+
+### WARN_UNEXPECTED_DIALOG
+
+The page opened a dialog, and no `onDialog()` took it. It is dismissed; the question before a page is left is accepted.
+
+```text
+{componentType} "{component}": no onDialog() took the {kind} "{text}", so it was {answer}.
+  Fix: answer it with onDialog() before the step that opens it.
+```
+
+Reported at the end of the test case. One of `init()` or `stop()` is a warning of the scenario.
+
+### WARN_PAGE_CONNECTION
+
+A WebSocket of the page was refused, or an event stream got no answer within 800 ms. A proxy [cannot send an event stream on](/guide/limits#http).
+
+```text
+{componentType} "{component}": the {kind} {address} of the page does not work: {reason}.
+```
+
+Reported at the end of the test case. One of `init()` or `stop()` is a warning of the scenario.
+
+### WARN_PAGE_LEFT
+
+At the end the page is at another address than `targetAddress`, for example after a redirect that leads around the proxy.
+
+```text
+{componentType} "{component}": the page is at {address} at the end, not at {target}. testurio does not see its requests there.
+  Fix: set keepHost in the HttpProtocol of the proxy, or check the address with toHaveURL().
+```
+
+Reported at the end of the test case. One of `init()` or `stop()` is a warning of the scenario.
+
+### WARN_MODULE_FAILED
+
+A component could not do its work at the end of `init()`, of a test case or of `stop()`, for example make a screenshot, or it attached a file that is not there. Work that a step has started did not end with the test case, or failed after the step had failed. The failure of the test stays the error of the result. After `init()` the first such error breaks the test cases with [`ERR_INIT_FAILED`](#err_init_failed), and only the others are this warning.
+
+```text
+{module} failed in {method}(): {reason}.
+```
+
+Reported at the end of the test case, of `init()` or of `stop()`.
+
+### WARN_FILE_NOT_SHOWN
+
+A component attached a file after an `init()` that passed. The file belongs to no test case, so only this warning tells its path. It does not count for `failOnWarnings`.
+
+```text
+{module} attached "{name}" in {method}(), and no test case shows it: {path}
+```
+
+Reported at the end of the run.
+
+### WARN_LATE_ERROR
+
+A component had an error after the end of the test case that it belongs to, or while no test case ran.
+
+```text
+{componentType} "{component}" had an error {when}, no test case shows it: {reason}
+```
+
+Reported at the end of the run.
 
 ### WARN_REPORTER_FAILED
 

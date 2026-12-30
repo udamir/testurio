@@ -4,7 +4,6 @@
 
 import { readFileSync } from "node:fs";
 import { createServer, type Server as NetServer, type Socket } from "node:net";
-import type { GrpcConnectionContext } from "@testurio/protocol-grpc";
 import { TestScenario, type TlsConfig, testCase } from "testurio";
 import { afterEach, describe, expect, it } from "vitest";
 import * as grpc from "../../packages/protocol-grpc/node_modules/@grpc/grpc-js";
@@ -165,8 +164,8 @@ describe("metadata", () => {
 		const result = await runCase([server, ...between, client], (test) => {
 			const stream = test.use(client);
 			test.use(server).onConnection("link", {
-				matcher: (context) => {
-					received = (context as GrpcConnectionContext).metadata;
+				matcher: ({ metadata }) => {
+					received = metadata;
 					return true;
 				},
 			});

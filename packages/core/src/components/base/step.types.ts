@@ -5,7 +5,7 @@
  * Steps contain NO execution logic.
  */
 
-import type { AssertionResult } from "../../execution/execution.types";
+import type { AssertionResult, ResultAttachment } from "../../execution/execution.types";
 import type { Component } from "./base.types";
 
 // =============================================================================
@@ -60,6 +60,8 @@ export interface Handler<TType extends string = string, TParams = unknown> {
 	type: TType;
 	description?: string;
 	params: TParams;
+	/** Its result is the answer: a method of a module */
+	answers?: boolean;
 }
 
 // =============================================================================
@@ -140,6 +142,8 @@ export interface StepMetadata {
  * Contains NO action function - Component executes based on `type` and `params`.
  */
 export interface Step<TType extends string = string, TParams = unknown> {
+	/** A step of a module that checks what the system answers, for WARN_NOTHING_CHECKED of 083 */
+	checks?: boolean;
 	id: string;
 	type: TType;
 	component: Component;
@@ -173,4 +177,7 @@ export interface Step<TType extends string = string, TParams = unknown> {
 	 * Use the {@link stampMetadata} helper to merge writes safely.
 	 */
 	metadata?: StepMetadata & { assertions?: AssertionResult[] };
+
+	/** Files that the step has attached, for the result of its test case */
+	attachments?: ResultAttachment[];
 }

@@ -18,6 +18,7 @@ import type {
 	IAsyncProtocol,
 	IAsyncServerAdapter,
 	InferAsyncMessages,
+	MessageService,
 	ServerProtocolConfig,
 } from "testurio";
 import { BaseAsyncProtocol } from "testurio";
@@ -32,7 +33,7 @@ import {
 	type OptionRules,
 } from "testurio/internal";
 import { TcpClientAdapter, TcpServerAdapter } from "./tcp.adapters";
-import type { TcpProtocolOptions, TcpServiceDefinition } from "./types";
+import type { TcpConnectionContext, TcpProtocolOptions, TcpServiceDefinition } from "./types";
 
 const OWNER = "TcpProtocol";
 
@@ -83,9 +84,9 @@ type ResolveTcpType<S> = [S] extends [never]
 	? TcpServiceDefinition
 	: S extends AsyncSchemaInput
 		? InferAsyncMessages<S>
-		: S extends TcpServiceDefinition
+		: S extends MessageService
 			? S
-			: TcpServiceDefinition;
+			: never;
 
 /**
  * TCP Protocol
@@ -109,9 +110,9 @@ type ResolveTcpType<S> = [S] extends [never]
  * const protocol = new TcpProtocol<MyTcpService>();
  * ```
  */
-export class TcpProtocol<S = never>
-	extends BaseAsyncProtocol<ResolveTcpType<S>>
-	implements IAsyncProtocol<ResolveTcpType<S>>
+export class TcpProtocol<S extends MessageService | AsyncSchemaInput = never>
+	extends BaseAsyncProtocol<ResolveTcpType<S>, unknown, TcpConnectionContext>
+	implements IAsyncProtocol<ResolveTcpType<S>, unknown, TcpConnectionContext>
 {
 	readonly type = "tcp";
 	readonly noPathHint = "remove it, a TCP connection has only host and port.";
@@ -161,6 +162,8 @@ export class TcpProtocol<S = never>
 /**
  * Create TCP protocol factory
  */
-export function createTcpProtocol<S = never>(options?: TcpProtocolOptions<S>): TcpProtocol<S> {
+export function createTcpProtocol<S extends MessageService | AsyncSchemaInput = never>(
+	options?: TcpProtocolOptions<S>
+): TcpProtocol<S> {
 	return new TcpProtocol<S>(options);
 }

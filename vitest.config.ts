@@ -22,6 +22,7 @@ export default defineConfig({
   resolve: {
     alias: {
       'testurio/internal': resolve(__dirname, './packages/core/src/internal.ts'),
+      'testurio/extend': resolve(__dirname, './packages/core/src/extend.ts'),
       'testurio': resolve(__dirname, './packages/core/src'),
       '@testurio/protocol-grpc': resolve(__dirname, './packages/protocol-grpc/src'),
       '@testurio/protocol-ws': resolve(__dirname, './packages/protocol-ws/src'),
@@ -36,6 +37,7 @@ export default defineConfig({
       '@testurio/codec-protobuf': resolve(__dirname, './packages/codec-protobuf/src'),
       '@testurio/vitest/reporter': resolve(__dirname, './packages/vitest/src/reporter.ts'),
       '@testurio/vitest': resolve(__dirname, './packages/vitest/src'),
+      '@testurio/browser': resolve(__dirname, './packages/browser/src'),
       '@testurio/cli': resolve(__dirname, './packages/cli/src'),
     },
   },

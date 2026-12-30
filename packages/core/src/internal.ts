@@ -21,7 +21,12 @@ export type {
 	UnhandledError,
 } from "./components/base/base.types";
 export { createMessageMatcher, sleep, stampMetadata, withDesc } from "./components/base/base.utils";
-export { checkBooleanOrObject } from "./components/base/component-options";
+export {
+	addressOrFunctionCheck,
+	checkBooleanOrObject,
+	checkComponentOptions,
+	checkLifetime,
+} from "./components/base/component-options";
 export { formatAddress, isKept } from "./components/base/component-roles";
 export { connectFailure } from "./components/base/connection-traffic";
 export type {
@@ -91,7 +96,7 @@ export { placeOf } from "./execution/test-case";
 export { type PendingComponent, TestCaseBuilder } from "./execution/test-case-builder";
 export { errorText } from "./execution/test-failure";
 export { composeResult, type ScenarioOutcome } from "./execution/test-result";
-export { patience, withLimit } from "./execution/time-limit";
+export { Deadline, patience, withLimit } from "./execution/time-limit";
 export {
 	type AsyncClientMessageType,
 	type AsyncServerMessageType,

@@ -26,6 +26,15 @@ describe("error page", () => {
 		expect([...sections.keys()].sort()).toEqual([...codes].sort());
 	});
 
+	it.each([
+		"ERR_EVENT_TWICE",
+		"WARN_MODULE_FAILED",
+		"WARN_FILE_NOT_SHOWN",
+	])("T-22: %s of testurio/extend is a code with its section", (code) => {
+		expect(Object.keys({ ...ERRORS, ...WARNINGS })).toContain(code);
+		expect(sections.get(code)).toBeDefined();
+	});
+
 	/** adapter-kafka has a class of its own, which extends that of the catalogue */
 	const special: Record<string, string> = { ERR_JOIN_TIMEOUT: "ConsumerJoinTimeoutError" };
 

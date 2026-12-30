@@ -128,6 +128,15 @@ Without the two lines above it, every scenario with the component fails with [`E
 
 The files that use the component have to be in one project of Vitest and have one environment. Several projects with `isolate: false`, or a file with `// @vitest-environment`, need more processes: [`ERR_KEPT_PROCESSES`](/api/errors#err_kept_processes).
 
+### Servers of globalSetup
+
+A `'run'` component may need a server of [`globalSetup`](https://vitest.dev/config/globalsetup) when it stops, for example a `DataSource` that removes its test data from a database.
+
+- **`testurio run`** first stops the components, then runs the teardown of `globalSetup`. It waits at most `teardownTimeout` of Vitest, 10 s by default. Ctrl+C keeps this order, and a second Ctrl+C ends the command at once.
+- **`vitest run`** does not wait: the teardown can come first, and then the data stay. After Ctrl+C the component does not stop at all.
+
+With `vitest run`, remove the data in the teardown of `globalSetup`, or use `lifetime: 'file'`.
+
 ### Limits
 
 Without the reporter only the first process that Vitest starts may use the component, and tests in the others fail. Then nobody checks projects and environments: the component stops and starts again without an error.
@@ -144,6 +153,7 @@ When a `'file'` component does not stop, its file fails. When a `'run'` componen
 | `AsyncClient` | The connection with its login and subscriptions. Needs `autoConnect` in its options, otherwise it does not compile |
 | `Client` | Its pool of connections |
 | `DataSource` | The connection of its adapter |
+| [`Browser`](/guide/browser) | The browser. Each test case has a new page, and `init()` logs in again for each scenario |
 
 `Publisher` and `Subscriber` do not have the option.
 

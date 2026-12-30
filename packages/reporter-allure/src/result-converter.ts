@@ -1,10 +1,12 @@
 /**
  * Result Converter
  *
- * Pure functions to convert Testurio test results to Allure format.
+ * Functions to convert Testurio test results to Allure format. Only attached files are read, all else is in the result.
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import {
 	type StepResult as AllureStepResult,
 	type TestResult as AllureTestResult,
@@ -21,8 +23,15 @@ import {
 	type StatusDetails,
 	type TestResultContainer,
 } from "allure-js-commons";
-import type { EventRef, TestCaseMetadata, TestCaseResult, TestResult, TestStepResult } from "testurio";
-import { isSecretField, redactText, redactValue, safeStringify } from "testurio/internal";
+import type {
+	EventRef,
+	ResultAttachment,
+	TestCaseMetadata,
+	TestCaseResult,
+	TestResult,
+	TestStepResult,
+} from "testurio";
+import { isSecretField, redactText, redactValue, safeStringify, toError } from "testurio/internal";
 import type { AllureReporterOptions } from "./types";
 import type { AllureWriter } from "./writers/writer";
 
@@ -207,6 +216,25 @@ function convertPayload(value: unknown): AttachmentContent {
 	return { content: Buffer.from(json, "utf-8"), extension: "json", type: ContentType.JSON };
 }
 
+/** Copies a file of the result into the report */
+function convertAttachment({ name, contentType, path }: ResultAttachment, writer: AllureWriter): Attachment {
+	let content: Buffer;
+	try {
+		content = readFileSync(path);
+	} catch (error) {
+		// Where people look for the file they find what has happened to it
+		const source = writer.writeAttachment("missing.txt", Buffer.from(whyMissing(path, error)), ContentType.TEXT);
+		return { name, type: ContentType.TEXT, source };
+	}
+	return { name, type: contentType, source: writer.writeAttachment(basename(path), content, contentType) };
+}
+
+function whyMissing(path: string, error: unknown): string {
+	const isRemoved = error instanceof Error && "code" in error && error.code === "ENOENT";
+	if (isRemoved) return `This file was removed before the report was written: ${path}`;
+	return `This file could not be read when the report was written: ${path}\n${toError(error).message}`;
+}
+
 /**
  * Convert TestStepResult to Allure StepResult.
  *
@@ -311,7 +339,7 @@ export function convertTestCase(
 		steps: testCase.steps.map((step, stepIndex) => convertStep(step, stepIndex, options, writer)),
 		labels: convertMetadataToLabels(metadata, options),
 		links: convertMetadataToLinks(metadata, options),
-		attachments: [],
+		attachments: writer ? (testCase.attachments ?? []).map((file) => convertAttachment(file, writer)) : [],
 		parameters: [],
 	};
 	return redactValue(result) as AllureTestResult;

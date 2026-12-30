@@ -23,7 +23,7 @@ import type {
 } from "../base";
 import { addressText } from "./address";
 import { readBody, uncompress } from "./body";
-import { getHeader, withoutHeaders } from "./headers";
+import { getHeader, upgradeHeaders, withoutHeaders } from "./headers";
 import type { HttpRequest, HttpRequestOptions, HttpResponse } from "./http.types";
 import { encodeResponse } from "./message-checks";
 import { createNodeClient } from "./node-client";
@@ -46,6 +46,7 @@ import type {
 	EncodedResponse,
 	FullRequest,
 	FullResponse,
+	FullUpgradeAnswer,
 	WireClient,
 	WireRequest,
 	WireResponse,
@@ -122,6 +123,25 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 		this.requestHandler = handler as RequestHandler;
 	}
 
+	/**
+	 * A WebSocket goes straight to the backend. One that it does not take becomes a request like any other whose
+	 * backend has failed: the component tells the running test cases, and a hook may still answer.
+	 */
+	forwardTo(backend: () => ISyncClientAdapter | undefined): void {
+		this.server.onUpgrade(async (wire, signal) => {
+			const client = backend();
+			if (!(client instanceof HttpClientAdapter)) throw STOPPED;
+			try {
+				return await client.upgrade(wire, signal);
+			} catch (error) {
+				const request = receiveRequest({ wire: { ...wire, body: undefined } });
+				failures.set(request, toError(error));
+				const response = await this.respond(request, signal);
+				return response && { response };
+			}
+		});
+	}
+
 	private async answer(incoming: WireRequest, signal: AbortSignal): Promise<WireResponse | null> {
 		const wire: FullRequest = { ...incoming, body: await readBody(incoming.body) };
 		const plain = wire.body && (await uncompress(wire.body, getHeader(wire.headers, "content-encoding")));
@@ -157,6 +177,9 @@ export class HttpServerAdapter implements ISyncServerAdapter {
 	}
 }
 
+/** Requests for a WebSocket with which the backend has failed: it is not asked again */
+const failures = new WeakMap<object, Error>();
+
 const STOPPED = new Error("client stopped");
 const TIMED_OUT = new Error("the time limit has passed");
 
@@ -172,7 +195,8 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 	private constructor(
 		private readonly client: WireClient,
 		private readonly address: string,
-		private readonly timeout: number
+		private readonly timeout: number,
+		private readonly keepHost?: boolean
 	) {}
 
 	/**
@@ -180,7 +204,7 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 	 */
 	static async create(
 		config: ClientProtocolConfig,
-		options: { timeout: number; maxConnections: number }
+		options: { timeout: number; maxConnections: number; keepHost?: boolean }
 	): Promise<HttpClientAdapter> {
 		const { host, port } = config.targetAddress;
 		const tls = checkTls(config.tls);
@@ -197,7 +221,7 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 			},
 		});
 		const timeout = config.timeouts?.requestTimeout ?? options.timeout;
-		return new HttpClientAdapter(client, addressText({ host, port }), timeout);
+		return new HttpClientAdapter(client, addressText({ host, port }), timeout, options.keepHost);
 	}
 
 	async request<TReq = unknown, TRes = unknown>(
@@ -205,8 +229,11 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 		data: TReq,
 		{ timeout, signal, received }: RequestOptions = {}
 	): Promise<TRes> {
+		const failure = failures.get(Object(received));
+		if (failure) throw failure;
 		const request = data as HttpRequestOptions;
-		const forwarded = received === undefined ? undefined : requestToForward(received as HttpRequest, request);
+		const forwarded =
+			received === undefined ? undefined : requestToForward(received as HttpRequest, request, this.keepHost);
 		const wire = forwarded ?? this.encode(messageType, request);
 		const limit = request.timeout ?? timeout ?? this.timeout;
 
@@ -217,6 +244,30 @@ export class HttpClientAdapter implements ISyncClientAdapter {
 			return (await response) as TRes;
 		} finally {
 			this.running.delete(controller);
+		}
+	}
+
+	/** For a proxy: ask the backend for a WebSocket. It lives on when this adapter is closed. */
+	async upgrade(request: WireRequest, signal: AbortSignal): Promise<FullUpgradeAnswer> {
+		const controller = new AbortController();
+		const abort = () => controller.abort(signal.reason);
+		signal.addEventListener("abort", abort);
+		const { timeout: limit } = this;
+		const timer = patience(limit) ? setTimeout(() => controller.abort(TIMED_OUT), limit) : undefined;
+		let hasHeaders = false;
+		try {
+			const headers = upgradeHeaders(request.headers, this.keepHost);
+			const { response, connection } = await this.client.upgrade({ ...request, headers }, controller.signal);
+			hasHeaders = true;
+			return { response: { ...response, body: await readBody(response.body) }, connection };
+		} catch (cause) {
+			const timeout = cause === TIMED_OUT ? limit : undefined;
+			const [path] = request.target.split("?");
+			const place = { operation: requestType({ ...request, path }), address: this.address };
+			throw requestError({ ...place, cause, timeout, hasHeaders, isUpstream: true });
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", abort);
 		}
 	}
 

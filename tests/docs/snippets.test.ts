@@ -7,7 +7,7 @@ import path from "node:path";
 import { ERRORS, WARNINGS } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 import { VITEST_ERRORS } from "../../packages/vitest/src/errors";
-import { blocksOf, compile, documentationPages, modulesOf, ROOT_DIR, readPage } from "./snippets";
+import { blocksOf, compile, documentationPages, KIT_PAGES, modulesOf, ROOT_DIR, readPage } from "./snippets";
 
 const pages = documentationPages();
 /** Pages that show how a test was written before */
@@ -44,7 +44,10 @@ describe("examples of the documentation", () => {
 	}, 120_000);
 
 	it("T-PKG-06: skips only the known fragments", () => {
-		const fragments = pages.flatMap((page) => blocksOf(page)).filter((block) => block.fragment);
+		// Those of the examples of testurio/extend are wrong uses, which run-examples.test.ts compiles one by one
+		const examples = KIT_PAGES.slice(1);
+		const others = pages.filter((page) => !examples.includes(page));
+		const fragments = others.flatMap((page) => blocksOf(page)).filter((block) => block.fragment);
 		expect(fragments).toHaveLength(FRAGMENTS);
 	});
 });

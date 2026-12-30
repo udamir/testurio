@@ -356,6 +356,35 @@ export type GrpcUnaryOperations<T = object> = {
 	>;
 };
 
+/** What every operation of a service needs. Interfaces and type literals fit. */
+export interface GrpcServiceOperation {
+	request: { payload?: unknown };
+	response: { payload?: unknown; code?: number };
+}
+
+/** The names of all members of a union */
+type KeyOf<T> = T extends unknown ? keyof T : never;
+
+/** Refuses every other name than `Known`, with a text for the compiler. An index signature has no names, so it is taken. */
+type NoOther<T, Known extends string> = {
+	[F in Exclude<KeyOf<T> & string, Known> as string extends F ? never : F]?: `no such part, use ${Known}`;
+};
+
+/**
+ * The service of a GrpcUnaryProtocol: an operation for each method, or a schema. The names of the parts are those that
+ * the adapters read and write, so a misspelled one is refused.
+ */
+export type GrpcService<S> = {
+	[K in keyof S]: S[K] extends SyncSchemaInput[string]
+		? S[K]
+		: S[K] extends { request: infer Q; response: infer A }
+			? {
+					request: GrpcServiceOperation["request"] & NoOther<Q, keyof GrpcUnaryRequestOptions>;
+					response: GrpcServiceOperation["response"] & NoOther<A, keyof GrpcAnswer>;
+				}
+			: GrpcServiceOperation;
+};
+
 // =============================================================================
 // Mode Detection Types
 // =============================================================================

@@ -5,12 +5,13 @@
 import * as http from "node:http";
 import * as https from "node:https";
 import type { AddressInfo, Socket } from "node:net";
-import { pipeline } from "node:stream";
+import { type Duplex, pipeline } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TlsConfig } from "../base";
 import { ServerSockets, serverTls } from "../tls";
-import type { HeaderList, WireHandler, WireServer } from "./wire.types";
+import { endToEnd } from "./headers";
+import type { HeaderList, UpgradeHandler, WireHandler, WireServer } from "./wire.types";
 
 /** Many parallel test cases connect at once */
 const BACKLOG = 4096;
@@ -21,6 +22,12 @@ export interface NodeServerOptions {
 	host: string;
 	port: number;
 	tls?: TlsConfig;
+}
+
+/** Since 24.9 a server can say which upgrades it wants. An older one would get all of them instead of its requests. */
+export function canFilterUpgrades(version = process.versions.node): boolean {
+	const [major, minor] = version.split(".").map(Number);
+	return major > 24 || (major === 24 && minor >= 9);
 }
 
 /** Node gives names and values as one flat list */
@@ -63,6 +70,47 @@ async function answer(handler: WireHandler, req: http.IncomingMessage, res: http
 	}
 }
 
+function writeHead(socket: Duplex, status: number, reason: string | undefined, headers: HeaderList): void {
+	const lines = headers.map(([name, value]) => `${name}: ${value}`);
+	const start = `HTTP/1.1 ${status} ${reason ?? http.STATUS_CODES[status] ?? ""}`;
+	socket.write([start, ...lines, "", ""].join("\r\n"), "latin1");
+}
+
+/** Joins a client with a backend that speaks WebSocket. What they say is not looked at. */
+async function join(upgrade: UpgradeHandler, req: http.IncomingMessage, socket: Duplex): Promise<void> {
+	const { method = "GET", url: target = "/", rawHeaders } = req;
+	const abort = new AbortController();
+	const onClose = () => abort.abort(new Error("the client closed the connection"));
+	// Node has taken its own listener away
+	socket.on("error", () => {});
+	socket.on("close", onClose);
+	try {
+		const result = await upgrade({ method, target, headers: pairs(rawHeaders) }, abort.signal);
+		if (!result) {
+			socket.destroy();
+			return;
+		}
+		const { response, connection } = result;
+		const { status, reason, headers, body } = response;
+		if (connection) {
+			writeHead(socket, status, reason, headers);
+			connection.on("error", () => {});
+			// Also after a break, of which pipe() says nothing
+			connection.on("close", () => socket.destroy());
+			socket.on("close", () => connection.destroy());
+			socket.pipe(connection).pipe(socket);
+			return;
+		}
+		writeHead(socket, status, reason, [...endToEnd(headers), ["Connection", "close"]]);
+		socket.end(body);
+	} catch {
+		// The backend has not answered with anything that can be sent
+		socket.destroy();
+	} finally {
+		socket.off("close", onClose);
+	}
+}
+
 export function startNodeServer(options: NodeServerOptions, handler: WireHandler): Promise<WireServer> {
 	const { host, port, tls } = options;
 	/** Connections that a client keeps for its next request */
@@ -73,7 +121,20 @@ export function startNodeServer(options: NodeServerOptions, handler: WireHandler
 		res.on("close", () => !socket.destroyed && idle.add(socket));
 		void answer(handler, req, res);
 	};
-	const server = tls ? https.createServer(serverTls(tls), listener) : http.createServer(listener);
+	// Anything else stays a request: some clients ask for HTTP/2 with every one
+	const shouldUpgradeCallback = ({ headers }: http.IncomingMessage) =>
+		headers.upgrade?.toLowerCase() === "websocket" && server.listenerCount("upgrade") > 0;
+	const server: http.Server = tls
+		? https.createServer({ ...serverTls(tls), shouldUpgradeCallback }, listener)
+		: http.createServer({ shouldUpgradeCallback }, listener);
+	const onUpgrade = (upgrade: UpgradeHandler) => {
+		if (!canFilterUpgrades()) return;
+		server.on("upgrade", (req, socket, head) => {
+			idle.delete(req.socket);
+			if (head.length > 0) socket.unshift(head);
+			void join(upgrade, req, socket);
+		});
+	};
 
 	const sockets = new ServerSockets(server);
 	// Requests over TLS arrive on a socket of their own
@@ -107,7 +168,7 @@ export function startNodeServer(options: NodeServerOptions, handler: WireHandler
 			server.off("error", reject);
 			// A server that listens on a port has an address object
 			const { address, port: boundPort } = server.address() as AddressInfo;
-			resolve({ host: address, port: boundPort, close });
+			resolve({ host: address, port: boundPort, onUpgrade, close });
 		});
 	});
 }

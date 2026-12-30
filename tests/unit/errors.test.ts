@@ -15,7 +15,6 @@ import {
 	redactText,
 	redactValue,
 	WARNINGS,
-	type WarningCode,
 } from "testurio/internal";
 import { describe, expect, it } from "vitest";
 
@@ -33,7 +32,7 @@ const classes = {
 	RetryTimeoutError,
 };
 const codes = Object.keys(ERRORS) as CatalogueCode[];
-const warnings = Object.keys(WARNINGS) as WarningCode[];
+const warnings = Object.keys(WARNINGS) as (keyof typeof WARNINGS)[];
 
 /** A value for every field that the text of a code shows */
 function sample(text: readonly string[]): Record<string, unknown> {

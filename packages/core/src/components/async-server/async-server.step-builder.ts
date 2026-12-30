@@ -25,6 +25,11 @@ import type {
 	AsyncServerMessageType,
 	DisconnectReason,
 	IAsyncProtocol,
+	ProtocolContext,
+	ProtocolMessages,
+	ReceivedClientPayload,
+	ReceivedServerPayload,
+	ServerMessages,
 } from "../../protocols/base";
 import type { ValueOrFactory } from "../base/step.types";
 import { BaseStepBuilder } from "../base/step-builder";
@@ -55,14 +60,14 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 *
 	 * // Link with matcher (protocol-specific context)
 	 * srv.onConnection("local", {
-	 *   matcher: (context) => (context as TcpConnectionContext).remoteAddress === "127.0.0.1",
+	 *   matcher: (context) => context.remoteAddress === "127.0.0.1",
 	 * });
 	 * ```
 	 */
 	onConnection(
 		linkId: string,
 		options?: {
-			matcher?: (protocolContext: unknown) => boolean;
+			matcher?: (context: ProtocolContext<P>) => boolean;
 		}
 	): void {
 		const check = this.argumentsOf("onConnection");
@@ -101,8 +106,8 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 */
 	waitConnection(
 		linkId: string,
-		options?: { matcher?: (protocolContext: unknown) => boolean } & WaitOptions
-	): AsyncServerHookBuilder<unknown> {
+		options?: { matcher?: (context: ProtocolContext<P>) => boolean } & WaitOptions
+	): AsyncServerHookBuilder<ProtocolContext<P>, ServerMessages<ProtocolMessages<P>>, unknown> {
 		const check = this.argumentsOf("waitConnection");
 		check.name("linkId", linkId);
 		check.hookOptions(options, ["matcher", "strictOrder"]);
@@ -118,7 +123,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "wait",
 			},
-			AsyncServerHookBuilder<unknown>
+			AsyncServerHookBuilder<ProtocolContext<P>, ServerMessages<ProtocolMessages<P>>, unknown>
 		);
 	}
 
@@ -195,7 +200,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * srv.waitDisconnect("client").timeout(1000);
 	 * ```
 	 */
-	waitDisconnect(linkId: string, options?: WaitOptions): AsyncServerHookBuilder<void> {
+	waitDisconnect(linkId: string, options?: WaitOptions): AsyncServerHookBuilder<void, object, unknown> {
 		const check = this.argumentsOf("waitDisconnect");
 		check.name("linkId", linkId);
 		check.hookOptions(options, ["strictOrder"]);
@@ -210,7 +215,7 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "wait",
 			},
-			AsyncServerHookBuilder<void>
+			AsyncServerHookBuilder<void, object, unknown>
 		);
 	}
 
@@ -221,10 +226,14 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * @param options.linkId - Filter to only handle messages from this linked connection
 	 * @param options.matcher - Filter by payload content
 	 */
-	onMessage<K extends AsyncClientMessageType<P>, TPayload = ExtractMessagePayload<P, K>>(
+	onMessage<K extends AsyncClientMessageType<P>, TLoose = unknown>(
 		messageType: K,
-		options?: { linkId?: string; matcher?: (payload: TPayload) => boolean }
-	): AsyncServerHookBuilder<TPayload> {
+		options?: { linkId?: string; matcher?: (payload: ReceivedClientPayload<P, K, TLoose>) => boolean }
+	): AsyncServerHookBuilder<
+		ReceivedClientPayload<P, K, TLoose>,
+		ServerMessages<ProtocolMessages<P>>,
+		ExtractMessagePayload<P, K, TLoose>
+	> {
 		const check = this.argumentsOf("onMessage");
 		check.name("messageType", messageType);
 		check.hookOptions(options, ["matcher", "linkId"]);
@@ -240,7 +249,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "hook",
 			},
-			AsyncServerHookBuilder<TPayload>
+			AsyncServerHookBuilder<
+				ReceivedClientPayload<P, K, TLoose>,
+				ServerMessages<ProtocolMessages<P>>,
+				ExtractMessagePayload<P, K, TLoose>
+			>
 		);
 	}
 
@@ -255,10 +268,14 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * @param options.matcher - Filter by payload content
 	 * @param options.strictOrder - A message before the step started is an error
 	 */
-	waitMessage<K extends AsyncClientMessageType<P>, TPayload = ExtractMessagePayload<P, K>>(
+	waitMessage<K extends AsyncClientMessageType<P>, TLoose = unknown>(
 		messageType: K,
-		options?: { linkId?: string; matcher?: (payload: TPayload) => boolean } & WaitOptions
-	): AsyncServerHookBuilder<TPayload> {
+		options?: { linkId?: string; matcher?: (payload: ReceivedClientPayload<P, K, TLoose>) => boolean } & WaitOptions
+	): AsyncServerHookBuilder<
+		ReceivedClientPayload<P, K, TLoose>,
+		ServerMessages<ProtocolMessages<P>>,
+		ExtractMessagePayload<P, K, TLoose>
+	> {
 		const check = this.argumentsOf("waitMessage");
 		check.name("messageType", messageType);
 		check.hookOptions(options, ["matcher", "linkId", "strictOrder"]);
@@ -275,7 +292,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "wait",
 			},
-			AsyncServerHookBuilder<TPayload>
+			AsyncServerHookBuilder<
+				ReceivedClientPayload<P, K, TLoose>,
+				ServerMessages<ProtocolMessages<P>>,
+				ExtractMessagePayload<P, K, TLoose>
+			>
 		);
 	}
 
@@ -364,9 +385,13 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 *
 	 * @param eventType - Event type to match
 	 */
-	onEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
+	onEvent<K extends AsyncServerMessageType<P>, TLoose = unknown>(
 		eventType: K
-	): AsyncServerHookBuilder<TPayload> {
+	): AsyncServerHookBuilder<
+		ReceivedServerPayload<P, K, TLoose>,
+		ServerMessages<ProtocolMessages<P>>,
+		ExtractEventPayload<P, K, TLoose>
+	> {
 		this.argumentsOf("onEvent").name("eventType", eventType);
 		return this.registerStep(
 			{
@@ -378,7 +403,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "hook",
 			},
-			AsyncServerHookBuilder<TPayload>
+			AsyncServerHookBuilder<
+				ReceivedServerPayload<P, K, TLoose>,
+				ServerMessages<ProtocolMessages<P>>,
+				ExtractEventPayload<P, K, TLoose>
+			>
 		);
 	}
 
@@ -393,10 +422,14 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 	 * @param options.matcher - Optional filter by payload content
 	 * @param options.strictOrder - An event before the step started is an error
 	 */
-	waitEvent<K extends AsyncServerMessageType<P>, TPayload = ExtractEventPayload<P, K>>(
+	waitEvent<K extends AsyncServerMessageType<P>, TLoose = unknown>(
 		eventType: K,
-		options?: { matcher?: (payload: TPayload) => boolean } & WaitOptions
-	): AsyncServerHookBuilder<TPayload> {
+		options?: { matcher?: (payload: ReceivedServerPayload<P, K, TLoose>) => boolean } & WaitOptions
+	): AsyncServerHookBuilder<
+		ReceivedServerPayload<P, K, TLoose>,
+		ServerMessages<ProtocolMessages<P>>,
+		ExtractEventPayload<P, K, TLoose>
+	> {
 		const check = this.argumentsOf("waitEvent");
 		check.name("eventType", eventType);
 		check.hookOptions(options, ["matcher", "strictOrder"]);
@@ -412,7 +445,11 @@ export class AsyncServerStepBuilder<P extends IAsyncProtocol = IAsyncProtocol> e
 				handlers: [],
 				mode: "wait",
 			},
-			AsyncServerHookBuilder<TPayload>
+			AsyncServerHookBuilder<
+				ReceivedServerPayload<P, K, TLoose>,
+				ServerMessages<ProtocolMessages<P>>,
+				ExtractEventPayload<P, K, TLoose>
+			>
 		);
 	}
 }

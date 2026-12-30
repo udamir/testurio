@@ -46,6 +46,7 @@ export default defineConfig({
             { text: 'Native expect()', link: '/guide/expect' },
             { text: 'Polling & Retry', link: '/guide/polling-and-retry' },
             { text: 'Proxy Mode', link: '/guide/proxy-mode' },
+            { text: 'Browser', link: '/guide/browser' },
             { text: 'Schema Validation', link: '/guide/schema-validation' },
             { text: 'Test Lifecycle', link: '/guide/test-lifecycle' },
             { text: 'Test Runner', link: '/guide/test-runner' },
@@ -70,6 +71,7 @@ export default defineConfig({
         {
           text: 'Migration',
           items: [
+            { text: 'To 0.11', link: '/migration/0.11' },
             { text: 'To 0.10', link: '/migration/0.10' },
             { text: 'To 0.9', link: '/migration/0.9' },
             { text: 'gRPC Message Shape', link: '/migration/grpc-message-shape' },
@@ -105,6 +107,12 @@ export default defineConfig({
           ]
         },
         {
+          text: 'Browser',
+          items: [
+            { text: 'browser', link: '/api/browser' },
+          ]
+        },
+        {
           text: 'Test Runner',
           items: [
             { text: 'vitest', link: '/api/vitest' },
@@ -135,6 +143,8 @@ export default defineConfig({
             { text: 'Message Queues', link: '/examples/message-queues' },
             { text: 'DataSources', link: '/examples/datasources' },
             { text: 'Custom Codecs', link: '/examples/custom-codecs' },
+            { text: 'REST API of a Service', link: '/examples/rest-api' },
+            { text: 'UDP Server', link: '/examples/udp-server' },
           ]
         }
       ],
@@ -143,6 +153,8 @@ export default defineConfig({
           text: 'Advanced',
           items: [
             { text: 'Architecture', link: '/advanced/architecture' },
+            { text: 'Build Your Own Component', link: '/advanced/extend' },
+            { text: 'Reference of testurio/extend', link: '/advanced/extend-reference' },
             { text: 'Custom Protocol', link: '/advanced/custom-protocol' },
             { text: 'Custom Adapter', link: '/advanced/custom-adapter' },
             { text: 'Custom Reporter', link: '/advanced/custom-reporter' },

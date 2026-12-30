@@ -60,6 +60,8 @@
     "get-port": "^7.1.0",
     "ioredis": "^5.10.0",
     "kafkajs": "^2.2.4",
+    "playwright": "1.66.1",
+    "playwright-1.64": "npm:playwright@1.64.1",
     "protobufjs": "^8.8.1",
     "publint": "^0.3.25",
     "string-width": "8.3.0",
@@ -69,6 +71,7 @@
     "typescript-5": "npm:typescript@5.9.3",
     "typescript-6": "npm:typescript@6.0.3",
     "vitest": "5.1.2",
+    "ws": "8.23.4",
     "zod": "^4.6.7"
   }
 }

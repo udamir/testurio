@@ -6,7 +6,7 @@
  * the message definition via clientMessages/serverMessages.
  */
 
-import type { ExtractClientPayload, ExtractServerPayload } from "../../protocols/base";
+import type { ExtractClientPayload, ReceivedServerPayload } from "../../protocols/base";
 
 /**
  * Extract payload type for a client message.
@@ -20,4 +20,4 @@ export type ExtractMessagePayload<A, K> = ExtractClientPayload<A, K>;
  * @template A - Protocol type
  * @template K - Event type key
  */
-export type ExtractEventPayload<A, K> = ExtractServerPayload<A, K>;
+export type ExtractEventPayload<A, K, TLoose = unknown> = ReceivedServerPayload<A, K, TLoose>;

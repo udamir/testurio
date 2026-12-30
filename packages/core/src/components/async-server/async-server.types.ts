@@ -13,14 +13,14 @@ import type { ExtractClientPayload, ExtractServerPayload } from "../../protocols
  * @template A - Protocol type
  * @template K - Message type key
  */
-export type ExtractMessagePayload<A, K> = ExtractClientPayload<A, K>;
+export type ExtractMessagePayload<A, K, TLoose = unknown> = ExtractClientPayload<A, K, TLoose>;
 
 /**
  * Extract payload type for an outgoing event (server → client).
  * @template A - Protocol type
  * @template K - Event type key
  */
-export type ExtractEventPayload<A, K> = ExtractServerPayload<A, K>;
+export type ExtractEventPayload<A, K, TLoose = unknown> = ExtractServerPayload<A, K, TLoose>;
 
 /**
  * Handler context for server handlers.

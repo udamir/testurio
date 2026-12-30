@@ -8,6 +8,7 @@ import { checkDuration, checkOptions, isSimilar } from "../errors/checks";
 import { createError } from "../errors/create-error";
 import { describeValue } from "../errors/shorten";
 import type { UsageError } from "../errors/testurio-error";
+import { isGiven, resolveComponent } from "../extend/contract";
 import type { TestReporter } from "../recording/reporter";
 import type { Severity, TestCaseMetadata } from "./execution.types";
 import { isThenable } from "./handler-watch";
@@ -61,9 +62,22 @@ export function componentHint(value: unknown): string | undefined {
 	return Array.isArray(value) ? "pass the components in one flat list." : undefined;
 }
 
-export function duplicateComponent(first: Component, second: Component): UsageError {
+type Named = Pick<Component, "name" | "kind">;
+
+export function duplicateComponent(first: Named, second: Named): UsageError {
 	const { name, kind } = first;
 	return createError("ERR_DUPLICATE_COMPONENT", { name, typeA: kind, typeB: second.kind });
+}
+
+/** The same object, or one that differs only in the steps of withSteps() */
+function listedTwice({ name, kind }: Named): UsageError {
+	return createError("ERR_DUPLICATE_COMPONENT", {
+		name,
+		typeA: kind,
+		typeB: kind,
+		what: "The same component is listed twice:",
+		hint: "list it once, with or without the steps of withSteps(). use() takes both.",
+	});
 }
 
 function checkComponents(_owner: string, path: string, value: unknown): void {
@@ -71,12 +85,13 @@ function checkComponents(_owner: string, path: string, value: unknown): void {
 	const byName = new Map<string, Component>();
 	// Not forEach(), which skips the holes of a list
 	for (const [index, component] of value.entries()) {
-		if (!isComponent(component)) {
+		if (!isComponent(component) && !isGiven(component)) {
 			throw invalidOption(`${path}[${index}]`, "a component", component, componentHint(component));
 		}
-		const other = byName.get(component.name);
-		if (other) throw duplicateComponent(other, component);
-		byName.set(component.name, component);
+		const { component: running } = resolveComponent(component);
+		const other = byName.get(running.name);
+		if (other) throw other === running ? listedTwice(other) : duplicateComponent(other, running);
+		byName.set(running.name, running);
 	}
 }
 

@@ -127,7 +127,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 
 	describe("in watch mode", () => {
 		it("T-73: Ctrl+C while a step waits", async () => {
-			const terminal = openRun([FILE, "--watch"], { HANGS: "step" });
+			const terminal = openRun([FILE, "--watch"], { HANGS: "step", POLL_WATCH: "1" });
 			await terminal.untilEvent("step");
 			terminal.press(CTRL_C);
 
@@ -137,7 +137,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 		});
 
 		it("T-75: two presses while the cleanup waits forever", async () => {
-			const terminal = openRun([FILE, "--watch"], { HANGS: "stopping proxy" });
+			const terminal = openRun([FILE, "--watch"], { HANGS: "stopping proxy", POLL_WATCH: "1" });
 			await terminal.untilEvent("stopping proxy");
 			terminal.press(CTRL_C);
 			await delay(300);
@@ -151,7 +151,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 		});
 
 		it.runIf(!isWindows)("T-74: SIGTERM to the main process", async () => {
-			const terminal = openRun([FILE, "--watch"], { HANGS: "step" });
+			const terminal = openRun([FILE, "--watch"], { HANGS: "step", POLL_WATCH: "1" });
 			await terminal.untilEvent("step");
 			process.kill(terminal.pid, "SIGTERM");
 
@@ -160,9 +160,12 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 			await expectNoProcess(terminal);
 		});
 
-		it.runIf(!isWindows)("T-74: SIGTERM while it waits for a change", async () => {
+		it.runIf(!isWindows)("T-74: SIGTERM while it waits for a change", { timeout: 130_000 }, async () => {
+			// The only case that does not poll, so with the watcher that users have. It may be slow on macOS: Vite waits
+			// for the service of the system for changes of files, also when the machine has nothing to do.
 			const terminal = openRun([FILE, "--watch"]);
-			await terminal.untilText("press q to quit");
+			// Vitest starts slowly on a busy machine
+			await terminal.untilText("press q to quit", 1, 75_000);
 			process.kill(terminal.pid, "SIGTERM");
 
 			expect(await terminal.ended()).toBe(143);
@@ -329,7 +332,7 @@ describe("Ctrl+C", { timeout: 90_000 }, () => {
 	});
 
 	it("One signal is enough: a file never ends to load in watch mode", async () => {
-		const terminal = openRun(["interrupt/later-load", "--watch"]);
+		const terminal = openRun(["interrupt/later-load", "--watch"], { POLL_WATCH: "1" });
 		await terminal.untilEvent("load");
 		terminal.press(CTRL_C);
 		expect(await terminal.ended()).toBe(130);
@@ -449,12 +452,58 @@ describe("T-78: plain Vitest", { timeout: 90_000 }, () => {
 
 	it("watch mode: Vitest reads the key itself, and everything is cleaned up", async () => {
 		// Vite needs up to a minute to close after it has compiled the sources of all packages
-		const terminal = new Terminal(vitestArguments(["--watch", FILE]), { ...COMMAND_ENV, HANGS: "step" });
+		const terminal = new Terminal(vitestArguments(["--watch", FILE]), {
+			...COMMAND_ENV,
+			HANGS: "step",
+			POLL_WATCH: "1",
+		});
 		await terminal.untilEvent("step");
 		terminal.press(CTRL_C);
 
 		await terminal.ended();
 		expect(eventsAfter(terminal, "step")).toEqual(CLEANUP);
 		await expectNoProcess(terminal);
+	});
+});
+
+describe("a kept component that needs a server of globalSetup", { timeout: 90_000 }, () => {
+	const open = (env: Record<string, string>, ...more: string[]) =>
+		openRun(["setup-server/data", ...more, "--", "--config", "setup-server/data.config.ts"], env);
+
+	it.each(["0", "50", "200"])("Ctrl+C, the stop takes %s ms: it ends before the teardown", async (SLOW) => {
+		const terminal = open({ HANGS: "1", SLOW });
+		await terminal.untilEvent("step");
+		terminal.press(CTRL_C);
+
+		expect(await terminal.ended()).toBe(130);
+		expect(terminal.events).toEqual(["step", "stopping", "data removed", "teardown"]);
+		await expectNoProcess(terminal);
+	});
+
+	it.each([
+		["after Ctrl+C", "1"],
+		["at a normal end", ""],
+	])("the stop never ends %s: Ctrl+C ends the wait at once", async (_, HANGS) => {
+		const terminal = open({ HANGS, SLOW: "forever" });
+		await terminal.untilEvent("step");
+		if (HANGS) terminal.press(CTRL_C);
+		await terminal.untilEvent("stopping");
+		if (!HANGS) terminal.press(CTRL_C);
+		await pressAgain(terminal);
+
+		expect(await timeToEnd(terminal)).toBeLessThan(1000);
+		expect(terminal.exitCode).toBe(130);
+		expect(terminal.events).not.toContain("teardown");
+		await expectNoProcess(terminal);
+	});
+
+	it("watch mode does not wait for the stop", async () => {
+		const terminal = open({ SLOW: "3000", POLL_WATCH: "1" }, "--watch");
+		await terminal.untilText("Waiting for file changes");
+		expect(terminal.events).not.toContain("data removed");
+		await terminal.untilEvent("data removed");
+		terminal.press("q");
+		expect(await terminal.ended()).toBe(0);
+		expect(terminal.events).toEqual(["step", "stopping", "data removed", "teardown"]);
 	});
 });

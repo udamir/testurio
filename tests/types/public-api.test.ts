@@ -6,11 +6,13 @@
  */
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { isExportDeclaration, isExportSpecifier, isStringLiteral } from "typescript/ast/is";
 import { createFileSystemLayer } from "typescript/fs";
 import { API, flattenDiagnosticMessage, type Program, SymbolFlags, type Symbol as TsSymbol } from "typescript/sync";
 import { afterAll, describe, expect, it } from "vitest";
+import { checkBuilt } from "../helpers/run-vitest";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const PACKAGES = path.join(ROOT, "packages");
@@ -127,12 +129,13 @@ describe("exports", () => {
 describe("sources", () => {
 	const sources = folders.flatMap((folder) => filesOf(path.join(PACKAGES, folder, "src"), ".ts"));
 
-	it("T-TYP-05: packages import each other only by the names testurio and testurio/internal", () => {
+	it("T-TYP-05: packages import each other only by the names testurio, testurio/internal and testurio/extend", () => {
 		const imports = sources.flatMap(([file, text]) => importsOf(text).map((fileName) => ({ file, fileName })));
 		const wrong = imports.filter(({ file, fileName }) => {
 			// `testurio run` loads it on demand
 			if (file.endsWith(path.normalize("cli/src/run/command.ts")) && fileName === "@testurio/vitest/run") return false;
-			if (!fileName.startsWith(".")) return /testurio/.test(fileName) && !/^testurio(\/internal)?$/.test(fileName);
+			if (!fileName.startsWith("."))
+				return /testurio/.test(fileName) && !/^testurio(\/(internal|extend))?$/.test(fileName);
 			const target = path.join(path.dirname(file), fileName);
 			return (
 				target !== path.join(packageOf(file), "package.json") &&
@@ -155,6 +158,41 @@ describe("sources", () => {
 function packageOf(file: string): string {
 	return file.split(path.sep).slice(0, 2).join(path.sep);
 }
+
+describe("built declarations of testurio", () => {
+	const require = createRequire(import.meta.url);
+
+	it.each([
+		["index.d.mts", "index.mjs"],
+		["index.d.ts", "index.js"],
+		["internal.d.mts", "internal.mjs"],
+		["internal.d.ts", "internal.js"],
+	])("T-18: every value that %s names is in %s", (declarations, code) => {
+		checkBuilt(["core"]);
+		const file = path.join(PACKAGES, "core/dist", declarations);
+		const built = api.createProgram([file], { ...options, paths: undefined });
+		const { values } = exportsOf(built, file);
+		const real: object = require(path.join(PACKAGES, "core/dist", code));
+
+		expect(values.length).toBeGreaterThan(30);
+		expect(values.filter((name) => !(name in real))).toEqual([]);
+	});
+});
+
+describe("types of testurio in the code of a user", () => {
+	const compile = (name: string) => {
+		const file = path.join(import.meta.dirname, name);
+		return errorsOf(new Map([[file, readFileSync(file, "utf8")]]));
+	};
+
+	it("T-18: the exported builders are the classes of the steps", () => {
+		expect(compile("step-builders.ts")).toEqual([]);
+	});
+
+	it("T-18: codes of modules are codes, a mistyped built-in one is refused, and tables follow § Migration", () => {
+		expect(compile("module-codes.ts")).toEqual([]);
+	});
+});
 
 describe("examples in the package comments", () => {
 	it.each(Object.entries(entries))("T-TYP-06: that of %s compiles", (name, entry) => {

@@ -6,23 +6,32 @@
  */
 
 import { createError } from "../../errors/create-error";
+import { entryCall } from "../../extend/entry";
 import type { SchemaLike } from "../../validation";
 import { argumentsOf } from "./arguments";
 import { noteDeclaration } from "./assertion-runner";
 import { withDesc } from "./base.utils";
-import { ENDS_CHAIN } from "./handler-types";
+import { ENDS_CHAIN, isAnswer } from "./handler-types";
 import { normalizeRetryPolicy } from "./retry";
 import type { RetryOptions, RetryPredicate } from "./retry.types";
 import type { Handler, Step } from "./step.types";
-import { stepOperation } from "./wait-message";
+import { shownOperation } from "./wait-message";
 
 /** Predicate of assert(): undefined and truthy results pass, everything else and an error fail */
 export type AssertPredicate<T> = (value: T) => unknown;
 
 /** `(fn)` or `(description, fn)` */
 export type DescribedArguments<F> = [handler: F] | [description: string, handler: F];
-/** The function of proxy() may be missing */
-export type ProxyArguments<F> = [handler?: F] | [description: string, handler?: F];
+/**
+ * The function of proxy() may be missing. With one argument only the first form fits, so the compiler says what is wrong
+ * with a function. An own signature for a text alone would hide that, or read `{ code: 200 }` as `code: number`.
+ *
+ * @template TText - A text that is given alone; never for a function, which is no template, and for a variable of the type
+ *   string. `string & {}` takes the variable, and plain `string` would hide the text
+ */
+export type ProxyArguments<F, TText extends string = never> =
+	| [handler?: F | `${TText}` | (string & {})]
+	| [description: string, handler: F | undefined];
 
 // =============================================================================
 // BaseHookBuilder
@@ -87,11 +96,11 @@ export abstract class BaseHookBuilder {
 				handler: handler.type,
 				answer: this.answer,
 				hook,
-				operation: stepOperation(this.step),
+				operation: shownOperation(this.step),
 			});
 		}
-		if (ENDS_CHAIN.has(handler.type)) this.answer = handler.type;
-		if (handler.type === "assert") noteDeclaration(handler, this.addHandler);
+		if (ENDS_CHAIN.has(handler.type) || isAnswer(handler)) this.answer = handler.type;
+		if (handler.type === "assert") noteDeclaration(handler, entryCall() ?? this.addHandler);
 		this.step.handlers.push(handler);
 		return this as unknown as T;
 	}
@@ -123,8 +132,8 @@ export abstract class BaseHookBuilder {
 	}
 
 	/** proxy() also works without a function: the message is sent on as it is */
-	protected addProxy<F extends (value: never) => unknown>(args: ProxyArguments<F>): this {
-		const [description, handler] = withDesc<[handler?: F]>(args);
+	protected addProxy<F extends (value: never) => unknown>([first, second]: ProxyArguments<F>): this {
+		const [description, handler] = typeof first === "string" ? [first, second] : [undefined, first];
 		if (handler !== undefined) argumentsOf(this.step, "proxy").callback("handler", handler);
 		return this.addHandler({ type: "proxy", description, params: { handler } });
 	}

@@ -421,7 +421,8 @@ describe("T-HTX-01: hooks of the proxy", () => {
 	});
 
 	it("a transform to nothing is an error of the test", async () => {
-		const none = () => null as unknown as HttpResponse;
+		// The types refuse it, JavaScript does not
+		const none = () => JSON.parse("null");
 		for (const [hooks, count] of [
 			[(proxy: Steps) => proxy.onRequest("g", ROOT).transform(none), 0],
 			[(proxy: Steps) => proxy.onResponse("g", ROOT).transform(none), 1],
@@ -473,6 +474,63 @@ describe("T-HTX-01: errors", () => {
 				isMatched
 			);
 		}
+	});
+
+	describe("T-29: an error of the client side of a proxy that is not one of its backend", () => {
+		const startProxy = async () => {
+			const backend = await startBackend();
+			const protocol = new HttpProtocol();
+			const createClient: typeof protocol.createClient = async (config) => {
+				const client = await new HttpProtocol().createClient(config);
+				return Object.assign(client, { request: () => Promise.reject(new Error("cannot send it")) });
+			};
+			return new Server("proxy", {
+				protocol: Object.assign(protocol, { createClient }),
+				listenAddress: { host: HOST, port: 0 },
+				targetAddress: { host: HOST, port: backend.port },
+			});
+		};
+
+		it.each([
+			{ name: "no hook", hook: () => {} },
+			{ name: "a hook that looks on", hook: (proxy: Steps) => proxy.onRequest("g", ROOT).assert(() => true) },
+		])("T-29: $name: the test case fails with it, and the client gets 500", async ({ hook }) => {
+			const proxy = await startProxy();
+			const answers: unknown[] = [];
+			const result = await runCase([proxy], (test) => {
+				hook(test.use(proxy));
+				act(test, async () => {
+					const { status, body } = await call({ port: proxy.address.port });
+					answers.push(status, body.toString());
+				});
+			});
+			expect(answers).toEqual([500, '{"error":"cannot send it"}']);
+			expect(result.passed).toBe(false);
+			expect(result.error).toContain("cannot send it");
+		});
+
+		it("T-29: with a hook only its test case fails, without one each that runs at this time", async () => {
+			const errorsOf = async (hook: (proxy: Steps) => void) => {
+				const proxy = await startProxy();
+				let isAsked = () => {};
+				const asked = new Promise<void>((done) => {
+					isAsked = done;
+				});
+				const result = await runCases([proxy], {
+					first: (test) => {
+						hook(test.use(proxy));
+						act(test, () => call({ port: proxy.address.port }).then(isAsked));
+					},
+					second: (test) => {
+						test.use(proxy);
+						act(test, () => asked);
+					},
+				});
+				return result.testCases.map(({ error }) => error?.includes("cannot send it") ?? false);
+			};
+			expect(await errorsOf((proxy) => proxy.onRequest("g", ROOT))).toEqual([true, false]);
+			expect(await errorsOf(() => {})).toEqual([true, true]);
+		});
 	});
 
 	it("E04: the request to the backend ends when the client leaves", async () => {

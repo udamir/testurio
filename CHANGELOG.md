@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - Unreleased
+
+- **Breaking:** a schema only checks: `.validate()` never changes the message, and steps have the types of what is sent, so a field with a default may be missing, and with a schema a number or a boolean in a query is one in the hooks of a server; for defaults and conversions use `.transform((m) => Schema.parse(m))`.
+- **Breaking:** mistakes in services (also in those made of interfaces), events and results of `transform()` are compile errors, `transform()` without `return` fails the test, and a `switch` over all codes needs a default; see the [migration page](https://udamir.github.io/testurio/migration/0.11.html).
+- **`@testurio/browser`:** [steps in a web page](https://udamir.github.io/testurio/guide/browser.html) with Playwright, beside checks and mocks of the requests behind it; pictures and traces are shown by Vitest and Allure.
+- **`testurio/extend` (experimental):** build [own components](https://udamir.github.io/testurio/advanced/extend.html) with typed steps, hooks and waits, or add steps such as `login()` to any component with `withSteps()`.
+- **Proxies and connections:** an HTTP proxy passes WebSockets on (Node 24.9 or newer) and with `keepHost` the `Host` of the caller; matchers and `targetAddress` know the context without a cast.
+- **Fixes:** a cancelled test case never passes, a proxy without a hook reports its own errors, a failed `expect` of Playwright or Jest is `failed` and not `broken`, kept components stop before the teardown of `globalSetup`, builders can be imported without `type`, `timeout` of a request works with `z.strictObject()`, and `testurio generate` keeps required fields with a default required.
+
 ## [0.10.0] - 2026-12-27
 
 - **Breaking:** wait steps accept earlier messages, queue messages have real topics and typed options, and generated gRPC names change; see the [migration page](https://udamir.github.io/testurio/migration/0.10.html).

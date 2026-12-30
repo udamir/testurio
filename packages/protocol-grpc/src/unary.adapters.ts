@@ -280,7 +280,7 @@ export class GrpcUnaryClientAdapter implements ISyncClientAdapter {
 				signal?.removeEventListener("abort", cancel);
 				const { code, details } = failure ?? status;
 				const trailers = extractGrpcMetadata(status.metadata);
-				const response = { code, details, metadata: headers ? extractGrpcMetadata(headers) : {}, trailers };
+				const response: GrpcAnswer = { code, details, metadata: headers ? extractGrpcMetadata(headers) : {}, trailers };
 				const hasAnswered = headers !== undefined || Object.keys(status.metadata.toJSON()).length > 0;
 				resolve({
 					response: (failure ? response : { ...response, payload: message }) as Received["response"],

@@ -92,7 +92,8 @@ describe("all hooks of a request", () => {
 			test
 				.use(server)
 				.onRequest("g", G)
-				.transform(() => null)
+				// The types refuse null, JavaScript does not
+				.transform(() => JSON.parse("null"))
 				.assert("is there", (value) => value !== null)
 				.mockResponse(() => ({ code: 200 }));
 			api.onResponse("g");
@@ -419,7 +420,7 @@ describe("routes, schemas and answers of a mock", () => {
 			expect(error).toMatch(/request "getUser" of Server "users"[\s\S]*headers\.X-Tenant: /);
 		});
 
-		it("validate() keeps the path and its parameters, also for the backend of a proxy", async () => {
+		it("validate() leaves the request as it came, also for the backend of a proxy", async () => {
 			const { port, seen: forwarded } = await startBackend();
 			const protocol = new HttpProtocol({ schema });
 			const proxy = new Server("users", { protocol, listenAddress: local(0), targetAddress: local(port) });

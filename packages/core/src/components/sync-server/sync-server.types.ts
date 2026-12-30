@@ -15,6 +15,7 @@ import type {
 	IsSyncLooseMode,
 	ProtocolRequestOptions,
 	ProtocolService,
+	ReceivedSide,
 	WithStatus,
 } from "../../protocols/base";
 
@@ -53,7 +54,7 @@ export type ExtractServerRequest<A, K> =
 			? ProtocolService<A>[K] extends { serverRequest: infer R }
 				? R
 				: ProtocolService<A>[K] extends { request: infer R }
-					? R
+					? ReceivedSide<ProtocolService<A>[K], "request", R>
 					: ProtocolService<A>[K]
 			: ProtocolRawRequest<A>;
 
@@ -89,7 +90,7 @@ export type ProxyResponse<A, K> = WithStatus<
 		? ProtocolRawResponse<A>
 		: K extends keyof ProtocolService<A>
 			? ProtocolService<A>[K] extends { response: infer R }
-				? R
+				? ReceivedSide<ProtocolService<A>[K], "response", R>
 				: ExtractServerResponse<A, K>
 			: ProtocolRawResponse<A>
 >;
@@ -97,18 +98,23 @@ export type ProxyResponse<A, K> = WithStatus<
 /** What a mock may return */
 export type MockAnswer<A, K> = WithStatus<A, ExtractServerResponse<A, K>> | FailedAnswer<A>;
 
-/** The request that `proxy()` may send on, when a client writes it in another way than the hooks get it */
+/** What the protocol allows a proxy to send on besides the messages of the service */
+type Forwarded<A, K, TSide extends "request" | "response"> = K extends keyof ProtocolService<A>
+	? ProtocolService<A>[K] extends { forwarded: { [P in TSide]: infer R } }
+		? R
+		: never
+	: never;
+
+/** The request that `transform()` and `proxy()` may send on, when it can differ from the one that the hooks get */
 export type ProxyRequest<A, K> =
 	IsSyncLooseMode<ProtocolService<A>> extends true
 		? never
 		: K extends keyof ProtocolService<A>
-			? ProtocolService<A>[K] extends { request: infer R }
-				? R
-				: never
+			? (ProtocolService<A>[K] extends { request: infer R } ? R : never) | Forwarded<A, K, "request">
 			: never;
 
-/** The response that `proxy()` may return: also as a mock writes it */
-export type ProxyAnswer<A, K> = WithStatus<A, ExtractServerResponse<A, K>>;
+/** The response that `transform()` and `proxy()` may return: also as a mock writes it */
+export type ProxyAnswer<A, K> = WithStatus<A, ExtractServerResponse<A, K> | Forwarded<A, K, "response">>;
 
 /** Which requests a hook takes, besides its operation */
 export interface ServerHookMatcher<TRequest> {
