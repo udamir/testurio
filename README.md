@@ -31,6 +31,14 @@ A declarative E2E/integration testing framework for distributed systems with mul
 npm install testurio --save-dev
 ```
 
+### Skill for coding agents
+
+A [skill](skills/testurio/SKILL.md) for Claude Code, Codex and other agents, with rules for tests that fail when the system is wrong:
+
+```bash
+npx skills add udamir/testurio
+```
+
 ## Quick Start
 
 ```typescript
