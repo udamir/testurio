@@ -47,7 +47,7 @@ With [`@testurio/browser`](/guide/browser):
 - Event streams do not work through a proxy, see [HTTP](#http). The test case has the warning `WARN_PAGE_CONNECTION`. A stream that the page reads with `fetch()` has no warning.
 - [`sent`](/guide/browser#test-cases-at-the-same-time) knows only requests to the address of the page.
 - A dialog or an error that the page causes with a timer or after an answer, when the last step is over, is not reported.
-- Ctrl+C in `vitest run` can leave the browser running: always with `pool: 'threads'`, and sometimes with the default pool, because Vitest can end its process before the browser is closed. This happens mostly on a busy machine. `testurio run` closes the browser. `kill -9` leaves it in all cases.
+- Ctrl+C in `vitest run` can leave the browser running: often with `pool: 'threads'`, and sometimes with the default pool on a busy machine, because Vitest can end its process before the browser is closed. `testurio run` closes the browser. `kill -9` leaves it in all cases.
 - A browser that does not react when it is closed is no error: testurio waits 2.5 s, and the browser can stay up to 30 s. If the run ends before that, it can stay until it reacts again. With a `stopTimeout` below 2.5 s it is an error, and a scenario that starts at once cannot use the component. One that is kept is replaced for the next scenario.
 - While `trace: true` is set, a step on a page that hangs ends about 6 s after its limit.
 

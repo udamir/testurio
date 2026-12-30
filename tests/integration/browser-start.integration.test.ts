@@ -41,12 +41,10 @@ describe("T-24: a missing browser", () => {
 	});
 
 	it("also of a channel", async () => {
-		// Nobody has the version of the developers of this browser
-		const { code, error } = await start({ launch: { channel: "msedge-canary" } });
+		// Nobody has the version of the developers of this browser. It exists for Linux too, unlike "msedge-canary"
+		const { code, error } = await start({ launch: { channel: "msedge-dev" } });
 		expect(code).toBe("ERR_COMPONENT_START");
-		expect(error).toContain(
-			'the browser "msedge-canary" is not installed.\n  Fix: npx playwright install msedge-canary'
-		);
+		expect(error).toContain('the browser "msedge-dev" is not installed.\n  Fix: npx playwright install msedge-dev');
 	});
 
 	it("another error of the start keeps its text", async () => {

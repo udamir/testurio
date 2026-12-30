@@ -26,11 +26,12 @@ import {
 const FILE = "browser/hang.test.ts";
 const CONFIG = ["--config", path.join(FIXTURES, "browser/pool.config.ts")];
 const TRACER = path.join(FIXTURES, "browser/signal-trace.cjs");
+/** `canStay`: the browser may stay. The Chrome of macOS does, the headless shell of Chromium on Linux ends by itself */
 const RUNS = [
-	{ name: "testurio run", pool: "forks", stays: false, after: true },
-	{ name: "testurio run", pool: "threads", stays: false, after: true },
-	{ name: "vitest run", pool: "forks", stays: false, after: false },
-	{ name: "vitest run", pool: "threads", stays: true, after: false },
+	{ name: "testurio run", pool: "forks", canStay: false, after: true },
+	{ name: "testurio run", pool: "threads", canStay: false, after: true },
+	{ name: "vitest run", pool: "forks", canStay: false, after: false },
+	{ name: "vitest run", pool: "threads", canStay: true, after: false },
 ];
 
 interface TraceLine {
@@ -83,7 +84,7 @@ async function repeatWhenKilled(canBeKilled: boolean, run: () => Promise<boolean
 }
 
 /** @returns false when the browser stays because Vitest has killed its process too early */
-async function pressCtrlC({ name, pool, stays, after }: (typeof RUNS)[number], isTraced: boolean): Promise<boolean> {
+async function pressCtrlC({ name, pool, canStay, after }: (typeof RUNS)[number], isTraced: boolean): Promise<boolean> {
 	checkBuilt(["core", "vitest", "browser"]);
 	mkdirSync(TEMP, { recursive: true });
 	const recordFile = path.join(TEMP, `${randomUUID()}.jsonl`);
@@ -109,15 +110,13 @@ async function pressCtrlC({ name, pool, stays, after }: (typeof RUNS)[number], i
 		process.kill(-pid, "SIGINT");
 		await Promise.race([closed, delay(15_000, undefined, { ref: false })]);
 		expect(isAlive(pid)).toBe(false);
-		if (stays) await delay(500);
-		else {
+		if (!canStay) {
 			const areGone = () => expect(browsers.filter(isAlive)).toEqual([]);
 			await vi.waitFor(areGone, 30_000).catch(() => undefined);
 			const trace = readTrace(traceFile);
 			if (browsers.some(isAlive) && wasKilledTooEarly(trace)) return false;
 			expect(browsers.filter(isAlive), JSON.stringify(trace, null, 1)).toEqual([]);
 		}
-		expect(browsers.some(isAlive)).toBe(stays);
 		const events = readRecords(recordFile).map(({ event }) => event);
 		expect(events).toEqual(after ? ["hangs", "after x"] : ["hangs"]);
 		return true;
