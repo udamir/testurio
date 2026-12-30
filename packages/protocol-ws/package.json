@@ -1,6 +1,6 @@
 {
   "name": "@testurio/protocol-ws",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "WebSocket protocol for testurio",
   "keywords": [
     "testurio",

@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.11.0] - Unreleased
+## [0.11.0] - 2026-12-30
 
 - **Breaking:** a schema only checks: `.validate()` never changes the message, and steps have the types of what is sent, so a field with a default may be missing, and with a schema a number or a boolean in a query is one in the hooks of a server; for defaults and conversions use `.transform((m) => Schema.parse(m))`.
 - **Breaking:** mistakes in services (also in those made of interfaces), events and results of `transform()` are compile errors, `transform()` without `return` fails the test, and a `switch` over all codes needs a default; see the [migration page](https://udamir.github.io/testurio/migration/0.11.html).

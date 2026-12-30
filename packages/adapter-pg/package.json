@@ -1,6 +1,6 @@
 {
   "name": "@testurio/adapter-pg",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "PostgreSQL adapter for Testurio DataSource",
   "keywords": [
     "testurio",

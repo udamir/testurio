@@ -1,6 +1,6 @@
 {
   "name": "@testurio/browser",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Steps in a web page for Testurio, on top of Playwright",
   "keywords": [
     "testurio",
